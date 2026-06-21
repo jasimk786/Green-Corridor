@@ -1,12 +1,10 @@
 fastapi
-uvicorn
+uvicorn[standard]
 motor
-python-jose
+python-jose[cryptography]
 passlib[bcrypt]
 python-multipart
-pydantic
-websockets
+pydantic[email]
 python-dotenv
 requests
-httpx
-pymongo
+websockets

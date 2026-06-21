@@ -49,7 +49,7 @@ app = FastAPI(
     redoc_url="/redoc"
 )
 
-# Allow frontend during development - be permissive for CORS
+# Allow frontend during development and production
 origins = [
     "http://localhost:3000",
     "http://localhost:5173",
@@ -57,15 +57,14 @@ origins = [
     "http://127.0.0.1:5173",
 ]
 
-frontend_url = os.getenv("FRONTEND_URL")
+frontend_url = os.getenv("FRONTEND_URL", "")
 if frontend_url:
     origins.append(frontend_url)
 
 extra_origins = os.getenv("ADDITIONAL_CORS_ORIGINS", "")
 if extra_origins:
-    origins.extend([origin.strip() for origin in extra_origins.split(",") if origin.strip()])
+    origins.extend([o.strip() for o in extra_origins.split(",") if o.strip()])
 
-# Remove duplicates while preserving order
 origins = list(dict.fromkeys(origins))
 
 app.add_middleware(
