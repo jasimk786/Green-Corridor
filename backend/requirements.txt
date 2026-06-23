@@ -5,6 +5,7 @@ python-jose[cryptography]
 passlib[bcrypt]
 python-multipart
 pydantic[email]
+email-validator
 python-dotenv
 requests
 websockets
