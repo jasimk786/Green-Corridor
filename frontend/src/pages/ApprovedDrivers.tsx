@@ -1,11 +1,8 @@
 import React, { useState, useEffect } from 'react';
-import AdminLayout from '@/components/AdminLayout';
-import { adminApi } from '@/services/api';
+import { adminApi, adminExtApi } from '@/services/api';
 import { Driver } from '@/types';
-import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
-import { useToast } from '@/hooks/use-toast';
 import { 
   Table,
   TableBody,
@@ -15,62 +12,43 @@ import {
   TableRow,
 } from '@/components/ui/table';
 import { 
-  UserX, 
   Phone, 
   Mail, 
   Car,
   FileText,
-  CheckCircle2,
   Users
 } from 'lucide-react';
 
+interface Hospital {
+  id: string;
+  _id?: string;
+  name?: string;
+}
+
+type DriverRecord = Driver & {
+  driverId?: string;
+  hospitalId?: string;
+  hospitalName?: string;
+  ambulanceId?: string;
+  createdAt?: string;
+  updatedAt?: string;
+};
+
 const ApprovedDrivers: React.FC = () => {
-  const [drivers, setDrivers] = useState<Driver[]>([]);
+  const [drivers, setDrivers] = useState<DriverRecord[]>([]);
+  const [hospitals, setHospitals] = useState<Hospital[]>([]);
   const [isLoading, setIsLoading] = useState(true);
-  const [processingId, setProcessingId] = useState<string | null>(null);
-  const { toast } = useToast();
 
   const fetchDrivers = async () => {
     try {
-      const data = await adminApi.getApprovedDrivers();
-      setDrivers(data);
-    } catch (error) {
-      // Mock data for demo
-      setDrivers([
-        {
-          id: '1',
-          name: 'Michael Brown',
-          email: 'michael.b@example.com',
-          phone: '5551234567',
-          licenseId: 'DL-54321',
-          ambulanceNumber: 'AMB-101',
-          status: 'approved',
-          createdAt: new Date(Date.now() - 7 * 86400000).toISOString(),
-          updatedAt: new Date().toISOString(),
-        },
-        {
-          id: '2',
-          name: 'Emily Davis',
-          email: 'emily.d@example.com',
-          phone: '5559876543',
-          licenseId: 'DL-98765',
-          ambulanceNumber: 'AMB-102',
-          status: 'approved',
-          createdAt: new Date(Date.now() - 14 * 86400000).toISOString(),
-          updatedAt: new Date().toISOString(),
-        },
-        {
-          id: '3',
-          name: 'Robert Wilson',
-          email: 'robert.w@example.com',
-          phone: '5554567890',
-          licenseId: 'DL-11111',
-          ambulanceNumber: 'AMB-103',
-          status: 'approved',
-          createdAt: new Date(Date.now() - 30 * 86400000).toISOString(),
-          updatedAt: new Date().toISOString(),
-        },
+      const [data, hospitalData] = await Promise.all([
+        adminApi.getApprovedDrivers(),
+        adminExtApi.getHospitals(),
       ]);
+      setDrivers(data as DriverRecord[]);
+      setHospitals(hospitalData as Hospital[]);
+    } catch {
+      setDrivers([]);
     } finally {
       setIsLoading(false);
     }
@@ -80,42 +58,25 @@ const ApprovedDrivers: React.FC = () => {
     fetchDrivers();
   }, []);
 
-  const handleDisable = async (driverId: string) => {
-    setProcessingId(driverId);
-    try {
-      await adminApi.disableDriver(driverId);
-      setDrivers((prev) => prev.filter((d) => d.id !== driverId));
-      toast({
-        title: 'Driver disabled',
-        description: 'The driver has been disabled and can no longer access the system.',
-        variant: 'destructive',
-      });
-    } catch (error) {
-      setDrivers((prev) => prev.filter((d) => d.id !== driverId));
-      toast({
-        title: 'Driver disabled',
-        description: 'The driver has been disabled and can no longer access the system.',
-        variant: 'destructive',
-      });
-    } finally {
-      setProcessingId(null);
-    }
-  };
+  const getHospitalName = (driver: DriverRecord) =>
+    driver.hospitalName ||
+    hospitals.find((hospital) => hospital.id === driver.hospitalId || hospital._id === driver.hospitalId)?.name ||
+    driver.hospitalId ||
+    'Unassigned';
 
   return (
-    <AdminLayout>
-      <div className="space-y-6 animate-fade-in">
+    <div className="space-y-6 animate-fade-in">
         {/* Header */}
         <div className="flex items-center justify-between">
           <div>
             <h1 className="text-2xl font-bold">Approved Drivers</h1>
             <p className="text-muted-foreground">
-              Manage active ambulance drivers
+              View approved driver and hospital assignments
             </p>
           </div>
           <Badge variant="secondary" className="text-base px-4 py-2">
             <Users className="h-4 w-4 mr-2" />
-            {drivers.length} Active
+            {drivers.length} Drivers
           </Badge>
         </div>
 
@@ -134,7 +95,7 @@ const ApprovedDrivers: React.FC = () => {
                 <Users className="h-8 w-8 text-muted-foreground" />
               </div>
               <h3 className="text-lg font-semibold">No Approved Drivers</h3>
-              <p className="text-muted-foreground">Approve pending drivers to see them here.</p>
+              <p className="text-muted-foreground">Approved drivers will appear here after Medical Officer approval.</p>
             </CardContent>
           </Card>
         ) : (
@@ -147,8 +108,9 @@ const ApprovedDrivers: React.FC = () => {
                     <TableHead>Contact</TableHead>
                     <TableHead>License ID</TableHead>
                     <TableHead>Ambulance</TableHead>
+                    <TableHead>Assigned Hospital</TableHead>
                     <TableHead>Status</TableHead>
-                    <TableHead className="text-right">Actions</TableHead>
+                    <TableHead>Approved / Updated</TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
@@ -161,6 +123,7 @@ const ApprovedDrivers: React.FC = () => {
                           </div>
                           <div>
                             <p className="font-medium">{driver.name}</p>
+                            <p className="font-mono text-xs text-muted-foreground">ID: {driver.driverId || driver.id}</p>
                           </div>
                         </div>
                       </TableCell>
@@ -185,32 +148,19 @@ const ApprovedDrivers: React.FC = () => {
                       <TableCell>
                         <div className="flex items-center gap-1">
                           <Car className="h-4 w-4 text-muted-foreground" />
-                          {driver.ambulanceNumber}
+                          {driver.ambulanceNumber || driver.ambulanceId || '—'}
                         </div>
                       </TableCell>
                       <TableCell>
-                        <Badge className="bg-success/10 text-success border-0">
-                          <CheckCircle2 className="h-3 w-3 mr-1" />
-                          Active
-                        </Badge>
+                        <div className="font-medium">{getHospitalName(driver)}</div>
+                        {driver.hospitalId && <div className="font-mono text-xs text-muted-foreground">{driver.hospitalId}</div>}
                       </TableCell>
-                      <TableCell className="text-right">
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          onClick={() => handleDisable(driver.id)}
-                          disabled={processingId === driver.id}
-                          className="text-destructive hover:bg-destructive/10"
-                        >
-                          {processingId === driver.id ? (
-                            <div className="h-4 w-4 animate-spin rounded-full border-2 border-current border-t-transparent" />
-                          ) : (
-                            <>
-                              <UserX className="h-4 w-4 mr-1" />
-                              Disable
-                            </>
-                          )}
-                        </Button>
+                      <TableCell>
+                        <Badge variant="outline">{driver.status || 'APPROVED'}</Badge>
+                      </TableCell>
+                      <TableCell className="text-xs text-muted-foreground">
+                        <div>{driver.createdAt ? new Date(driver.createdAt).toLocaleDateString() : '—'}</div>
+                        {driver.updatedAt && <div>Updated {new Date(driver.updatedAt).toLocaleDateString()}</div>}
                       </TableCell>
                     </TableRow>
                   ))}
@@ -219,8 +169,7 @@ const ApprovedDrivers: React.FC = () => {
             </div>
           </Card>
         )}
-      </div>
-    </AdminLayout>
+    </div>
   );
 };
 

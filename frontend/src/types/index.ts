@@ -1,21 +1,21 @@
 // User roles
-export type UserRole = 'admin' | 'driver';
+export type UserRole = 'admin' | 'driver' | 'medical-officer' | 'tmc' | 'tmc-operator' | 'tmc-supervisor';
 
-// Driver status
-export type DriverStatus = 'pending' | 'approved' | 'rejected' | 'disabled';
-
-// Trip status
+export type DriverStatus = 'pending' | 'approved' | 'rejected' | 'disabled' | 'active';
 export type TripStatus = 'active' | 'completed' | 'cancelled';
 
-// User interface
 export interface User {
   id: string;
   email: string;
   role: UserRole;
   name: string;
+  hospitalId?: string;
+  driverId?: string;
+  ambulanceId?: string;
+  ambulanceNumber?: string;
+  username?: string;
 }
 
-// Driver interface
 export interface Driver {
   id: string;
   name: string;
@@ -23,12 +23,17 @@ export interface Driver {
   phone: string;
   licenseId: string;
   ambulanceNumber?: string;
+  ambulanceId?: string;
+  driverId?: string;
   status: DriverStatus;
+  currentLocation?: Location;
+  currentTripId?: string;
   createdAt?: string;
   updatedAt?: string;
+  removalReason?: string;
+  removedAt?: string;
 }
 
-// Hospital interface
 export interface Hospital {
   id: string;
   name: string;
@@ -39,7 +44,6 @@ export interface Hospital {
   duration?: string;
 }
 
-// Location interface
 export interface Location {
   latitude: number;
   longitude: number;
@@ -49,7 +53,6 @@ export interface Location {
   signalType?: string;
 }
 
-// Trip interface
 export interface Trip {
   id: string;
   driverId: string;
@@ -65,7 +68,17 @@ export interface Trip {
   eta?: string;
 }
 
-// Route interface
+export interface DriverHospital {
+  id: string;
+  name: string;
+  address: string;
+  latitude: number;
+  longitude: number;
+  distanceKm: number;
+  etaMin: number;
+  isPreferred: boolean;
+}
+
 export interface Route {
   polyline: string;
   distance: string;
@@ -79,10 +92,13 @@ export interface RouteStep {
   duration: string;
 }
 
-// Auth interfaces
 export interface LoginCredentials {
-  email: string;
+  email?: string;
+  username?: string;
   password: string;
+  role?: string;
+  driverId?: string;
+  ambulanceId?: string;
 }
 
 export interface DriverSignupData {
@@ -99,7 +115,36 @@ export interface AuthResponse {
   user: User;
 }
 
-// API Response wrapper
+export interface IssuedCredentials {
+  id?: string;
+  driverId?: string;
+  ambulanceId?: string;
+  hospitalId?: string;
+  username: string;
+  role: string;
+  temporaryPassword: string;
+}
+
+export interface TmcUser {
+  id: string;
+  name: string;
+  email: string;
+  username: string;
+  role: 'tmc' | 'tmc-operator' | 'tmc-supervisor' | 'medical-officer';
+  status: string;
+  createdAt?: string;
+  updatedAt?: string;
+  hospitalId?: string;
+}
+
+export interface HospitalRegistration {
+  id: string;
+  name: string;
+  email: string;
+  status: string;
+  registrationNumber: string;
+}
+
 export interface ApiResponse<T> {
   success: boolean;
   data?: T;

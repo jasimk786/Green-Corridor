@@ -1,238 +1,124 @@
-import React, { useState, useEffect } from 'react';
-import AdminLayout from '@/components/AdminLayout';
-import { adminApi } from '@/services/api';
-import { Driver } from '@/types';
-import { Button } from '@/components/ui/button';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import React, { useEffect, useMemo, useState } from 'react';
+import { Activity, Ambulance, BarChart3, Building2, ClipboardList, Cpu, FileText, ShieldAlert, Stethoscope, Users } from 'lucide-react';
+import type { LucideIcon } from 'lucide-react';
+import { Bar, BarChart, CartesianGrid, Cell, Pie, PieChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
+import { DashboardLayout } from '@/components/layouts/DashboardLayout';
+import { adminApi, adminExtApi } from '@/services/api';
 import { Badge } from '@/components/ui/badge';
-import { useToast } from '@/hooks/use-toast';
-import { 
-  UserCheck, 
-  UserX, 
-  Phone, 
-  Mail, 
-  Car,
-  FileText,
-  Clock,
-  AlertCircle,
-  Users
-} from 'lucide-react';
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+
+interface RecordItem { id?: string; name?: string; email?: string; phone?: string; address?: string; registrationNumber?: string; status?: string; role?: string; module?: string; action?: string; timestamp?: string; createdAt?: string; hospitalId?: string; hospitalName?: string; }
+interface Metric { label: string; value: number; icon: LucideIcon; color: string; }
+
+const asRecords = (value: unknown): RecordItem[] => Array.isArray(value) ? value as RecordItem[] : [];
 
 const AdminDashboard: React.FC = () => {
-  const [pendingDrivers, setPendingDrivers] = useState<Driver[]>([]);
+  const [data, setData] = useState<Record<string, RecordItem[]>>({});
   const [isLoading, setIsLoading] = useState(true);
-  const [processingId, setProcessingId] = useState<string | null>(null);
-  const { toast } = useToast();
-
-  const fetchPendingDrivers = async () => {
-    try {
-      const drivers = await adminApi.getPendingDrivers();
-      setPendingDrivers(drivers);
-    } catch (error) {
-      console.error('Failed to fetch pending drivers:', error);
-      // For demo purposes, show mock data
-      setPendingDrivers([
-        {
-          id: '1',
-          name: 'John Smith',
-          email: 'john.smith@example.com',
-          phone: '1234567890',
-          licenseId: 'DL-12345',
-          ambulanceNumber: 'AMB-001',
-          status: 'pending',
-          createdAt: new Date().toISOString(),
-          updatedAt: new Date().toISOString(),
-        },
-        {
-          id: '2',
-          name: 'Sarah Johnson',
-          email: 'sarah.j@example.com',
-          phone: '0987654321',
-          licenseId: 'DL-67890',
-          ambulanceNumber: 'AMB-002',
-          status: 'pending',
-          createdAt: new Date(Date.now() - 86400000).toISOString(),
-          updatedAt: new Date(Date.now() - 86400000).toISOString(),
-        },
-      ]);
-    } finally {
-      setIsLoading(false);
-    }
-  };
 
   useEffect(() => {
-    fetchPendingDrivers();
+    const load = async () => {
+      const results = await Promise.allSettled([
+        adminExtApi.getHospitals(),
+        adminExtApi.getMedicalOfficers(),
+        adminExtApi.getAmbulances(),
+        adminApi.getApprovedDrivers(),
+        adminApi.getTmcUsers(),
+        adminApi.getLiveAmbulances(),
+        adminApi.getTripLogs(),
+        adminApi.getHardwareDevices(),
+        adminExtApi.getAuditLogs(),
+      ]);
+      const keys = ['hospitals', 'officers', 'ambulances', 'drivers', 'tmcUsers', 'live', 'trips', 'devices', 'audit'];
+      const next: Record<string, RecordItem[]> = {};
+      results.forEach((result, index) => { next[keys[index]] = result.status === 'fulfilled' ? asRecords(result.value) : []; });
+      setData(next);
+      setIsLoading(false);
+    };
+    void load();
   }, []);
 
-  const handleApprove = async (driverId: string) => {
-    setProcessingId(driverId);
-    try {
-      await adminApi.approveDriver(driverId);
-      setPendingDrivers((prev) => prev.filter((d) => d.id !== driverId));
-      toast({
-        title: 'Driver approved',
-        description: 'The driver can now log in and access the system.',
-      });
-    } catch (error) {
-      // For demo, just remove from list
-      setPendingDrivers((prev) => prev.filter((d) => d.id !== driverId));
-      toast({
-        title: 'Driver approved',
-        description: 'The driver can now log in and access the system.',
-      });
-    } finally {
-      setProcessingId(null);
-    }
-  };
+  const hospitals = data.hospitals || [];
+  const officers = data.officers || [];
+  const ambulances = data.ambulances || [];
+  const drivers = data.drivers || [];
+  const tmcUsers = data.tmcUsers || [];
+  const live = data.live || [];
+  const trips = data.trips || [];
+  const devices = data.devices || [];
+  const audit = data.audit || [];
+  const activeTrips = trips.filter((trip) => String(trip.status).toUpperCase() === 'ACTIVE' || Boolean((trip as RecordItem & { emergencyActive?: boolean; emergency_active?: boolean }).emergencyActive ?? (trip as RecordItem & { emergency_active?: boolean }).emergency_active));
+  const activeAmbulances = live.length;
+  const statusData = useMemo(() => [
+    { name: 'Active', value: ambulances.filter((item) => /active|available|on trip/i.test(item.status || '')).length },
+    { name: 'Inactive', value: Math.max(0, ambulances.length - ambulances.filter((item) => /active|available|on trip/i.test(item.status || '')).length) },
+  ], [ambulances]);
+  const COLORS = ['#16a34a', '#94a3b8'];
 
-  const handleReject = async (driverId: string) => {
-    setProcessingId(driverId);
-    try {
-      await adminApi.rejectDriver(driverId);
-      setPendingDrivers((prev) => prev.filter((d) => d.id !== driverId));
-      toast({
-        title: 'Driver rejected',
-        description: 'The registration request has been rejected.',
-        variant: 'destructive',
-      });
-    } catch (error) {
-      // For demo, just remove from list
-      setPendingDrivers((prev) => prev.filter((d) => d.id !== driverId));
-      toast({
-        title: 'Driver rejected',
-        description: 'The registration request has been rejected.',
-        variant: 'destructive',
-      });
-    } finally {
-      setProcessingId(null);
-    }
-  };
-
-  const formatDate = (dateString: string) => {
-    return new Date(dateString).toLocaleDateString('en-US', {
-      month: 'short',
-      day: 'numeric',
-      year: 'numeric',
-      hour: '2-digit',
-      minute: '2-digit',
-    });
-  };
+  const metrics: Metric[] = [
+    { label: 'Hospitals', value: hospitals.length, icon: Building2, color: 'text-blue-600' },
+    { label: 'Medical Officers', value: officers.length, icon: Stethoscope, color: 'text-teal-600' },
+    { label: 'Ambulances', value: ambulances.length, icon: Ambulance, color: 'text-red-600' },
+    { label: 'Drivers', value: drivers.length, icon: Users, color: 'text-green-600' },
+    { label: 'TMC Users', value: tmcUsers.length, icon: Activity, color: 'text-indigo-600' },
+    { label: 'Live Monitoring', value: activeAmbulances, icon: BarChart3, color: 'text-orange-600' },
+    { label: 'Emergency Trips', value: activeTrips.length, icon: ShieldAlert, color: 'text-rose-600' },
+    { label: 'Devices', value: devices.length, icon: Cpu, color: 'text-purple-600' },
+  ];
 
   return (
-    <AdminLayout>
-      <div className="space-y-6 animate-fade-in">
-        {/* Header */}
+    <DashboardLayout role="admin">
+      <div className="space-y-6">
         <div>
-          <h1 className="text-2xl font-bold">Pending Approvals</h1>
-          <p className="text-muted-foreground">
-            Review and approve driver registration requests
-          </p>
+          <h1 className="text-2xl font-bold">Admin Dashboard</h1>
+          <p className="text-muted-foreground">Complete read-only overview of the Green Corridor system.</p>
         </div>
 
-        {/* Stats Card */}
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-          <Card className="shadow-soft">
-            <CardContent className="flex items-center gap-4 p-6">
-              <div className="flex h-12 w-12 items-center justify-center rounded-full bg-warning/10">
-                <Clock className="h-6 w-6 text-warning" />
-              </div>
-              <div>
-                <p className="text-2xl font-bold">{pendingDrivers.length}</p>
-                <p className="text-sm text-muted-foreground">Pending Requests</p>
-              </div>
+          {metrics.map(({ label, value, icon: Icon, color }) => (
+            <Card key={label}><CardContent className="flex items-center gap-3 p-5">
+              <Icon className={`h-6 w-6 ${color}`} />
+              <div><p className="text-sm text-muted-foreground">{label}</p><p className="text-2xl font-semibold">{isLoading ? '—' : value}</p></div>
+            </CardContent></Card>
+          ))}
+        </div>
+
+        <div className="grid gap-6 lg:grid-cols-2">
+          <Card>
+            <CardHeader><CardTitle className="flex items-center gap-2"><BarChart3 className="h-5 w-5" />System Records</CardTitle></CardHeader>
+            <CardContent className="h-72">
+              <ResponsiveContainer width="100%" height="100%">
+                <BarChart data={metrics.slice(0, 6).map(({ label, value }) => ({ name: label, total: value }))}>
+                  <CartesianGrid strokeDasharray="3 3" /><XAxis dataKey="name" angle={-25} textAnchor="end" height={60} /><YAxis allowDecimals={false} /><Tooltip /><Bar dataKey="total" fill="#2563eb" radius={[4, 4, 0, 0]} />
+                </BarChart>
+              </ResponsiveContainer>
+            </CardContent>
+          </Card>
+          <Card>
+            <CardHeader><CardTitle className="flex items-center gap-2"><Ambulance className="h-5 w-5" />Ambulance Status</CardTitle></CardHeader>
+            <CardContent className="h-72">
+              {ambulances.length === 0 ? <p className="flex h-full items-center justify-center text-sm text-muted-foreground">No ambulance data available.</p> : (
+                <ResponsiveContainer width="100%" height="100%">
+                  <PieChart><Pie data={statusData} dataKey="value" nameKey="name" cx="50%" cy="50%" outerRadius={90} label>{statusData.map((entry, index) => <Cell key={entry.name} fill={COLORS[index]} />)}</Pie><Tooltip /></PieChart>
+                </ResponsiveContainer>
+              )}
             </CardContent>
           </Card>
         </div>
 
-        {/* Pending Drivers List */}
-        {isLoading ? (
-          <div className="flex items-center justify-center py-12">
-            <div className="flex flex-col items-center gap-4">
-              <div className="h-10 w-10 animate-spin rounded-full border-4 border-primary border-t-transparent" />
-              <p className="text-muted-foreground">Loading pending drivers...</p>
-            </div>
-          </div>
-        ) : pendingDrivers.length === 0 ? (
-          <Card className="shadow-soft">
-            <CardContent className="flex flex-col items-center justify-center py-16">
-              <div className="mb-4 flex h-16 w-16 items-center justify-center rounded-full bg-muted">
-                <Users className="h-8 w-8 text-muted-foreground" />
-              </div>
-              <h3 className="text-lg font-semibold">No Pending Requests</h3>
-              <p className="text-muted-foreground">All driver registrations have been processed.</p>
-            </CardContent>
-          </Card>
-        ) : (
-          <div className="grid gap-4 md:grid-cols-2">
-            {pendingDrivers.map((driver) => (
-              <Card key={driver.id} className="shadow-soft hover:shadow-medium transition-shadow">
-                <CardHeader className="pb-3">
-                  <div className="flex items-start justify-between">
-                    <div>
-                      <CardTitle className="text-lg">{driver.name}</CardTitle>
-                      <CardDescription className="flex items-center gap-1 mt-1">
-                        <Clock className="h-3 w-3" />
-                        Applied {formatDate(driver.createdAt)}
-                      </CardDescription>
-                    </div>
-                    <Badge variant="secondary" className="bg-warning/10 text-warning border-0">
-                      Pending
-                    </Badge>
-                  </div>
-                </CardHeader>
-                <CardContent className="space-y-4">
-                  <div className="grid gap-3 text-sm">
-                    <div className="flex items-center gap-2 text-muted-foreground">
-                      <Mail className="h-4 w-4" />
-                      <span>{driver.email}</span>
-                    </div>
-                    <div className="flex items-center gap-2 text-muted-foreground">
-                      <Phone className="h-4 w-4" />
-                      <span>{driver.phone}</span>
-                    </div>
-                    <div className="flex items-center gap-2 text-muted-foreground">
-                      <FileText className="h-4 w-4" />
-                      <span>License: {driver.licenseId}</span>
-                    </div>
-                    <div className="flex items-center gap-2 text-muted-foreground">
-                      <Car className="h-4 w-4" />
-                      <span>Ambulance: {driver.ambulanceNumber}</span>
-                    </div>
-                  </div>
-                  
-                  <div className="flex gap-2 pt-2">
-                    <Button
-                      onClick={() => handleApprove(driver.id)}
-                      disabled={processingId === driver.id}
-                      className="flex-1"
-                      variant="success"
-                    >
-                      {processingId === driver.id ? (
-                        <div className="h-4 w-4 animate-spin rounded-full border-2 border-current border-t-transparent" />
-                      ) : (
-                        <>
-                          <UserCheck className="h-4 w-4" />
-                          Approve
-                        </>
-                      )}
-                    </Button>
-                    <Button
-                      onClick={() => handleReject(driver.id)}
-                      disabled={processingId === driver.id}
-                      variant="destructive"
-                      className="flex-1"
-                    >
-                      <UserX className="h-4 w-4" />
-                      Reject
-                    </Button>
-                  </div>
-                </CardContent>
-              </Card>
-            ))}
-          </div>
-        )}
+        <div className="grid gap-6 lg:grid-cols-2">
+          <Card><CardHeader><CardTitle className="flex items-center gap-2"><ClipboardList className="h-5 w-5" />Monitoring & Emergency Trips</CardTitle></CardHeader><CardContent className="space-y-3">
+            {live.slice(0, 5).map((item) => <div key={item.id || item.hospitalName} className="flex items-center justify-between rounded border p-3 text-sm"><span>{item.hospitalName || 'Live ambulance'}</span><Badge className="bg-green-500">LIVE</Badge></div>)}
+            {activeTrips.slice(0, 5).map((item) => <div key={item.id} className="flex items-center justify-between rounded border p-3 text-sm"><span>{item.hospitalName || 'Emergency trip'}</span><Badge variant="outline">ACTIVE</Badge></div>)}
+            {!live.length && !activeTrips.length && <p className="text-sm text-muted-foreground">No active monitoring or emergency trips.</p>}
+          </CardContent></Card>
+          <Card><CardHeader><CardTitle className="flex items-center gap-2"><FileText className="h-5 w-5" />Recent Reports & Audit Activity</CardTitle></CardHeader><CardContent className="space-y-3">
+            {[...audit, ...trips].sort((a, b) => String(b.timestamp || '').localeCompare(String(a.timestamp || ''))).slice(0, 8).map((item, index) => <div key={item.id || `${item.action}-${index}`} className="flex items-center justify-between rounded border p-3 text-sm"><span>{item.action || item.module || item.hospitalName || 'Trip report'}</span><span className="text-xs text-muted-foreground">{item.timestamp ? new Date(item.timestamp).toLocaleString() : 'Record available'}</span></div>)}
+            {!audit.length && !trips.length && <p className="text-sm text-muted-foreground">No reports or audit activity available.</p>}
+          </CardContent></Card>
+        </div>
       </div>
-    </AdminLayout>
+    </DashboardLayout>
   );
 };
 

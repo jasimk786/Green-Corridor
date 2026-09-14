@@ -1,51 +1,44 @@
 import axios, { AxiosInstance, AxiosError } from 'axios';
-import { 
-  LoginCredentials, 
-  DriverSignupData, 
-  AuthResponse, 
-  Driver, 
-  Hospital, 
-  Route, 
+import {
+  LoginCredentials,
+  DriverSignupData,
+  AuthResponse,
+  Driver,
+  Hospital,
+  Route,
   Trip,
   Location,
-  ApiResponse 
+  ApiResponse,
+  IssuedCredentials,
+  HospitalRegistration,
+  TmcUser,
+  User,
 } from '@/types';
 
-// Create axios instance with base configuration
 const configuredBaseUrl = (import.meta.env.VITE_API_BASE_URL || '').trim();
 const API_BASE_URL = configuredBaseUrl || '/api';
 
 const api: AxiosInstance = axios.create({
   baseURL: API_BASE_URL,
-  headers: {
-    'Content-Type': 'application/json',
-  },
+  headers: { 'Content-Type': 'application/json' },
 });
 
-// Request interceptor to add auth token
 api.interceptors.request.use(
   (config) => {
-    // Helps avoid ngrok browser interstitial page for API calls.
     config.headers['ngrok-skip-browser-warning'] = 'true';
-
     const token = localStorage.getItem('token');
-    if (token) {
-      config.headers.Authorization = `Bearer ${token}`;
-    }
+    if (token) config.headers.Authorization = `Bearer ${token}`;
     return config;
   },
   (error) => Promise.reject(error)
 );
 
-// Response interceptor for error handling
 api.interceptors.response.use(
   (response) => response,
   (error: AxiosError) => {
-    // Only logout on 401 from auth-protected endpoints, not from general API errors
     if (error.response?.status === 401) {
       const url = error.config?.url || '';
-      // Don't logout for map/route endpoints or if already on login page
-      if (!url.includes('/map/') && !url.includes('/auth/')) {
+      if (!url.includes('/auth/login') && !url.includes('/auth/me') && !url.includes('/auth/signup') && !window.location.pathname.includes('/login')) {
         localStorage.removeItem('token');
         localStorage.removeItem('user');
         window.location.href = '/login';
@@ -55,10 +48,14 @@ api.interceptors.response.use(
   }
 );
 
-// Auth API
 export const authApi = {
-  login: async (credentials: LoginCredentials): Promise<AuthResponse> => {
+  login: async (credentials: LoginCredentials & { username?: string; role?: string }): Promise<AuthResponse> => {
     const response = await api.post<AuthResponse>('/auth/login', credentials);
+    return response.data;
+  },
+
+  getCurrentUser: async (): Promise<User | null> => {
+    const response = await api.get<User>('/auth/me');
     return response.data;
   },
 
@@ -73,8 +70,26 @@ export const authApi = {
   },
 };
 
-// Admin API
 export const adminApi = {
+  getTmcUsers: async (): Promise<TmcUser[]> => {
+    const response = await api.get<TmcUser[]>('/admin/tmc-users');
+    return response.data;
+  },
+
+  createTmc: async (data: { name: string; email: string; username: string; tmcRole: 'operator' | 'supervisor'; password?: string; sendTo?: string }): Promise<IssuedCredentials> => {
+    const response = await api.post<IssuedCredentials>('/admin/tmc-users', data);
+    return response.data;
+  },
+
+  resetTmcPassword: async (userId: string): Promise<IssuedCredentials> => {
+    const response = await api.post<IssuedCredentials>(`/admin/tmc-users/${userId}/reset-password`);
+    return response.data;
+  },
+  removeTmcUser: async (userId: string, reason: string): Promise<{ message: string; reason: string }> => {
+    const response = await api.post<{ message: string; reason: string }>(`/admin/tmc-users/${userId}/remove`, { reason });
+    return response.data;
+  },
+
   getPendingDrivers: async (): Promise<Driver[]> => {
     const response = await api.get<Driver[]>('/admin/pending-drivers');
     return response.data;
@@ -85,8 +100,8 @@ export const adminApi = {
     return response.data;
   },
 
-  approveDriver: async (driverId: string): Promise<ApiResponse<null>> => {
-    const response = await api.post<ApiResponse<null>>('/admin/approve-driver', { driverId });
+  approveDriver: async (driverId: string): Promise<ApiResponse<null> & { driverId?: string; ambulanceId?: string; temporaryPassword?: string }> => {
+    const response = await api.post<ApiResponse<null> & { driverId?: string; ambulanceId?: string; temporaryPassword?: string }>('/admin/approve-driver', { driverId });
     return response.data;
   },
 
@@ -105,160 +120,84 @@ export const adminApi = {
     return response.data;
   },
 
-  getLiveAmbulances: async (): Promise<Array<{
-    tripId?: string;
-    hospitalName?: string;
-    hospitalAddress?: string;
-    destination?: {
-      latitude?: number;
-      longitude?: number;
-    };
-    route?: {
-      distanceKm?: number;
-      etaMin?: number;
-      note?: string;
-      plannedEtaMin?: number;
-      currentEtaMin?: number;
-      etaDriftMin?: number;
-      etaDriftStatus?: 'on-time' | 'warning' | 'critical';
-      signalDensityPerKm?: number;
-      switchCount?: number;
-      lastSwitchReason?: string;
-      lastSwitchFrom?: string;
-      lastSwitchTo?: string;
-      lastSwitchedAt?: string;
-      switchEvents?: Array<{
-        switchedAt?: string;
-        reason?: string;
-        fromRouteLabel?: string;
-        toRouteLabel?: string;
-        fromEtaMin?: number;
-        toEtaMin?: number;
-        trafficLevel?: string;
-        redSignals?: number;
-      }>;
-      predictedEtaMin?: number;
-      predictionConfidence?: number;
-      predictionModel?: string;
-      predictionInputs?: {
-        historicalSpeedKmh?: number;
-        liveSpeedKmh?: number;
-        blendedSpeedKmh?: number;
-        timeOfDayFactor?: number;
-        historySampleCount?: number;
-      };
-    };
-    health?: {
-      gpsAgeSec?: number;
-      gpsAccuracyM?: number;
-      batteryLevel?: number;
-      signalType?: string;
-      signalScore?: number;
-      isGpsStale?: boolean;
-    };
-    startedAt?: string;
-    status?: string;
-    lastUpdate?: number;
-    driver: Partial<Driver> | null;
-    location: Partial<Location> | null;
-    emergency_active?: boolean;
-    emergency_last_alert_at?: string;
-    emergency_last_reason?: string;
-    emergency_last_device_id?: string;
-  }>> => {
-    const response = await api.get<Array<{
-      tripId?: string;
-      hospitalName?: string;
-      hospitalAddress?: string;
-      destination?: {
-        latitude?: number;
-        longitude?: number;
-      };
-      route?: {
-        distanceKm?: number;
-        etaMin?: number;
-        note?: string;
-        plannedEtaMin?: number;
-        currentEtaMin?: number;
-        etaDriftMin?: number;
-        etaDriftStatus?: 'on-time' | 'warning' | 'critical';
-        signalDensityPerKm?: number;
-        switchCount?: number;
-        lastSwitchReason?: string;
-        lastSwitchFrom?: string;
-        lastSwitchTo?: string;
-        lastSwitchedAt?: string;
-        switchEvents?: Array<{
-          switchedAt?: string;
-          reason?: string;
-          fromRouteLabel?: string;
-          toRouteLabel?: string;
-          fromEtaMin?: number;
-          toEtaMin?: number;
-          trafficLevel?: string;
-          redSignals?: number;
-        }>;
-        predictedEtaMin?: number;
-        predictionConfidence?: number;
-        predictionModel?: string;
-        predictionInputs?: {
-          historicalSpeedKmh?: number;
-          liveSpeedKmh?: number;
-          blendedSpeedKmh?: number;
-          timeOfDayFactor?: number;
-          historySampleCount?: number;
-        };
-      };
-      health?: {
-        gpsAgeSec?: number;
-        gpsAccuracyM?: number;
-        batteryLevel?: number;
-        signalType?: string;
-        signalScore?: number;
-        isGpsStale?: boolean;
-      };
-      startedAt?: string;
-      status?: string;
-      lastUpdate?: number;
-      driver: Partial<Driver> | null;
-      location: Partial<Location> | null;
-      emergency_active?: boolean;
-      emergency_last_alert_at?: string;
-      emergency_last_reason?: string;
-      emergency_last_device_id?: string;
-    }>>('/admin/live-ambulances');
+  getHardwareDevices: async (): Promise<any[]> => {
+    try {
+      const response = await api.get<any[]>('/admin/devices');
+      return response.data;
+    } catch {
+      return [];
+    }
+  },
+
+  getLiveAmbulances: async (): Promise<any[]> => {
+    const response = await api.get<any[]>('/admin/live-ambulances');
     return response.data;
   },
 };
 
-// Map API
+export const onboardingApi = {
+  registerHospital: async (data: { name: string; email: string; phone: string; address: string; registrationNumber: string }): Promise<HospitalRegistration> => {
+    const response = await api.post<HospitalRegistration>('/hospitals/register', data);
+    return response.data;
+  },
+
+  getPendingHospitals: async (): Promise<HospitalRegistration[]> => {
+    const response = await api.get<HospitalRegistration[]>('/tmc/pending-hospitals');
+    return response.data;
+  },
+
+  getVerifiedHospitals: async (): Promise<HospitalRegistration[]> => {
+    const response = await api.get<HospitalRegistration[]>('/tmc/verified-hospitals');
+    return response.data;
+  },
+
+  verifyHospital: async (hospitalId: string, approved = true, reason?: string) => {
+    const response = await api.post('/tmc/verify-hospital', { hospitalId, approved, reason });
+    return response.data as { id: string; status: string };
+  },
+
+  createMedicalOfficer: async (data: { hospitalId?: string; hospitalName?: string; name: string; email: string; username: string; password?: string; sendTo?: string }): Promise<IssuedCredentials> => {
+    const response = await api.post<IssuedCredentials>('/tmc/medical-officers', data);
+    return response.data;
+  },
+
+  getMedicalOfficers: async (): Promise<TmcUser[]> => {
+    const response = await api.get<TmcUser[]>('/tmc/medical-officers');
+    return response.data;
+  },
+
+  resetMedicalOfficerPassword: async (userId: string): Promise<IssuedCredentials> => {
+    const response = await api.post<IssuedCredentials>(`/tmc/medical-officers/${userId}/reset-password`);
+    return response.data;
+  },
+  removeMedicalOfficer: async (userId: string, reason: string): Promise<{ message: string }> => {
+    const response = await api.post<{ message: string }>(`/tmc/medical-officers/${userId}/remove`, { reason });
+    return response.data;
+  },
+
+  getPendingDrivers: async (): Promise<Driver[]> => {
+    const response = await api.get<Driver[]>('/medical-officer/pending-drivers');
+    return response.data;
+  },
+
+  approveDriver: async (driverId: string, ambulanceId?: string): Promise<IssuedCredentials> => {
+    const response = await api.post<IssuedCredentials>('/medical-officer/approve-driver', { driverId, ambulanceId });
+    return response.data;
+  },
+};
+
 export const mapApi = {
   getNearbyHospitals: async (latitude: number, longitude: number): Promise<Hospital[]> => {
-    const response = await api.get<Hospital[]>('/map/nearby-hospitals', {
-      params: { latitude, longitude },
-    });
+    const response = await api.get<Hospital[]>('/map/nearby-hospitals', { params: { latitude, longitude } });
     return response.data;
   },
 
-  getRoute: async (
-    originLat: number,
-    originLng: number,
-    destLat: number,
-    destLng: number
-  ): Promise<Route> => {
-    const response = await api.get<Route>('/map/route', {
-      params: {
-        originLat,
-        originLng,
-        destLat,
-        destLng,
-      },
-    });
+  getRoute: async (originLat: number, originLng: number, destLat: number, destLng: number): Promise<Route> => {
+    const response = await api.get<Route>('/map/route', { params: { originLat, originLng, destLat, destLng } });
     return response.data;
   },
 };
 
-// Trip API
 export const tripApi = {
   startTrip: async (
     hospitalId: string,
@@ -284,16 +223,10 @@ export const tripApi = {
     try {
       const rawUser = localStorage.getItem('user');
       if (rawUser) {
-        const parsedUser = JSON.parse(rawUser) as { id?: string; name?: string; ambulanceNumber?: string };
-        driverContext = {
-          id: parsedUser.id,
-          name: parsedUser.name,
-          ambulanceNumber: parsedUser.ambulanceNumber,
-        };
+        const parsedUser = JSON.parse(rawUser);
+        driverContext = { id: parsedUser.id, name: parsedUser.name, ambulanceNumber: parsedUser.ambulanceNumber };
       }
-    } catch (_error) {
-      // Ignore malformed localStorage user payload.
-    }
+    } catch { /* ignore */ }
 
     const response = await api.post<Trip>('/trip/start', {
       hospitalId,
@@ -302,167 +235,134 @@ export const tripApi = {
       driverId: driverContext.id,
       driverName: driverContext.name,
       ambulanceNumber: driverContext.ambulanceNumber,
-      hospitalName: details?.hospitalName,
-      hospitalAddress: details?.hospitalAddress,
-      destinationLatitude: details?.destinationLatitude,
-      destinationLongitude: details?.destinationLongitude,
-      routeDistanceKm: details?.routeDistanceKm,
-      routeEtaMin: details?.routeEtaMin,
-      routeNote: details?.routeNote,
-      signalCount: details?.signalCount,
-      signalDensityPerKm: details?.signalDensityPerKm,
-      routeSwitchCount: details?.routeSwitchCount,
-      routeLastSwitchReason: details?.routeLastSwitchReason,
-      routeLastSwitchFrom: details?.routeLastSwitchFrom,
-      routeLastSwitchTo: details?.routeLastSwitchTo,
-      routeLastSwitchedAt: details?.routeLastSwitchedAt,
+      ...details,
     });
     return response.data;
   },
 
-  reportRouteSwitch: async (
-    tripId: string,
-    payload: {
-      reason: string;
-      fromRouteLabel?: string;
-      toRouteLabel?: string;
-      fromEtaMin?: number;
-      toEtaMin?: number;
-      trafficLevel?: string;
-      redSignals?: number;
-    }
-  ): Promise<{ status: string; switchCount?: number; lastSwitchedAt?: string }> => {
-    const response = await api.post<{ status: string; switchCount?: number; lastSwitchedAt?: string }>('/trip/route-switch', {
-      tripId,
-      ...payload,
-    });
-    return response.data;
+  reportRouteSwitch: async (tripId: string, payload: { reason: string; fromRouteLabel?: string; toRouteLabel?: string; fromEtaMin?: number; toEtaMin?: number; trafficLevel?: string; redSignals?: number }) => {
+    const response = await api.post('/trip/route-switch', { tripId, ...payload });
+    return response.data as { status: string; switchCount?: number; lastSwitchedAt?: string };
   },
 
-  triggerManualAlert: async (
-    tripId: string,
-    payload?: {
-      reason?: string;
-      latitude?: number;
-      longitude?: number;
-    }
-  ): Promise<{ status: string; tripId: string; reason?: string }> => {
-    let lastError: unknown;
-    for (let attempt = 0; attempt < 3; attempt++) {
-      try {
-        const response = await api.post<{ status: string; tripId: string; reason?: string }>(
-          '/trip/manual-alert',
-          {
-            tripId,
-            reason: payload?.reason,
-            latitude: payload?.latitude,
-            longitude: payload?.longitude,
-          },
-          { timeout: 8000 }
-        );
-        return response.data;
-      } catch (error) {
-        lastError = error;
-        const axiosError = error as AxiosError;
-        const status = axiosError.response?.status;
-        const canRetry = status === undefined || status >= 500 || status === 429;
-
-        if (!canRetry || attempt === 2) {
-          throw error;
-        }
-
-        await new Promise((resolve) => setTimeout(resolve, 350 * (attempt + 1)));
-      }
-    }
-
-    throw lastError;
+  triggerManualAlert: async (tripId: string, payload?: { reason?: string; latitude?: number; longitude?: number }) => {
+    const response = await api.post('/trip/manual-alert', { tripId, ...payload }, { timeout: 8000 });
+    return response.data as { status: string; tripId: string; reason?: string };
   },
 
-  clearManualAlert: async (
-    tripId: string,
-    payload?: {
-      reason?: string;
-    }
-  ): Promise<{ status: string; tripId: string; reason?: string }> => {
-    let lastError: unknown;
-    for (let attempt = 0; attempt < 3; attempt++) {
-      try {
-        const response = await api.post<{ status: string; tripId: string; reason?: string }>(
-          '/trip/manual-alert-clear',
-          {
-            tripId,
-            reason: payload?.reason,
-          },
-          { timeout: 8000 }
-        );
-        return response.data;
-      } catch (error) {
-        lastError = error;
-        const axiosError = error as AxiosError;
-        const status = axiosError.response?.status;
-        const canRetry = status === undefined || status >= 500 || status === 429;
-
-        if (!canRetry || attempt === 2) {
-          throw error;
-        }
-
-        await new Promise((resolve) => setTimeout(resolve, 350 * (attempt + 1)));
-      }
-    }
-
-    throw lastError;
+  clearManualAlert: async (tripId: string, payload?: { reason?: string }) => {
+    const response = await api.post('/trip/manual-alert-clear', { tripId, ...payload }, { timeout: 8000 });
+    return response.data as { status: string; tripId: string; reason?: string };
   },
 
-  triggerHardwareButton: async (
-    tripId: string,
-    payload: {
-      deviceId: string;
-      reason?: string;
-      latitude?: number;
-      longitude?: number;
-      pressedAt?: number;
-      deviceToken?: string;
-    }
-  ): Promise<{ status: string; tripId: string; reason?: string }> => {
-    const response = await api.post<{ status: string; tripId: string; reason?: string }>(
-      '/trip/hardware-button',
-      {
-        tripId,
-        deviceId: payload.deviceId,
-        reason: payload.reason,
-        latitude: payload.latitude,
-        longitude: payload.longitude,
-        pressedAt: payload.pressedAt,
-      },
-      {
-        headers: payload.deviceToken
-          ? {
-              'x-device-token': payload.deviceToken,
-            }
-          : undefined,
-      }
-    );
-    return response.data;
+  triggerHardwareButton: async (tripId: string, payload: { deviceId: string; reason?: string; latitude?: number; longitude?: number; pressedAt?: number; deviceToken?: string }) => {
+    const response = await api.post('/trip/hardware-button', { tripId, deviceId: payload.deviceId, reason: payload.reason, latitude: payload.latitude, longitude: payload.longitude, pressedAt: payload.pressedAt }, { headers: payload.deviceToken ? { 'x-device-token': payload.deviceToken } : undefined });
+    return response.data as { status: string; tripId: string; reason?: string };
   },
 
-  updateLocation: async (
-    tripId: string,
-    location: Location
-  ): Promise<{ status: string; autoEnded?: boolean; message?: string; distanceToDestinationKm?: number }> => {
-    const response = await api.post<{ status: string; autoEnded?: boolean; message?: string; distanceToDestinationKm?: number }>('/trip/location-update', {
-      tripId,
-      latitude: location.latitude,
-      longitude: location.longitude,
-      timestamp: location.timestamp,
-      gpsAccuracyM: location.gpsAccuracyM,
-      batteryLevel: location.batteryLevel,
-      signalType: location.signalType,
-    });
-    return response.data;
+  updateLocation: async (tripId: string, location: Location) => {
+    const response = await api.post('/trip/location-update', { tripId, latitude: location.latitude, longitude: location.longitude, timestamp: location.timestamp, gpsAccuracyM: location.gpsAccuracyM, batteryLevel: location.batteryLevel, signalType: location.signalType });
+    return response.data as { status: string; autoEnded?: boolean; message?: string; distanceToDestinationKm?: number };
   },
 
   endTrip: async (tripId: string): Promise<ApiResponse<null>> => {
     const response = await api.post<ApiResponse<null>>('/trip/end', { tripId });
+    return response.data;
+  },
+};
+
+export const driverApi = {
+  getProfile: async () => {
+    const response = await api.get('/driver/profile');
+    return response.data;
+  },
+};
+
+export const medicalOfficerApi = {
+  getPendingDrivers: async (): Promise<Driver[]> => {
+    const response = await api.get<Driver[]>('/medical-officer/pending-drivers');
+    return response.data;
+  },
+  approveDriver: async (driverId: string, ambulanceId?: string): Promise<IssuedCredentials & { message: string }> => {
+    const response = await api.post<IssuedCredentials & { message: string }>('/medical-officer/approve-driver', { driverId, ambulanceId });
+    return response.data;
+  },
+  getHospitals: async (): Promise<any[]> => {
+    const response = await api.get('/medical-officer/hospitals');
+    return response.data;
+  },
+  getAmbulances: async (): Promise<any[]> => {
+    const response = await api.get('/medical-officer/ambulances');
+    return response.data;
+  },
+  getDrivers: async (): Promise<any[]> => {
+    const response = await api.get('/medical-officer/drivers');
+    return response.data;
+  },
+  getTripLogs: async (): Promise<any[]> => {
+    const response = await api.get('/medical-officer/trip-logs');
+    return response.data;
+  },
+  getAuditLogs: async (): Promise<any[]> => {
+    const response = await api.get('/medical-officer/audit-logs');
+    return response.data;
+  },
+};
+
+export const tmcApi = {
+  getStats: async (): Promise<any> => {
+    const response = await api.get('/tmc/stats');
+    return response.data;
+  },
+  getAmbulances: async (): Promise<any[]> => {
+    const response = await api.get('/tmc/ambulances');
+    return response.data;
+  },
+  getSignals: async (): Promise<any[]> => {
+    const response = await api.get('/tmc/signals');
+    return response.data;
+  },
+  getAlerts: async (): Promise<any[]> => {
+    const response = await api.get('/tmc/alerts');
+    return response.data;
+  },
+  getReports: async (): Promise<any[]> => {
+    const response = await api.get('/tmc/reports');
+    return response.data;
+  },
+  getActivityLog: async (): Promise<any[]> => {
+    const response = await api.get('/tmc/activity-log');
+    return response.data;
+  },
+  reportSoftwareError: async (payload: { deviceId: string; error: string; severity?: string }): Promise<any> => {
+    const response = await api.post('/tmc/software-error-reports', payload);
+    return response.data;
+  },
+  getCorridors: async (): Promise<any[]> => {
+    const response = await api.get('/tmc/corridors');
+    return response.data;
+  },
+  getLiveTrips: async (): Promise<any[]> => {
+    const response = await api.get('/admin/live-ambulances');
+    return response.data;
+  },
+};
+
+export const adminExtApi = {
+  getHospitals: async (): Promise<any[]> => {
+    try { const r = await api.get('/admin/hospitals'); return r.data; } catch { return []; }
+  },
+  getMedicalOfficers: async (): Promise<any[]> => {
+    try { const r = await api.get('/admin/medical-officers'); return r.data; } catch { return []; }
+  },
+  getAmbulances: async (): Promise<any[]> => {
+    try { const r = await api.get('/admin/ambulances'); return r.data; } catch { return []; }
+  },
+  getAuditLogs: async (): Promise<any[]> => {
+    try { const r = await api.get('/admin/audit-logs'); return r.data; } catch { return []; }
+  },
+  getSoftwareErrorReports: async (): Promise<any[]> => {
+    const response = await api.get('/admin/software-error-reports');
     return response.data;
   },
 };

@@ -16,13 +16,144 @@ from typing import Optional
 import os
 
 from bson import ObjectId
-from fastapi import APIRouter, Header, HTTPException, status
+from fastapi import APIRouter, Header, HTTPException, Request, status
 from pydantic import BaseModel, Field
 
 from app.database.mongodb import db
 from app.utils.serializers import doc_to_dict
+from app.models.schemas import AuditLog, AuditSearchFilters, AuditLogCreate
 
 router = APIRouter(prefix="/api/trip", tags=["Trip Management"])
+
+
+def _require_auth(request: Request) -> tuple:
+    """Verify that the user is authenticated. Returns (user_id, role)."""
+    if not hasattr(request.state, 'user_id'):
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Authentication required")
+    user_id = getattr(request.state, 'user_id', None)
+    role = getattr(request.state, 'role', 'driver')
+    return user_id, role
+
+
+def _require_driver_or_admin(request: Request) -> tuple:
+    """Verify that the user is authenticated as a driver or admin. Returns (user_id, role)."""
+    user_id, role = _require_auth(request)
+    if role not in ['driver', 'admin', 'medical-officer']:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Driver or admin access required")
+    return user_id, role
+
+
+# Audit logging helper
+async def log_audit_event(action: str, module: str, request: Request, reason: Optional[str] = None, success: bool = True, user: Optional[str] = None, role: Optional[str] = None):
+    """Log an audit event to the database."""
+    try:
+        # Get client IP
+        client_ip = None
+        if hasattr(request, 'client') and request.client:
+            client_ip = request.client.host
+
+        # Get user info from request state if available
+        if not user and hasattr(request, 'state') and request.state:
+            user = getattr(request.state, 'user', None)
+        if not role and hasattr(request, 'state') and request.state:
+            role = getattr(request.state, 'role', None)
+
+        audit_entry = AuditLog(
+            timestamp=datetime.utcnow().isoformat(),
+            user=user,
+            role=role,
+            action=action,
+            module=module,
+            reason=reason,
+            ip_address=client_ip,
+            success=success,
+        )
+
+        # Insert into audit collection
+        await db.audit_logs.insert_one(audit_entry.model_dump(exclude={'id'}))
+    except Exception as e:
+        # Don't let audit logging break the main functionality
+        print(f"Audit logging error: {str(e)}")
+
+
+def require_audit_reason(module: str):
+    """Decorator to ensure Medical Officer actions have a reason."""
+    def decorator(func):
+        async def wrapper(*args, **kwargs):
+            # Check if user is medical-officer
+            user_role = None
+            for arg in args:
+                if hasattr(arg, 'role'):
+                    user_role = arg.role
+                    break
+            # Check kwargs
+            if user_role is None:
+                for kwarg_name, kwarg_val in kwargs.items():
+                    if hasattr(kwarg_val, 'role'):
+                        user_role = kwarg_val.role
+                        break
+
+            # If medical-officer and action is update/delete, reason is required
+            if user_role == 'medical-officer' and reason is None:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail=f"Reason is required for {module} operations by medical officers",
+                )
+
+            return await func(*args, **kwargs)
+        return wrapper
+    return decorator
+
+
+def auto_audit(action: str, module: str):
+    """Decorator to automatically log audit events."""
+    def decorator(func):
+        async def wrapper(*args, **kwargs):
+            request = None
+            # Find Request object in args/kwargs
+            for arg in args:
+                if isinstance(arg, Request):
+                    request = arg
+                    break
+            if request is None:
+                for kwarg_name, kwarg_val in kwargs.items():
+                    if isinstance(kwarg_val, Request):
+                        request = kwarg_val
+                        break
+
+            # Execute the original function
+            result = await func(*args, **kwargs)
+
+            # Auto-log the audit event
+            if request:
+                import asyncio
+                try:
+                    # We'll log asynchronously without waiting
+                    asyncio.create_task(
+                        log_audit_event(
+                            action=action,
+                            module=module,
+                            request=request,
+                            success=True,
+                        )
+                    )
+                except:
+                    pass
+
+            return result
+        return wrapper
+    return decorator
+
+
+def get_client_ip(request: Request) -> Optional[str]:
+    """Extract client IP from request."""
+    if request.client:
+        return request.client.host
+    # Try X-Forwarded-For header
+    forwarded_for = request.headers.get('X-Forwarded-For')
+    if forwarded_for:
+        return forwarded_for.split(',')[0].strip()
+    return None
 
 
 def calculate_distance_km(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
@@ -104,7 +235,8 @@ class RouteSwitchPayload(BaseModel):
 
 
 @router.post("/start", summary="Start Emergency Trip")
-async def start_trip(payload: TripStartPayload):
+async def start_trip(payload: TripStartPayload, request: Request):
+    user_id, role = _require_driver_or_admin(request)
     hospital = None
     hospital_name = payload.hospitalName or "Unknown Hospital"
     hospital_address = payload.hospitalAddress
@@ -159,7 +291,8 @@ async def start_trip(payload: TripStartPayload):
 
 
 @router.post("/location-update", summary="Update Location")
-async def location_update(payload: LocationUpdatePayload):
+async def location_update(payload: LocationUpdatePayload, request: Request):
+    user_id, role = _require_driver_or_admin(request)
     GEOFENCE_AUTO_END_KM = 0.12
 
     try:
@@ -240,7 +373,8 @@ async def location_update(payload: LocationUpdatePayload):
 
 
 @router.post("/end", summary="End Trip")
-async def end_trip(payload: TripEndPayload):
+async def end_trip(payload: TripEndPayload, request: Request):
+    user_id, role = _require_driver_or_admin(request)
     try:
         oid = ObjectId(payload.tripId)
     except Exception:
@@ -264,7 +398,8 @@ async def end_trip(payload: TripEndPayload):
 
 
 @router.post("/manual-alert", summary="Manual Alert")
-async def manual_alert(payload: ManualAlertPayload):
+async def manual_alert(payload: ManualAlertPayload, request: Request):
+    user_id, role = _require_driver_or_admin(request)
     try:
         trip_oid = ObjectId(payload.tripId)
     except Exception:
@@ -322,7 +457,8 @@ async def manual_alert(payload: ManualAlertPayload):
 
 
 @router.post("/manual-alert-clear", summary="Clear Manual Alert")
-async def manual_alert_clear(payload: ManualAlertClearPayload):
+async def manual_alert_clear(payload: ManualAlertClearPayload, request: Request):
+    user_id, role = _require_driver_or_admin(request)
     try:
         trip_oid = ObjectId(payload.tripId)
     except Exception:
@@ -385,8 +521,13 @@ def _is_hardware_token_valid(token: Optional[str]) -> bool:
 
 
 @router.post("/hardware-button", summary="Hardware Emergency Button")
-async def hardware_button(payload: HardwareButtonPayload, x_device_token: Optional[str] = Header(default=None)):
-    if not _is_hardware_token_valid(x_device_token):
+async def hardware_button(payload: HardwareButtonPayload, request: Request, x_device_token: Optional[str] = Header(default=None)):
+    # Hardware button can be called by device directly or by admin
+    if hasattr(request.state, 'user_id'):
+        # User is authenticated
+        _require_driver_or_admin(request)
+    elif not _is_hardware_token_valid(x_device_token):
+        # No user auth, must have valid device token
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid device token",
@@ -451,7 +592,8 @@ async def hardware_button(payload: HardwareButtonPayload, x_device_token: Option
 
 
 @router.post("/route-switch", summary="Record Route Switch")
-async def route_switch(payload: RouteSwitchPayload):
+async def route_switch(payload: RouteSwitchPayload, request: Request):
+    user_id, role = _require_driver_or_admin(request)
     try:
         trip_oid = ObjectId(payload.tripId)
     except Exception:

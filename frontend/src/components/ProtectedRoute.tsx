@@ -8,6 +8,17 @@ interface ProtectedRouteProps {
   allowedRoles?: UserRole[];
 }
 
+const isTmcRole = (role: string) =>
+  role === 'tmc' || role === 'tmc-operator' || role === 'tmc-supervisor';
+
+const getDashboardPath = (role: string): string => {
+  if (role === 'admin') return '/admin';
+  if (role === 'driver') return '/driver';
+  if (role === 'medical-officer') return '/medical-officer';
+  if (isTmcRole(role)) return '/tmc';
+  return '/';
+};
+
 const ProtectedRoute: React.FC<ProtectedRouteProps> = ({ children, allowedRoles }) => {
   const { isAuthenticated, isLoading, user } = useAuth();
   const location = useLocation();
@@ -27,10 +38,15 @@ const ProtectedRoute: React.FC<ProtectedRouteProps> = ({ children, allowedRoles 
     return <Navigate to="/login" state={{ from: location }} replace />;
   }
 
-  if (allowedRoles && user && !allowedRoles.includes(user.role)) {
-    // Redirect to appropriate dashboard based on role
-    const redirectPath = user.role === 'admin' ? '/admin' : '/driver';
-    return <Navigate to={redirectPath} replace />;
+  if (allowedRoles && user) {
+    const userRole = user.role;
+    const allowed =
+      allowedRoles.includes(userRole) ||
+      (allowedRoles.includes('tmc' as UserRole) && isTmcRole(userRole));
+
+    if (!allowed) {
+      return <Navigate to={getDashboardPath(userRole)} replace />;
+    }
   }
 
   return <>{children}</>;

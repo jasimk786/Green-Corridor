@@ -3,8 +3,9 @@ from jose import jwt, JWTError
 from datetime import datetime, timedelta
 from typing import Optional, Dict, Any
 import os
+import secrets
 
-SECRET_KEY = os.getenv("SECRET_KEY", "SECRET123")
+SECRET_KEY = os.getenv("SECRET_KEY") or os.getenv("JWT_SECRET") or secrets.token_urlsafe(32)
 ALGORITHM = os.getenv("ALGORITHM", "HS256")
 
 pwd_context = CryptContext(schemes=["pbkdf2_sha256"], deprecated="auto")

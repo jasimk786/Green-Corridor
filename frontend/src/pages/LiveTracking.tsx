@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import AdminLayout from '@/components/AdminLayout';
+import { DashboardLayout } from '@/components/layouts/DashboardLayout';
 import { adminApi } from '@/services/api';
 import { Card, CardContent } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
@@ -393,8 +393,11 @@ const LiveTracking: React.FC = () => {
 
   useEffect(() => {
     loadLiveAmbulances();
+    const intervalId = window.setInterval(() => {
+      void loadLiveAmbulances();
+    }, 30000);
     return () => {
-      // Manual refresh mode: no polling interval.
+      window.clearInterval(intervalId);
     };
   }, []);
 
@@ -465,7 +468,7 @@ const LiveTracking: React.FC = () => {
   const formatNotificationTime = (time: number) => new Date(time).toLocaleTimeString();
 
   return (
-    <AdminLayout>
+    <DashboardLayout role="admin">
       <div className="space-y-6 animate-fade-in">
         <style>{`
           .admin-ambulance-icon, .admin-ambulance-emergency-icon {
@@ -768,7 +771,7 @@ const LiveTracking: React.FC = () => {
           </div>
         )}
       </div>
-    </AdminLayout>
+    </DashboardLayout>
   );
 };
 

@@ -1,6 +1,7 @@
-from fastapi import APIRouter, HTTPException, status, Response
-from app.auth.auth_service import signup_driver, login
+from fastapi import APIRouter, HTTPException, status, Response, Request
+from app.auth.auth_service import signup_driver, login, get_current_user
 from app.models.schemas import DriverSignup, LoginSchema
+from app.utils.security import decode_jwt_token
 
 router = APIRouter(prefix="/api/auth")
 
@@ -19,27 +20,42 @@ async def login_endpoint(payload: LoginSchema, response: Response):
     res = await login(payload.dict())
     if res is None:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid credentials")
-    if res == "NOT_APPROVED":
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Driver not approved")
-    
-    # Set token as secure HttpOnly cookie for ngrok/HTTPS
-    response.set_cookie(
-        key="token",
-        value=res["token"],
-        httponly=True,
-        secure=True,
-        samesite="none",
-        max_age=86400  # 24 hours
-    )
+    if isinstance(res, dict) and res.get("status") == "ACCOUNT_NOT_ACTIVE":
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=res.get("message", "Account not active"))
+    response.set_cookie(key="token", value=res["token"], httponly=True, secure=False, samesite="lax", max_age=86400)
     return res
+
+
+@router.get("/me")
+async def current_user_endpoint(request: Request):
+    user_id = getattr(request.state, "user_id", None)
+
+    if not user_id:
+        token = None
+        auth_header = request.headers.get("Authorization", "")
+        if auth_header.startswith("Bearer "):
+            token = auth_header[7:]
+        elif "token" in request.cookies:
+            token = request.cookies["token"]
+
+        if not token:
+            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Authentication required")
+
+        payload = decode_jwt_token(token)
+        if not payload:
+            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid or expired token")
+
+        user_id = payload.get("user_id")
+        if not user_id:
+            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Authentication required")
+
+    user = await get_current_user(str(user_id))
+    if not user:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="User not found")
+    return user
 
 
 @router.post("/logout")
 async def logout_endpoint(response: Response):
-    response.delete_cookie(
-        key="token",
-        httponly=True,
-        secure=True,
-        samesite="none"
-    )
+    response.delete_cookie(key="token", httponly=True, secure=False, samesite="lax")
     return {"message": "Logged out successfully"}

@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import AdminLayout from '@/components/AdminLayout';
+import { DashboardLayout } from '@/components/layouts/DashboardLayout';
 import { adminApi } from '@/services/api';
 import { Card, CardContent } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
@@ -21,6 +21,7 @@ import {
   Timer,
   ClipboardList,
   Download
+  , RefreshCw
 } from 'lucide-react';
 
 interface TripLogItem {
@@ -32,6 +33,8 @@ interface TripLogItem {
   completedAt?: string;
   status: 'active' | 'completed' | 'cancelled';
   eta?: string;
+  emergency?: boolean;
+  routeDistanceKm?: number;
 }
 
 interface RawTripApiItem {
@@ -50,13 +53,20 @@ interface RawTripApiItem {
   eta?: string;
   route?: {
     etaMin?: number;
+    distanceKm?: number;
   };
+  driver?: { name?: string; ambulanceNumber?: string };
+  destination?: { name?: string };
+  hospital?: { name?: string };
+  emergencyActive?: boolean;
+  emergency_active?: boolean;
 }
 
 const TripLogs: React.FC = () => {
   const [trips, setTrips] = useState<TripLogItem[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [lastUpdated, setLastUpdated] = useState<Date | null>(null);
 
   const normalizeStatus = (rawStatus?: string, staleActive?: boolean): 'active' | 'completed' | 'cancelled' => {
     if (staleActive) return 'completed';
@@ -74,13 +84,15 @@ const TripLogs: React.FC = () => {
 
       return {
         id: row.id || row._id || row.tripId || `trip-${index}`,
-        driverName: row.driverName || 'Unknown Driver',
-        ambulanceNumber: row.ambulanceNumber || 'UNKNOWN',
-        hospitalName: row.hospitalName || 'Unknown Hospital',
+        driverName: row.driverName || row.driver?.name || 'Unknown Driver',
+        ambulanceNumber: row.ambulanceNumber || row.driver?.ambulanceNumber || 'UNKNOWN',
+        hospitalName: row.hospitalName || row.destination?.name || row.hospital?.name || 'Unknown Hospital',
         startedAt,
         completedAt: row.completedAt || row.endTime,
         status: normalizeStatus(row.status, row.staleActive),
         eta: row.eta || etaFromRoute || '--',
+        emergency: Boolean(row.emergencyActive ?? row.emergency_active),
+        routeDistanceKm: row.route?.distanceKm,
       };
     });
   };
@@ -90,6 +102,7 @@ const TripLogs: React.FC = () => {
       setLoadError(null);
       const data = (await adminApi.getTripLogs()) as unknown as RawTripApiItem[];
       setTrips(normalizeTrips(Array.isArray(data) ? data : []));
+      setLastUpdated(new Date());
     } catch (_error) {
       setTrips([]);
       setLoadError('Unable to load trip logs from backend.');
@@ -172,14 +185,20 @@ const TripLogs: React.FC = () => {
   const activeTrips = trips.filter(t => t.status === 'active').length;
 
   return (
-    <AdminLayout>
+    <DashboardLayout role="admin">
       <div className="space-y-6 animate-fade-in">
         {/* Header */}
-        <div>
-          <h1 className="text-2xl font-bold">Trip Logs</h1>
-          <p className="text-muted-foreground">
-            View all emergency trip history
-          </p>
+        <div className="flex items-center justify-between gap-4">
+          <div>
+            <h1 className="text-2xl font-bold">Trip Logs</h1>
+            <p className="text-muted-foreground">
+              View all emergency trip history and current trip status
+            </p>
+            {lastUpdated && <p className="text-xs text-muted-foreground">Last updated {lastUpdated.toLocaleTimeString()}</p>}
+          </div>
+          <Button variant="outline" size="sm" onClick={() => void fetchTrips()} disabled={isLoading}>
+            <RefreshCw className={`h-4 w-4 mr-2 ${isLoading ? 'animate-spin' : ''}`} />Refresh
+          </Button>
         </div>
 
         <div className="flex justify-end">
@@ -273,6 +292,7 @@ const TripLogs: React.FC = () => {
                               <Car className="h-3 w-3" />
                               {trip.ambulanceNumber}
                             </div>
+                            {trip.emergency && <Badge variant="destructive" className="mt-1">Emergency</Badge>}
                           </div>
                         </div>
                       </TableCell>
@@ -294,7 +314,10 @@ const TripLogs: React.FC = () => {
                             {Math.round((new Date(trip.completedAt).getTime() - new Date(trip.startedAt).getTime()) / 60000)} mins
                           </span>
                         ) : (
-                          <span className="text-sm text-primary font-medium">ETA: {trip.eta}</span>
+                          <div className="text-sm text-primary font-medium">
+                            <div>ETA: {trip.eta}</div>
+                            {trip.routeDistanceKm !== undefined && <div className="text-xs text-muted-foreground">{trip.routeDistanceKm.toFixed(2)} km remaining</div>}
+                          </div>
                         )}
                       </TableCell>
                       <TableCell>
@@ -308,7 +331,7 @@ const TripLogs: React.FC = () => {
           </Card>
         )}
       </div>
-    </AdminLayout>
+    </DashboardLayout>
   );
 };
 

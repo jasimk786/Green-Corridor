@@ -1,17 +1,26 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useAuth } from '@/contexts/AuthContext';
-import { tripApi } from '@/services/api';
+import { tripApi, driverApi } from '@/services/api';
 import { Button } from '@/components/ui/button';
-import { Card, CardContent } from '@/components/ui/card';
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { useToast } from '@/hooks/use-toast';
-import { AlertTriangle, Ambulance, Building2, Loader2, LogOut, MapPin, RefreshCw } from 'lucide-react';
-import { Circle, MapContainer, Marker, Polyline, Popup, TileLayer, useMap } from 'react-leaflet';
+import { Ambulance, MapPin, Clock, AlertTriangle, X, LogOut, Loader2, RefreshCw, Building2 } from 'lucide-react';
+import { MapContainer, Marker, Polyline, Popup, TileLayer, useMap, Circle } from 'react-leaflet';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 
 const DEFAULT_CENTER: [number, number] = [28.6139, 77.2090];
 
 interface NearbyHospital {
+	id: string;
+	name: string;
+	address: string;
+	latitude: number;
+	longitude: number;
+	distance: number;
+}
+
+interface DriverProfile {
 	id: string;
 	name: string;
 	address: string;
@@ -1076,6 +1085,7 @@ const DriverDashboard: React.FC = () => {
 				`trip-${Date.now()}`;
 
 			setActiveTripId(resolvedTripId);
+			localStorage.setItem('activeTripId', resolvedTripId);
 			if (routeSwitchMeta.count > 0) {
 				void tripApi.reportRouteSwitch(resolvedTripId, {
 					reason: routeSwitchMeta.lastReason || 'Huge traffic on current route',
@@ -1130,18 +1140,17 @@ const DriverDashboard: React.FC = () => {
 		}
 
 		setActiveTripId(null);
+		localStorage.removeItem('activeTripId');
 		setStartedHospitalId(null);
-		setTripHistory((prev) =>
-			prev.map((item) =>
+		setTripHistory((prev) => {
+			const updated = prev.map((item) =>
 				item.id === activeTripId
-					? {
-						...item,
-						status: 'completed',
-						endedAt: new Date().toISOString(),
-					}
+					? { ...item, status: 'completed' as const, endedAt: new Date().toISOString() }
 					: item
-			)
-		);
+			);
+			localStorage.setItem('driverTripHistory', JSON.stringify(updated));
+			return updated;
+		});
 		toast({
 			title: 'Trip Ended',
 			description: 'Live tracking stopped for this trip.',

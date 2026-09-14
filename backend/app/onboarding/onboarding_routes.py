@@ -1,0 +1,345 @@
+from datetime import datetime
+import re
+import secrets
+import string
+from typing import Any, Dict, Optional
+
+from bson import ObjectId
+from fastapi import APIRouter, HTTPException, Request, status
+
+from app.database.mongodb import db
+from app.models.schemas import (
+    DriverApprovalSchema,
+    HospitalRegistrationSchema,
+    HospitalVerifySchema,
+    MedicalOfficerCreateSchema,
+    TmcCreateSchema,
+    TmcRemovalSchema,
+)
+from app.utils.security import hash_password
+from app.utils.serializers import doc_to_dict
+from app.utils.email import send_credentials_email
+
+router = APIRouter(tags=["Onboarding"])
+
+
+def _role(request: Request) -> str:
+    return str(getattr(request.state, "role", ""))
+
+
+def _require(request: Request, roles: set[str]) -> None:
+    current = _role(request)
+    if not getattr(request.state, "user_id", None):
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Authentication required")
+    if current not in roles:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Insufficient permissions")
+
+
+def _new_password() -> str:
+    alphabet = string.ascii_letters + string.digits
+    return "".join(secrets.choice(alphabet) for _ in range(14))
+
+
+def _new_id(prefix: str) -> str:
+    return f"{prefix}-{secrets.token_hex(4).upper()}"
+
+
+async def _unique_id(field: str, prefix: str) -> str:
+    while True:
+        value = _new_id(prefix)
+        if not await db.users.find_one({field: value}):
+            # Check across collections that might use unique IDs like driverId.
+            if not await db.drivers.find_one({field: value}) and not await db.medical_officers.find_one({field: value}):
+                return value
+
+
+async def _find_by_id(collection: Any, value: str) -> Optional[Dict[str, Any]]:
+    document = None
+    try:
+        document = await collection.find_one({"_id": ObjectId(value)})
+    except Exception:
+        pass
+    return document or await collection.find_one({"id": value})
+
+
+async def _reset_user_password(user: Dict[str, Any], collection_name: str = "users") -> Dict[str, str]:
+    password = _new_password()
+    await getattr(db, collection_name).update_one(
+        {"_id": user["_id"]},
+        {"$set": {"password_hash": hash_password(password), "password": None, "updatedAt": datetime.utcnow()}},
+    )
+    return {"username": str(user.get("username") or user.get("email")), "role": str(user.get("role", "")), "temporaryPassword": password}
+
+
+@router.get("/api/tmc/stats")
+async def tmc_stats(request: Request):
+    _require(request, {"tmc-operator", "tmc-supervisor"})
+    return {
+        "activeEmergencies": await db.trips.count_documents({"status": "ACTIVE"}),
+        "ambulances": await db.users.count_documents({"role": "driver", "status": {"$in": ["ACTIVE", "APPROVED"]}}),
+        "ambulances": await db.drivers.count_documents({"status": {"$in": ["ACTIVE", "APPROVED"]}}),
+        "signals": await db.devices.count_documents({"type": {"$regex": "signal", "$options": "i"}}),
+        "alerts": await db.audit_logs.count_documents({"module": {"$in": ["Emergency", "Alert"]}}),
+    }
+
+
+@router.post("/api/admin/tmc-users")
+async def create_tmc(payload: TmcCreateSchema, request: Request):
+    _require(request, {"admin"})
+    role = "tmc-supervisor" if payload.tmcRole.lower() == "supervisor" else "tmc-operator"
+    # Removed accounts are retained for audit history but must not block re-registration.
+    identity_query = {
+        "role": {"$in": ["tmc", "tmc-operator", "tmc-supervisor"]},
+        "$or": [
+            {"email": {"$regex": f"^{re.escape(str(payload.email))}$", "$options": "i"}},
+            {"username": {"$regex": f"^{re.escape(payload.username)}$", "$options": "i"}},
+        ],
+    }
+    existing = await db.tmc_users.find_one(identity_query)
+    if existing and existing.get("status") != "REMOVED":
+        raise HTTPException(status_code=409, detail="TMC email or username already exists")
+    password = (payload.password.strip() if payload.password and payload.password.strip() else None) or _new_password()
+    document = {
+        "name": payload.name,
+        "email": payload.email,
+        "username": payload.username,
+        "password_hash": hash_password(password),
+        "role": role,
+        "status": "ACTIVE",
+        "createdBy": getattr(request.state, "user_id", None),
+        "createdAt": datetime.utcnow(),
+        "updatedAt": datetime.utcnow(),
+    }
+    if existing:
+        await db.tmc_users.update_one(
+            {"_id": existing["_id"]},
+            {"$set": document, "$unset": {"removalReason": "", "removedAt": ""}},
+        )
+        account_id = str(existing["_id"])
+    else:
+        result = await db.tmc_users.insert_one(document)
+        account_id = str(result.inserted_id)
+    recipient = (payload.sendTo or "").strip() or str(payload.email)
+    email_sent = await send_credentials_email(recipient, payload.name, payload.username, password, role)
+    return {"id": account_id, "username": payload.username, "role": role, "temporaryPassword": password, "emailSent": email_sent, "emailSentTo": recipient}
+
+
+@router.get("/api/admin/tmc-users")
+async def list_tmc_users(request: Request):
+    _require(request, {"admin"})
+    documents = await db.users.find({"role": {"$in": ["tmc", "tmc-operator", "tmc-supervisor"]}}).sort("createdAt", -1).to_list(length=200)
+    documents = await db.tmc_users.find().sort("createdAt", -1).to_list(length=200)
+    result = []
+    for document in documents:
+        item = doc_to_dict(document)
+        item.pop("password_hash", None)
+        item.pop("password", None)
+        result.append(item)
+    return result
+
+
+@router.post("/api/admin/tmc-users/{user_id}/remove")
+async def remove_tmc_user(user_id: str, payload: TmcRemovalSchema, request: Request):
+    _require(request, {"admin"})
+    user = await _find_by_id(db.users, user_id)
+    if not user or user.get("role") not in {"tmc", "tmc-operator", "tmc-supervisor"}:
+        user = await _find_by_id(db.tmc_users, user_id)
+    if not user:
+        raise HTTPException(status_code=404, detail="TMC user not found")
+    now = datetime.utcnow()
+    reason = payload.reason.strip()
+    if len(reason) < 3:
+        raise HTTPException(status_code=422, detail="Removal reason must be at least 3 characters")
+    await db.tmc_users.update_one(
+        {"_id": user["_id"]},
+        {"$set": {"status": "REMOVED", "removalReason": reason, "removedAt": now, "updatedAt": now}},
+    )
+    await db.audit_logs.insert_one({
+        "module": "TMC Users",
+        "action": "REMOVE",
+        "userId": str(getattr(request.state, "user_id", "")),
+        "targetUserId": str(user.get("_id")),
+        "targetUsername": user.get("username"),
+        "reason": reason,
+        "timestamp": now,
+    })
+    return {"message": "TMC user removed", "reason": reason}
+
+
+@router.post("/api/admin/tmc-users/{user_id}/reset-password")
+async def reset_tmc_password(user_id: str, request: Request):
+    _require(request, {"admin"})
+    user = await _find_by_id(db.users, user_id)
+    if not user or user.get("role") not in {"tmc", "tmc-operator", "tmc-supervisor"}:
+        user = await _find_by_id(db.tmc_users, user_id)
+    if not user:
+        raise HTTPException(status_code=404, detail="TMC user not found")
+    return await _reset_user_password(user, "tmc_users")
+
+
+@router.post("/api/hospitals/register")
+async def register_hospital(payload: HospitalRegistrationSchema):
+    if await db.hospitals.find_one({"registrationNumber": payload.registrationNumber}):
+        raise HTTPException(status_code=409, detail="Hospital registration already exists")
+    document = payload.model_dump()
+    document.update({"status": "PENDING_TMC", "createdAt": datetime.utcnow(), "updatedAt": datetime.utcnow()})
+    result = await db.hospitals.insert_one(document)
+    return {"id": str(result.inserted_id), "status": "PENDING_TMC"}
+
+
+@router.get("/api/tmc/pending-hospitals")
+async def pending_hospitals(request: Request):
+    _require(request, {"tmc-operator", "tmc-supervisor"})
+    documents = await db.hospitals.find({"status": "PENDING_TMC"}).sort("createdAt", -1).to_list(length=100)
+    return [doc_to_dict(document) for document in documents]
+
+
+@router.get("/api/tmc/verified-hospitals")
+async def verified_hospitals(request: Request):
+    _require(request, {"tmc-operator", "tmc-supervisor"})
+    documents = await db.hospitals.find({"status": "VERIFIED"}).sort("name", 1).to_list(length=200)
+    return [doc_to_dict(document) for document in documents]
+
+
+@router.post("/api/tmc/verify-hospital")
+async def verify_hospital(payload: HospitalVerifySchema, request: Request):
+    _require(request, {"tmc-operator", "tmc-supervisor"})
+    hospital = await _find_by_id(db.hospitals, payload.hospitalId)
+    if not hospital:
+        raise HTTPException(status_code=404, detail="Hospital registration not found")
+    next_status = "VERIFIED" if payload.approved else "REJECTED"
+    await db.hospitals.update_one({"_id": hospital["_id"]}, {"$set": {"status": next_status, "verifiedBy": getattr(request.state, "user_id", None), "verificationReason": payload.reason, "updatedAt": datetime.utcnow()}})
+    return {"id": payload.hospitalId, "status": next_status}
+
+
+@router.post("/api/tmc/medical-officers")
+async def create_medical_officer(payload: MedicalOfficerCreateSchema, request: Request):
+    _require(request, {"tmc-supervisor"})
+    hospital = await _find_by_id(db.hospitals, payload.hospitalId) if payload.hospitalId else None
+    manual_hospital_name = (payload.hospitalName or "").strip()
+    if payload.hospitalId and (not hospital or hospital.get("status") != "VERIFIED"):
+        raise HTTPException(status_code=409, detail="Hospital must be verified before creating medical-officer credentials")
+    if not hospital and len(manual_hospital_name) < 2:
+        raise HTTPException(status_code=422, detail="Select a verified hospital or enter a hospital name manually")
+    email = payload.email.strip()
+    username = payload.username.strip()
+    identity_query = {
+        "role": "medical-officer",
+        "$or": [
+            {"email": {"$regex": f"^{re.escape(email)}$", "$options": "i"}},
+            {"username": {"$regex": f"^{re.escape(username)}$", "$options": "i"}},
+        ],
+    }
+    existing_accounts = await db.users.find(identity_query).to_list(length=20)
+    existing_accounts = await db.medical_officers.find(identity_query).to_list(length=20)
+    active_account = next((account for account in existing_accounts if account.get("status") != "REMOVED"), None)
+    if active_account:
+        raise HTTPException(status_code=409, detail="Medical-officer email or username already exists")
+    password = (payload.password.strip() if payload.password and payload.password.strip() else None) or _new_password()
+    document = {"name": payload.name, "email": email, "username": username, "hospitalId": str(hospital.get("_id")) if hospital else None, "hospitalName": hospital.get("name") if hospital else manual_hospital_name, "hospitalVerified": bool(hospital), "password_hash": hash_password(password), "role": "medical-officer", "status": "ACTIVE", "createdBy": getattr(request.state, "user_id", None), "createdAt": datetime.utcnow(), "updatedAt": datetime.utcnow()}
+    removed_account = existing_accounts[0] if existing_accounts else None
+    if removed_account:
+        await db.medical_officers.update_one(
+            {"_id": removed_account["_id"]},
+            {"$set": document, "$unset": {"removalReason": "", "removedAt": ""}},
+        )
+        account_id = str(removed_account["_id"])
+    else:
+        result = await db.medical_officers.insert_one(document)
+        account_id = str(result.inserted_id)
+    recipient = str(payload.sendTo or email)
+    email_sent = await send_credentials_email(recipient, payload.name, username, password, "medical-officer")
+    return {"id": account_id, "username": username, "role": "medical-officer", "hospitalId": str(hospital.get("_id")) if hospital else None, "hospitalName": document["hospitalName"], "temporaryPassword": password, "emailSent": email_sent, "emailSentTo": recipient}
+
+
+@router.get("/api/tmc/medical-officers")
+async def list_medical_officers(request: Request):
+    _require(request, {"tmc-supervisor"})
+    documents = await db.users.find({"role": "medical-officer"}).sort("createdAt", -1).to_list(length=200)
+    documents = await db.medical_officers.find().sort("createdAt", -1).to_list(length=200)
+    result = []
+    for document in documents:
+        item = doc_to_dict(document)
+        item.pop("password_hash", None)
+        item.pop("password", None)
+        result.append(item)
+    return result
+
+
+@router.get("/api/admin/medical-officers")
+async def admin_list_medical_officers(request: Request):
+    _require(request, {"admin"})
+    documents = await db.users.find({"role": "medical-officer"}).sort("createdAt", -1).to_list(length=500)
+    documents = await db.medical_officers.find().sort("createdAt", -1).to_list(length=500)
+    result = []
+    for document in documents:
+        item = doc_to_dict(document)
+        item.pop("password_hash", None)
+        item.pop("password", None)
+        hospital = await _find_by_id(db.hospitals, str(document.get("hospitalId"))) if document.get("hospitalId") else None
+        item["hospitalName"] = hospital.get("name") if hospital else None
+        result.append(item)
+    return result
+
+
+@router.post("/api/tmc/medical-officers/{user_id}/reset-password")
+async def reset_medical_officer_password(user_id: str, request: Request):
+    _require(request, {"tmc-supervisor"})
+    user = await _find_by_id(db.users, user_id)
+    if not user or user.get("role") != "medical-officer":
+        user = await _find_by_id(db.medical_officers, user_id)
+    if not user:
+        raise HTTPException(status_code=404, detail="Medical officer not found")
+    return await _reset_user_password(user, "medical_officers")
+
+
+@router.post("/api/tmc/medical-officers/{user_id}/remove")
+async def remove_medical_officer(user_id: str, payload: TmcRemovalSchema, request: Request):
+    _require(request, {"tmc-supervisor"})
+    user = await _find_by_id(db.users, user_id)
+    if not user or user.get("role") != "medical-officer":
+        user = await _find_by_id(db.medical_officers, user_id)
+    if not user:
+        raise HTTPException(status_code=404, detail="Medical officer not found")
+    reason = payload.reason.strip()
+    now = datetime.utcnow()
+    await db.medical_officers.update_one(
+        {"_id": user["_id"]},
+        {"$set": {"status": "REMOVED", "removalReason": reason, "removedAt": now, "updatedAt": now}},
+    )
+    await db.audit_logs.insert_one({
+        "module": "Medical Officers",
+        "action": "REMOVE",
+        "userId": str(getattr(request.state, "user_id", "")),
+        "targetUserId": str(user.get("_id")),
+        "targetUsername": user.get("username"),
+        "reason": reason,
+        "timestamp": now,
+    })
+    return {"message": "Medical officer removed", "reason": reason}
+
+
+@router.get("/api/medical-officer/pending-drivers")
+async def medical_officer_pending_drivers(request: Request):
+    _require(request, {"medical-officer"})
+    hospital_id = getattr(request.state, "hospital_id", None)
+    query = {"status": "PENDING"}
+    if hospital_id:
+        query["hospitalId"] = hospital_id
+    documents = await db.drivers.find(query).sort("createdAt", -1).to_list(length=100)
+    return [doc_to_dict(document) for document in documents]
+
+
+@router.post("/api/medical-officer/approve-driver")
+async def approve_driver(payload: DriverApprovalSchema, request: Request):
+    _require(request, {"medical-officer"})
+    driver = await _find_by_id(db.users, payload.driverId)
+    if not driver or driver.get("role") != "driver":
+        driver = await _find_by_id(db.drivers, payload.driverId)
+    if not driver:
+        raise HTTPException(status_code=404, detail="Driver registration not found")
+    driver_id = await _unique_id("driverId", "DRV")
+    ambulance_id = payload.ambulanceId or await _unique_id("ambulanceId", "AMB")
+    password = _new_password()
+    await db.drivers.update_one({"_id": driver["_id"]}, {"$set": {"status": "ACTIVE", "driverId": driver_id, "ambulanceId": ambulance_id, "ambulanceNumber": ambulance_id, "password_hash": hash_password(password), "approvedBy": getattr(request.state, "user_id", None), "updatedAt": datetime.utcnow()}})
+    return {"driverId": driver_id, "ambulanceId": ambulance_id, "temporaryPassword": password, "message": "Credentials issued once. Store them securely and provide them to the driver."}
