@@ -236,7 +236,12 @@ async def trip_logs(request: Request):
 
 @router.get("/live-ambulances")
 async def live_ambulances(request: Request):
-    _require_admin(request)
+    if not getattr(request.state, "user_id", None):
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Authentication required")
+    role = getattr(request.state, "role", None)
+    if role not in ["admin", "tmc-operator", "tmc-supervisor", "medical-officer"]:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied")
+
     LIVE_TIMEOUT_MS = 90_000
     START_GRACE_MS = 180_000
     now_ms = int(datetime.utcnow().timestamp() * 1000)

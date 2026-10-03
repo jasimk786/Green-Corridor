@@ -76,7 +76,7 @@ async def create_software_error_report(payload: SoftwareErrorReport, request: Re
 @router.get("/api/tmc/corridors")
 async def tmc_corridors(request: Request):
     _require(request, {"tmc-operator", "tmc-supervisor"})
-    docs = await db.trips.find({"$or": [{"status": "ACTIVE"}, {"route": {"$exists": True}}]}).sort("startedAt", -1).limit(500).to_list(length=500)
+    docs = await db.trips.find({"status": "ACTIVE"}).sort("startedAt", -1).limit(500).to_list(length=500)
     return [doc_to_dict(doc) for doc in docs]
 
 

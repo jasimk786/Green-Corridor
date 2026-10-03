@@ -1,11 +1,13 @@
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from app.auth.auth_routes import router as auth_router
+from app.junction_routes import router as junction_router
 from app.users.user_routes import router as admin_router
 from app.trips.trip_routes import router as trip_router
 from app.maps.map_routes import router as map_router
 from app.onboarding.onboarding_routes import router as onboarding_router
 from app.operations_routes import router as operations_router
+from app.mo_routes import router as mo_router
 from app.middleware.auth_middleware import JWTAuthMiddleware
 from app.database.mongodb import db
 import os
@@ -41,7 +43,9 @@ if extra_origins:
 
 origins = list(dict.fromkeys(origins))
 
-# CORS must be added BEFORE JWTAuthMiddleware so preflight OPTIONS pass through
+app.add_middleware(JWTAuthMiddleware)
+
+# CORS must be added AFTER JWTAuthMiddleware so it becomes the outermost layer in FastAPI
 app.add_middleware(
     CORSMiddleware,
     allow_origins=origins,
@@ -53,14 +57,18 @@ app.add_middleware(
     max_age=600,
 )
 
-app.add_middleware(JWTAuthMiddleware)
 
 app.include_router(auth_router)
+app.include_router(junction_router)
 app.include_router(admin_router)
 app.include_router(trip_router)
 app.include_router(map_router)
 app.include_router(onboarding_router)
 app.include_router(operations_router)
+app.include_router(mo_router)
+# New route endpoint for OSRM calculations and junction proximity
+from app.route_routes import router as route_router
+app.include_router(route_router)
 
 
 @app.on_event("startup")
@@ -97,7 +105,9 @@ async def health_check():
 
 
 @app.get("/api/admin/devices", tags=["Admin"])
-async def get_devices():
+async def get_devices(request: Request):
+    from app.users.user_routes import _require_admin
+    _require_admin(request)
     """Return registered hardware devices."""
     try:
         docs = await db.devices.find().to_list(length=100)

@@ -105,68 +105,146 @@ export const DashboardLayout = ({ children, role }: { children: React.ReactNode;
   );
 
   return (
-    <div className="flex h-screen bg-gray-50">
+    <div className="flex h-screen bg-gray-50/50 dark:bg-background">
       {/* Desktop Sidebar */}
-      <aside className="hidden w-64 flex-col bg-white border-r shadow-sm md:flex">
-        <div className="flex h-16 items-center px-6 border-b">
-          <RoleIcon role={role} />
-          <span className="ml-3 font-semibold text-gray-900 capitalize">
-            {role.replace('-', ' ')} Panel
-          </span>
+      <aside className="hidden w-64 flex-col bg-[#0F172A] border-r border-slate-800 shadow-xl md:flex">
+        <div className="flex h-16 items-center px-6 border-b border-slate-800/50 bg-[#0F172A]">
+          <div className="flex items-center justify-center w-8 h-8 rounded bg-primary/10 mr-3">
+            <RoleIcon role={role} />
+          </div>
+          <div className="flex flex-col">
+            <span className="font-bold text-slate-100 uppercase tracking-wider text-xs">Green Corridor</span>
+            <span className="font-medium text-slate-400 capitalize text-sm">
+              {role.replace('-', ' ')} Panel
+            </span>
+          </div>
         </div>
-        <div className="flex-1 overflow-y-auto p-4">
-          <NavLinks />
+        <div className="flex-1 overflow-y-auto py-6 px-3 space-y-1">
+          <nav className="space-y-1">
+            {navigation.map((item) => {
+              const isActive = location.pathname === item.href || 
+                              (item.href !== `/${role}` && location.pathname.startsWith(item.href));
+              return (
+                <Link
+                  key={item.name}
+                  to={item.href}
+                  className={`flex items-center px-3 py-2.5 text-sm font-medium rounded-md transition-all duration-200 ${
+                    isActive
+                      ? 'bg-blue-600/10 text-blue-400 border border-blue-500/20 shadow-sm'
+                      : 'text-slate-400 hover:bg-slate-800 hover:text-slate-200'
+                  }`}
+                >
+                  {item.name}
+                </Link>
+              );
+            })}
+          </nav>
         </div>
-        <div className="p-4 border-t">
+        <div className="p-4 border-t border-slate-800/50 bg-slate-900/50">
           <div className="flex items-center mb-4 px-2">
-            <div className="w-8 h-8 rounded-full bg-gray-200 flex items-center justify-center text-gray-600 font-bold uppercase">
+            <div className="w-9 h-9 rounded-full bg-slate-700 flex items-center justify-center text-slate-200 font-bold uppercase shadow-inner border border-slate-600">
               {user?.name?.[0] || 'U'}
             </div>
             <div className="ml-3 truncate">
-              <p className="text-sm font-medium text-gray-900 truncate">{user?.name}</p>
-              <p className="text-xs text-gray-500 truncate">{user?.email}</p>
+              <p className="text-sm font-semibold text-slate-200 truncate">{user?.name}</p>
+              <p className="text-xs text-slate-400 truncate">{user?.email}</p>
             </div>
           </div>
-          <Button variant="outline" className="w-full justify-start text-red-600 hover:text-red-700 hover:bg-red-50" onClick={handleLogout}>
+          <Button variant="ghost" className="w-full justify-start text-slate-400 hover:text-red-400 hover:bg-red-950/30 transition-colors" onClick={handleLogout}>
             <LogOut className="mr-2 h-4 w-4" />
-            Logout
+            Logout Session
           </Button>
         </div>
       </aside>
 
       {/* Mobile Header & Sidebar */}
       <div className="flex flex-1 flex-col overflow-hidden">
-        <header className="flex h-16 items-center justify-between bg-white px-4 border-b md:hidden">
+        <header className="flex h-16 items-center justify-between bg-white/80 backdrop-blur-md px-4 border-b border-slate-200 shadow-sm z-10 md:hidden dark:bg-slate-900/80 dark:border-slate-800">
           <div className="flex items-center">
             <RoleIcon role={role} />
-            <span className="ml-3 font-semibold text-gray-900 capitalize">
-              {role.replace('-', ' ')} Panel
+            <span className="ml-3 font-bold text-slate-800 dark:text-slate-100 capitalize tracking-tight">
+              {role.replace('-', ' ')}
             </span>
           </div>
           <Sheet>
             <SheetTrigger asChild>
-              <Button variant="ghost" size="icon">
-                <Menu className="h-6 w-6" />
+              <Button variant="ghost" size="icon" className="text-slate-600 dark:text-slate-300">
+                <Menu className="h-5 w-5" />
               </Button>
             </SheetTrigger>
-            <SheetContent side="left" className="w-64 p-0">
+            <SheetContent side="left" className="w-72 p-0 bg-[#0F172A] border-r-slate-800">
               <SheetTitle className="sr-only">Navigation Menu</SheetTitle>
-              <div className="flex-1 overflow-y-auto p-4">
-                <NavLinks />
+              <div className="flex h-16 items-center px-6 border-b border-slate-800/50">
+                <div className="flex items-center justify-center w-8 h-8 rounded bg-primary/10 mr-3">
+                  <RoleIcon role={role} />
+                </div>
+                <div className="flex flex-col">
+                  <span className="font-bold text-slate-100 uppercase tracking-wider text-xs">Green Corridor</span>
+                  <span className="font-medium text-slate-400 capitalize text-sm">
+                    {role.replace('-', ' ')}
+                  </span>
+                </div>
               </div>
-              <div className="p-4 border-t mt-auto">
-                <Button variant="outline" className="w-full justify-start text-red-600" onClick={handleLogout}>
+              <div className="flex-1 overflow-y-auto py-6 px-3 space-y-1">
+                <nav className="space-y-1">
+                  {navigation.map((item) => {
+                    const isActive = location.pathname === item.href || 
+                                    (item.href !== `/${role}` && location.pathname.startsWith(item.href));
+                    return (
+                      <Link
+                        key={item.name}
+                        to={item.href}
+                        className={`flex items-center px-3 py-2.5 text-sm font-medium rounded-md transition-all duration-200 ${
+                          isActive
+                            ? 'bg-blue-600/10 text-blue-400 border border-blue-500/20'
+                            : 'text-slate-400 hover:bg-slate-800 hover:text-slate-200'
+                        }`}
+                      >
+                        {item.name}
+                      </Link>
+                    );
+                  })}
+                </nav>
+              </div>
+              <div className="p-4 border-t border-slate-800/50 mt-auto bg-slate-900/50">
+                <div className="flex items-center mb-4 px-2">
+                  <div className="w-9 h-9 rounded-full bg-slate-700 flex items-center justify-center text-slate-200 font-bold uppercase">
+                    {user?.name?.[0] || 'U'}
+                  </div>
+                  <div className="ml-3 truncate">
+                    <p className="text-sm font-semibold text-slate-200 truncate">{user?.name}</p>
+                    <p className="text-xs text-slate-400 truncate">{user?.email}</p>
+                  </div>
+                </div>
+                <Button variant="ghost" className="w-full justify-start text-slate-400 hover:text-red-400 hover:bg-red-950/30" onClick={handleLogout}>
                   <LogOut className="mr-2 h-4 w-4" />
-                  Logout
+                  Logout Session
                 </Button>
               </div>
             </SheetContent>
           </Sheet>
         </header>
 
+        {/* Main Content Header (Desktop only) */}
+        <header className="hidden md:flex h-16 items-center justify-between bg-white/80 backdrop-blur-md px-8 border-b border-slate-200 shadow-[0_1px_2px_0_rgba(0,0,0,0.03)] z-10 dark:bg-slate-900/80 dark:border-slate-800">
+          <div className="flex items-center text-sm text-slate-500 font-medium">
+            <span className="capitalize">{role.replace('-', ' ')}</span>
+            <span className="mx-2">/</span>
+            <span className="text-slate-900 dark:text-slate-100">
+              {navigation.find(n => location.pathname === n.href || (n.href !== `/${role}` && location.pathname.startsWith(n.href)))?.name || 'Overview'}
+            </span>
+          </div>
+          <div className="flex items-center space-x-4">
+            <div className="flex items-center text-xs font-semibold px-2.5 py-1 rounded-full bg-green-100 text-green-700 dark:bg-green-900/30 dark:text-green-400 border border-green-200 dark:border-green-800/50">
+              <span className="w-2 h-2 rounded-full bg-green-500 mr-1.5 animate-pulse"></span>
+              System Active
+            </div>
+          </div>
+        </header>
+
         {/* Main Content */}
         <main className="flex-1 overflow-y-auto p-4 md:p-8">
-          <div className="mx-auto max-w-7xl">
+          <div className="mx-auto max-w-7xl animate-in fade-in slide-in-from-bottom-4 duration-500">
             {children}
           </div>
         </main>

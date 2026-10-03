@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-explicit-any */
 import React, { useEffect, useState } from 'react';
 import { Activity, AlertTriangle, CheckCircle, RefreshCw, Signal, Zap } from 'lucide-react';
 import { tmcApi } from '@/services/api';

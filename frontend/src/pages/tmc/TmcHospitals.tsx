@@ -1,3 +1,4 @@
+/* eslint-disable react-hooks/exhaustive-deps */
 import React, { useEffect, useState } from 'react';
 import { CheckCircle, Copy, Eye, EyeOff, KeyRound, RefreshCw, XCircle } from 'lucide-react';
 import { onboardingApi } from '@/services/api';

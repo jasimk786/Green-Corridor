@@ -120,3 +120,29 @@ class AuditLogCreate(BaseModel):
     success: bool = True
     user: Optional[str] = None
     role: Optional[str] = None
+
+
+class MODriverRegistrationSchema(BaseModel):
+    name: str
+    mobileNumber: str
+    email: EmailStr
+    address: str
+    licenseNumber: str
+    licenseExpiry: str
+    drivingExperience: str
+    employmentId: str
+
+
+class MOAmbulanceRegistrationSchema(BaseModel):
+    vehicleNumber: str
+    vehicleType: str
+    vehicleModel: str
+    insuranceExpiry: str
+    fitnessExpiry: str
+    baseLocation: str
+    status: str = "Available"
+
+
+class MOAssignDriverSchema(BaseModel):
+    driverId: str
+    ambulanceId: str

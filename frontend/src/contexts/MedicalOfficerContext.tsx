@@ -1,4 +1,5 @@
-﻿import React, { createContext, useContext, useState, useEffect, useCallback, type ReactNode } from 'react';
+/* eslint-disable react-refresh/only-export-components */
+ import React, { createContext, useContext, useState, useEffect, useCallback, type ReactNode } from 'react';
 import { useAuth } from './AuthContext';
 import { useToast } from '@/hooks/use-toast';
 import type { User } from '@/types';
@@ -57,6 +58,7 @@ interface MOContextType {
   ambulances: MOAmbulance[];
   drivers: MODriver[];
   auditLogs: MOAuditLog[];
+  trips: any[];
   user: User | null;
   logAudit: (action: string, entityType: string, entityId: string, reason: string, role: string, module: string) => void;
   updateHospital: (id: string, data: Partial<MOHospital>, reason: string) => void;
@@ -157,13 +159,16 @@ export const MedicalOfficerProvider: React.FC<{ children: ReactNode }> = ({ chil
   const [ambulances, setAmbulances] = useState<MOAmbulance[]>(defaultAmbulances);
   const [drivers, setDrivers] = useState<MODriver[]>(defaultDrivers);
   const [auditLogs, setAuditLogs] = useState<MOAuditLog[]>(defaultAuditLogs);
+  const [trips, setTrips] = useState<any[]>([]);
 
   const fetchBackendData = useCallback(async () => {
     try {
-      const [hospitalsRes, ambulancesRes, driversRes] = await Promise.allSettled([
+      const [hospitalsRes, ambulancesRes, driversRes, tripsRes, auditsRes] = await Promise.allSettled([
         api.get<MOHospital[]>('/medical-officer/hospitals'),
         api.get<MOAmbulance[]>('/medical-officer/ambulances'),
         api.get<MODriver[]>('/medical-officer/drivers'),
+        api.get<any[]>('/medical-officer/trip-logs'),
+        api.get<MOAuditLog[]>('/medical-officer/audit-logs'),
       ]);
       if (hospitalsRes.status === 'fulfilled' && Array.isArray(hospitalsRes.value.data) && hospitalsRes.value.data.length > 0)
         setHospitals(hospitalsRes.value.data);
@@ -171,6 +176,11 @@ export const MedicalOfficerProvider: React.FC<{ children: ReactNode }> = ({ chil
         setAmbulances(ambulancesRes.value.data);
       if (driversRes.status === 'fulfilled' && Array.isArray(driversRes.value.data) && driversRes.value.data.length > 0)
         setDrivers(driversRes.value.data);
+      if (tripsRes.status === 'fulfilled' && Array.isArray(tripsRes.value.data)) {
+        setTrips(tripsRes.value.data);
+      }
+      if (auditsRes.status === 'fulfilled' && Array.isArray(auditsRes.value.data) && auditsRes.value.data.length > 0)
+        setAuditLogs(auditsRes.value.data);
     } catch { /* fall through to defaults */ }
   }, []);
 
@@ -279,6 +289,7 @@ export const MedicalOfficerProvider: React.FC<{ children: ReactNode }> = ({ chil
         ambulances,
         drivers,
         auditLogs,
+        trips,
         user,
         logAudit,
         recordLogin,

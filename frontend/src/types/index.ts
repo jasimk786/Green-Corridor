@@ -14,6 +14,7 @@ export interface User {
   ambulanceId?: string;
   ambulanceNumber?: string;
   username?: string;
+  mustChangePassword?: boolean;
 }
 
 export interface Driver {

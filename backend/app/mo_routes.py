@@ -1,0 +1,199 @@
+from datetime import datetime
+import secrets
+import string
+from fastapi import APIRouter, HTTPException, Request, status
+from pydantic import BaseModel
+
+from app.database.mongodb import db
+from app.models.schemas import MODriverRegistrationSchema, MOAmbulanceRegistrationSchema, MOAssignDriverSchema
+from app.utils.security import hash_password
+from app.utils.serializers import doc_to_dict
+from app.utils.email import send_credentials_email
+
+router = APIRouter(prefix="/api/medical-officer", tags=["Medical Officer"])
+
+def _require_mo(request: Request):
+    if not getattr(request.state, "user_id", None):
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Authentication required")
+    if getattr(request.state, "role", None) != "medical-officer":
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Medical Officer access required")
+
+def _new_password() -> str:
+    alphabet = string.ascii_letters + string.digits
+    return "".join(secrets.choice(alphabet) for _ in range(14))
+
+async def _unique_id(field: str, prefix: str) -> str:
+    while True:
+        value = f"{prefix}-{secrets.token_hex(4).upper()}"
+        if not await db.users.find_one({field: value}) and not await db.drivers.find_one({field: value}) and not await db.ambulances.find_one({field: value}):
+            return value
+
+@router.get("/hospitals")
+async def get_mo_hospitals(request: Request):
+    _require_mo(request)
+    hospital_id = getattr(request.state, "hospital_id", None)
+    query = {}
+    if hospital_id:
+        from bson import ObjectId
+        try:
+            query = {"_id": ObjectId(hospital_id)}
+        except:
+            query = {"id": hospital_id}
+    docs = await db.hospitals.find(query).to_list(length=10)
+    return [doc_to_dict(doc) for doc in docs]
+
+@router.get("/ambulances")
+async def get_mo_ambulances(request: Request):
+    _require_mo(request)
+    hospital_id = getattr(request.state, "hospital_id", None)
+    query = {}
+    if hospital_id:
+        query["hospitalId"] = hospital_id
+    docs = await db.ambulances.find(query).to_list(length=100)
+    return [doc_to_dict(doc) for doc in docs]
+
+@router.get("/drivers")
+async def get_mo_drivers(request: Request):
+    _require_mo(request)
+    hospital_id = getattr(request.state, "hospital_id", None)
+    query = {"role": "driver"}
+    if hospital_id:
+        query["hospitalId"] = hospital_id
+    
+    docs = await db.drivers.find(query).to_list(length=100)
+    # also search in users collection just in case
+    user_docs = await db.users.find(query).to_list(length=100)
+    
+    combined = {str(d.get("_id")): d for d in user_docs + docs}
+    
+    return [doc_to_dict(doc) for doc in combined.values()]
+
+@router.post("/register-driver")
+async def register_driver(payload: MODriverRegistrationSchema, request: Request):
+    _require_mo(request)
+    
+    if await db.users.find_one({"email": payload.email}) or await db.drivers.find_one({"email": payload.email}):
+        raise HTTPException(status_code=409, detail="Email already registered")
+        
+    if await db.users.find_one({"licenseNumber": payload.licenseNumber}) or await db.drivers.find_one({"licenseNumber": payload.licenseNumber}):
+        raise HTTPException(status_code=409, detail="License number already registered")
+        
+    driver_id = await _unique_id("id", "DRV")
+    password = _new_password()
+    hospital_id = getattr(request.state, "hospital_id", None)
+    
+    doc = payload.dict()
+    doc["id"] = driver_id
+    doc["driverId"] = driver_id
+    doc["password_hash"] = hash_password(password)
+    doc["role"] = "driver"
+    doc["status"] = "Active"
+    doc["hospitalId"] = hospital_id
+    doc["assignedAmbulanceId"] = None
+    doc["createdAt"] = datetime.utcnow()
+    doc["updatedAt"] = datetime.utcnow()
+    doc["mustChangePassword"] = True
+    
+    await db.users.insert_one(doc)
+    await db.drivers.insert_one(doc.copy())
+    
+    email_sent = await send_credentials_email(
+        to=payload.email,
+        name=payload.name,
+        username=payload.email,
+        password=password,
+        role="driver"
+    )
+    
+    return {
+        "driverId": driver_id,
+        "temporaryPassword": password,
+        "emailSent": email_sent,
+        "message": "Driver registered successfully. Please provide these credentials to the driver."
+    }
+
+@router.post("/register-ambulance")
+async def register_ambulance(payload: MOAmbulanceRegistrationSchema, request: Request):
+    _require_mo(request)
+    
+    if await db.ambulances.find_one({"vehicleNumber": payload.vehicleNumber}):
+        raise HTTPException(status_code=409, detail="Vehicle number already registered")
+        
+    ambulance_id = await _unique_id("id", "AMB")
+    hospital_id = getattr(request.state, "hospital_id", None)
+    
+    doc = payload.dict()
+    doc["id"] = ambulance_id
+    doc["ambulanceId"] = ambulance_id
+    doc["hospitalId"] = hospital_id
+    doc["assignedDriverId"] = None
+    doc["createdAt"] = datetime.utcnow()
+    doc["updatedAt"] = datetime.utcnow()
+    
+    await db.ambulances.insert_one(doc)
+    
+    return {
+        "ambulanceId": ambulance_id,
+        "message": "Ambulance registered successfully."
+    }
+
+@router.post("/assign-driver")
+async def assign_driver(payload: MOAssignDriverSchema, request: Request):
+    _require_mo(request)
+    
+    driver = await db.drivers.find_one({"id": payload.driverId})
+    if not driver:
+        driver = await db.users.find_one({"id": payload.driverId})
+    if not driver:
+        raise HTTPException(status_code=404, detail="Driver not found")
+        
+    if driver.get("status") != "ACTIVE" and driver.get("status") != "Active":
+        raise HTTPException(status_code=400, detail="Only active drivers can be assigned")
+        
+    ambulance = await db.ambulances.find_one({"id": payload.ambulanceId})
+    if not ambulance:
+        raise HTTPException(status_code=404, detail="Ambulance not found")
+        
+    if ambulance.get("status") not in ["Available", "On Trip", "Emergency"]:
+        raise HTTPException(status_code=400, detail="Ambulance is not available for assignment")
+        
+    # Check if driver or ambulance are on active trips before reassignment
+    active_driver_trip = await db.trips.find_one({"driverId": str(driver.get("_id", payload.driverId)), "status": "ACTIVE"})
+    if active_driver_trip and active_driver_trip.get("ambulanceNumber") != ambulance.get("vehicleNumber"):
+        raise HTTPException(status_code=400, detail="Driver is currently on an active trip in another ambulance")
+
+    active_amb_trip = await db.trips.find_one({"ambulanceNumber": ambulance.get("vehicleNumber"), "status": "ACTIVE"})
+    if active_amb_trip and str(active_amb_trip.get("driverId")) != str(driver.get("_id", payload.driverId)):
+        raise HTTPException(status_code=400, detail="Ambulance is currently on an active trip with another driver")
+        
+    # Clear previous assignments for this driver and ambulance
+    await db.drivers.update_many({"assignedAmbulanceId": payload.ambulanceId}, {"$set": {"assignedAmbulanceId": None}})
+    await db.ambulances.update_many({"assignedDriverId": payload.driverId}, {"$set": {"assignedDriverId": None}})
+    await db.users.update_many({"assignedAmbulanceId": payload.ambulanceId}, {"$set": {"assignedAmbulanceId": None}})
+    
+    # Assign them to each other
+    await db.drivers.update_one({"id": payload.driverId}, {"$set": {"assignedAmbulanceId": payload.ambulanceId, "ambulanceNumber": ambulance.get("vehicleNumber")}})
+    await db.users.update_one({"id": payload.driverId}, {"$set": {"assignedAmbulanceId": payload.ambulanceId, "ambulanceNumber": ambulance.get("vehicleNumber")}})
+    await db.ambulances.update_one({"id": payload.ambulanceId}, {"$set": {"assignedDriverId": payload.driverId}})
+    
+    return {"message": "Driver assigned to ambulance successfully"}
+
+@router.get("/trip-logs")
+async def get_mo_trip_logs(request: Request):
+    _require_mo(request)
+    hospital_id = getattr(request.state, "hospital_id", None)
+    query = {}
+    if hospital_id:
+        query["hospitalId"] = hospital_id
+    docs = await db.trips.find(query).sort("startedAt", -1).limit(50).to_list(length=50)
+    return [doc_to_dict(doc) for doc in docs]
+
+@router.get("/audit-logs")
+async def get_mo_audit_logs(request: Request):
+    _require_mo(request)
+    hospital_id = getattr(request.state, "hospital_id", None)
+    query = {}
+    if hospital_id:
+        query["hospitalId"] = hospital_id
+    docs = await db.audit_logs.find(query).sort("timestamp", -1).limit(50).to_list(length=50)
+    return [doc_to_dict(doc) for doc in docs]

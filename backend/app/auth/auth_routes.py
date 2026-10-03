@@ -1,7 +1,10 @@
 from fastapi import APIRouter, HTTPException, status, Response, Request
 from app.auth.auth_service import signup_driver, login, get_current_user
 from app.models.schemas import DriverSignup, LoginSchema
-from app.utils.security import decode_jwt_token
+from app.utils.security import decode_jwt_token, hash_password
+from app.database.mongodb import db
+from pydantic import BaseModel
+from bson import ObjectId
 
 router = APIRouter(prefix="/api/auth")
 
@@ -59,3 +62,24 @@ async def current_user_endpoint(request: Request):
 async def logout_endpoint(response: Response):
     response.delete_cookie(key="token", httponly=True, secure=False, samesite="lax")
     return {"message": "Logged out successfully"}
+
+class ChangePasswordSchema(BaseModel):
+    newPassword: str
+
+@router.post("/change-password")
+async def change_password_endpoint(payload: ChangePasswordSchema, request: Request):
+    user_id = getattr(request.state, "user_id", None)
+    if not user_id:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Authentication required")
+        
+    hashed = hash_password(payload.newPassword)
+    
+    # Update in users collection
+    await db.users.update_one({"_id": ObjectId(user_id)}, {"$set": {"password_hash": hashed}, "$unset": {"mustChangePassword": ""}})
+    
+    # Check if driver and update
+    driver = await db.drivers.find_one({"_id": ObjectId(user_id)})
+    if driver:
+        await db.drivers.update_one({"_id": ObjectId(user_id)}, {"$set": {"password_hash": hashed}, "$unset": {"mustChangePassword": ""}})
+        
+    return {"message": "Password changed successfully"}

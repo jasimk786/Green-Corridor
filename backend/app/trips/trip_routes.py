@@ -237,6 +237,39 @@ class RouteSwitchPayload(BaseModel):
 @router.post("/start", summary="Start Emergency Trip")
 async def start_trip(payload: TripStartPayload, request: Request):
     user_id, role = _require_driver_or_admin(request)
+    
+    # Validation logic
+    driver_id = payload.driverId
+    if not driver_id and role == 'driver':
+        driver_id = user_id
+        
+    if driver_id:
+        try:
+            driver = await db.drivers.find_one({"_id": ObjectId(driver_id)})
+        except Exception:
+            driver = await db.drivers.find_one({"_id": driver_id})
+            
+        if not driver:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Driver not found")
+        if driver.get("status") != "ACTIVE":
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Driver is not approved or active")
+            
+        existing_trip = await db.trips.find_one({
+            "driverId": str(driver.get("_id")),
+            "status": "ACTIVE"
+        })
+        if existing_trip:
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Driver already has an active trip")
+            
+    ambulance_num = payload.ambulanceNumber or "UNKNOWN"
+    if ambulance_num != "UNKNOWN":
+        existing_amb_trip = await db.trips.find_one({
+            "ambulanceNumber": ambulance_num,
+            "status": "ACTIVE"
+        })
+        if existing_amb_trip and str(existing_amb_trip.get("driverId")) != str(driver_id):
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Ambulance is already on an active trip")
+
     hospital = None
     hospital_name = payload.hospitalName or "Unknown Hospital"
     hospital_address = payload.hospitalAddress
@@ -298,10 +331,13 @@ async def location_update(payload: LocationUpdatePayload, request: Request):
     try:
         trip_oid = ObjectId(payload.tripId)
     except Exception:
-        trip_oid = None
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid trip ID format")
+        
+    query = {"_id": trip_oid, "status": "ACTIVE"}
+    if role == "driver":
+        query["driverId"] = str(user_id)
 
-    trip_filter = {"_id": trip_oid} if trip_oid else {"_id": payload.tripId}
-    active_trip = await db.trips.find_one({**trip_filter, "status": "ACTIVE"})
+    active_trip = await db.trips.find_one(query)
 
     if not active_trip:
         raise HTTPException(
@@ -383,18 +419,51 @@ async def end_trip(payload: TripEndPayload, request: Request):
             detail="Invalid trip ID format",
         )
 
+    query = {"_id": oid, "status": "ACTIVE"}
+    if role == "driver":
+        query["driverId"] = str(user_id)
+
     res = await db.trips.update_one(
-        {"_id": oid},
+        query,
         {"$set": {"status": "COMPLETED", "completedAt": datetime.utcnow(), "emergencyActive": False}},
     )
 
     if res.modified_count == 0:
         raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Trip not found",
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Active trip not found or already completed",
         )
 
     return {"success": True, "message": "Trip ended"}
+
+
+@router.post("/cancel", summary="Cancel Trip")
+async def cancel_trip(payload: TripEndPayload, request: Request):
+    user_id, role = _require_driver_or_admin(request)
+    try:
+        oid = ObjectId(payload.tripId)
+    except Exception:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid trip ID format",
+        )
+
+    query = {"_id": oid, "status": "ACTIVE"}
+    if role == "driver":
+        query["driverId"] = str(user_id)
+
+    res = await db.trips.update_one(
+        query,
+        {"$set": {"status": "CANCELLED", "completedAt": datetime.utcnow(), "emergencyActive": False}},
+    )
+
+    if res.modified_count == 0:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Active trip not found or already completed/cancelled",
+        )
+
+    return {"success": True, "message": "Trip cancelled"}
 
 
 @router.post("/manual-alert", summary="Manual Alert")
@@ -654,7 +723,8 @@ async def route_switch(payload: RouteSwitchPayload, request: Request):
 
 
 @router.get("/check-heartbeat/{trip_id}", summary="Check GPS Heartbeat")
-async def check_heartbeat(trip_id: str):
+async def check_heartbeat(trip_id: str, request: Request):
+    user_id, role = _require_auth(request)
     latest = await db.trip_locations.find_one({"tripId": trip_id}, sort=[("timestamp", -1)])
     if not latest:
         return {
@@ -672,7 +742,8 @@ async def check_heartbeat(trip_id: str):
 
 
 @router.get("/status/{trip_id}", summary="Get Trip Status")
-async def get_trip_status(trip_id: str):
+async def get_trip_status(trip_id: str, request: Request):
+    user_id, role = _require_auth(request)
     try:
         oid = ObjectId(trip_id)
     except Exception:

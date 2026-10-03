@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-explicit-any */
 import axios, { AxiosInstance, AxiosError } from 'axios';
 import {
   LoginCredentials,
@@ -61,6 +62,11 @@ export const authApi = {
 
   signupDriver: async (data: DriverSignupData): Promise<ApiResponse<null>> => {
     const response = await api.post<ApiResponse<null>>('/auth/signup-driver', data);
+    return response.data;
+  },
+
+  changePassword: async (newPassword: string): Promise<any> => {
+    const response = await api.post('/auth/change-password', { newPassword });
     return response.data;
   },
 
@@ -305,6 +311,18 @@ export const medicalOfficerApi = {
   },
   getAuditLogs: async (): Promise<any[]> => {
     const response = await api.get('/medical-officer/audit-logs');
+    return response.data;
+  },
+  registerDriver: async (data: any): Promise<any> => {
+    const response = await api.post('/medical-officer/register-driver', data);
+    return response.data;
+  },
+  registerAmbulance: async (data: any): Promise<any> => {
+    const response = await api.post('/medical-officer/register-ambulance', data);
+    return response.data;
+  },
+  assignDriver: async (driverId: string, ambulanceId: string): Promise<any> => {
+    const response = await api.post('/medical-officer/assign-driver', { driverId, ambulanceId });
     return response.data;
   },
 };

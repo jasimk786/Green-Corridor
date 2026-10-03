@@ -1179,61 +1179,62 @@ const DriverDashboard: React.FC = () => {
 				}
 			`}</style>
 
-			<header className="flex h-16 items-center justify-between border-b bg-card px-6">
+			<header className="flex h-16 items-center justify-between border-b border-slate-200 dark:border-slate-800 bg-white/80 dark:bg-slate-900/80 backdrop-blur-md px-6 shadow-sm sticky top-0 z-50">
 				<div className="flex items-center gap-3">
-					<div className="flex h-10 w-10 items-center justify-center rounded-full bg-primary/10">
-						<Ambulance className="h-5 w-5 text-primary" />
+					<div className="flex h-10 w-10 items-center justify-center rounded-lg bg-blue-600/10 text-blue-600 dark:text-blue-400">
+						<Ambulance className="h-5 w-5" />
 					</div>
 					<div>
-						<h1 className="text-lg font-semibold">Driver Dashboard</h1>
-						<p className="text-xs text-muted-foreground">{user?.name || 'Driver'}</p>
+						<h1 className="text-lg font-bold text-slate-900 dark:text-slate-100 tracking-tight">Driver Dashboard</h1>
+						<p className="text-xs font-medium text-slate-500 dark:text-slate-400">{user?.name || 'Emergency Driver'}</p>
 					</div>
 				</div>
 
-				<Button variant="ghost" size="icon" onClick={logout} aria-label="Logout">
+				<Button variant="ghost" size="icon" className="text-slate-500 hover:text-red-500 hover:bg-red-50 dark:hover:bg-red-950/30 transition-colors" onClick={logout} aria-label="Logout">
 					<LogOut className="h-5 w-5" />
 				</Button>
 			</header>
 
-			<main className="mx-auto max-w-6xl p-6">
-				<Card className="overflow-hidden">
-					<CardContent className="p-4 space-y-4">
-						<div className="flex items-center justify-between">
-							<div>
-								<h2 className="text-xl font-semibold">Live Location Map</h2>
-								<p className="text-sm text-muted-foreground">Track current ambulance position in real time.</p>
-							</div>
-							<div className="text-right space-y-1">
-								<div className="flex justify-end">
-									<Button
-										size="sm"
-										variant="outline"
-										onClick={handleManualRefreshMap}
-										disabled={isRefreshingMap || isLocating}
-									>
-										{isRefreshingMap ? <Loader2 className="h-4 w-4 mr-2 animate-spin" /> : <RefreshCw className="h-4 w-4 mr-2" />}
-										Refresh Map
-									</Button>
+			<main className="mx-auto max-w-[1600px] p-4 sm:p-6 animate-in fade-in duration-500">
+				<Card className="overflow-hidden border-slate-200 dark:border-slate-800 shadow-lg">
+					<CardContent className="p-0 sm:p-6">
+						<div className="flex flex-col lg:flex-row gap-6">
+							<div className="flex-1 flex flex-col space-y-4 p-4 sm:p-0">
+								<div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-slate-50 dark:bg-slate-900/50 p-4 rounded-xl border border-slate-100 dark:border-slate-800/60">
+									<div>
+										<h2 className="text-xl font-bold text-slate-800 dark:text-slate-200 flex items-center gap-2">
+											<MapPin className="h-5 w-5 text-blue-500" /> Live Navigation
+										</h2>
+										<p className="text-sm font-medium text-slate-500 dark:text-slate-400 mt-1">Real-time emergency routing and traffic avoidance.</p>
+									</div>
+									<div className="text-left sm:text-right space-y-2">
+										<div className="flex justify-start sm:justify-end">
+											<Button
+												size="sm"
+												variant="outline"
+												className="bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700"
+												onClick={handleManualRefreshMap}
+												disabled={isRefreshingMap || isLocating}
+											>
+												{isRefreshingMap ? <Loader2 className="h-4 w-4 mr-2 animate-spin" /> : <RefreshCw className="h-4 w-4 mr-2 text-slate-500" />}
+												Sync Map
+											</Button>
+										</div>
+										<div className="flex items-center justify-start sm:justify-end gap-2 text-sm font-medium text-slate-600 dark:text-slate-300">
+											{isLocating ? <Loader2 className="h-4 w-4 animate-spin text-blue-500" /> : <div className="h-2 w-2 rounded-full bg-emerald-500 animate-pulse" />}
+											<span>{locationMessage}</span>
+										</div>
+										<div className="flex flex-wrap items-center justify-start sm:justify-end gap-2 text-xs font-medium text-slate-500 dark:text-slate-400">
+											<span className="bg-slate-200/50 dark:bg-slate-800 px-2 py-0.5 rounded">Batt: {batteryLevel !== null ? `${batteryLevel}%` : '--'}</span>
+											<span className="bg-slate-200/50 dark:bg-slate-800 px-2 py-0.5 rounded">Sig: {signalType.toUpperCase()}</span>
+											<span className="bg-slate-200/50 dark:bg-slate-800 px-2 py-0.5 rounded">GPS: {gpsAccuracyM !== null ? `${Math.round(gpsAccuracyM)}m` : '--'}</span>
+											{gpsAgeSec !== null && <span className="bg-slate-200/50 dark:bg-slate-800 px-2 py-0.5 rounded">Updated {gpsAgeSec}s ago</span>}
+										</div>
+									</div>
 								</div>
-								<div className="flex items-center justify-end gap-2 text-sm text-muted-foreground">
-									{isLocating ? <Loader2 className="h-4 w-4 animate-spin" /> : <MapPin className="h-4 w-4" />}
-									<span>{locationMessage}</span>
-								</div>
-								<p className="text-xs text-muted-foreground">
-									Battery: {batteryLevel !== null ? `${batteryLevel}%` : '--'} | Signal: {signalType.toUpperCase()} | GPS: {gpsAccuracyM !== null ? `${Math.round(gpsAccuracyM)}m` : '--'}
-									{gpsAgeSec !== null ? ` | Updated ${gpsAgeSec}s ago` : ''}
-								</p>
-								<p className="text-sm mt-1">
-									{nearestHospital ? (
-										<span className="font-medium text-primary">Nearest: {nearestHospital.name} ({nearestHospital.distance.toFixed(2)} km)</span>
-									) : (
-										<span className="text-muted-foreground">Nearest: --</span>
-									)}
-								</p>
-							</div>
-						</div>
-
-						<MapContainer center={mapCenter} zoom={14} scrollWheelZoom>
+								
+								<div className="relative rounded-xl overflow-hidden border border-slate-200 dark:border-slate-800 shadow-inner">
+									<MapContainer center={mapCenter} zoom={14} scrollWheelZoom style={{ height: '65vh', width: '100%', zIndex: 0 }}>
 							<TileLayer
 								attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
 								url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
@@ -1325,19 +1326,28 @@ const DriverDashboard: React.FC = () => {
 							)}
 
 							<FitRouteBounds routeCoordinates={routeCoordinates} />
-						</MapContainer>
-
-						<div className="rounded-lg border bg-muted/30 p-3">
-							<div className="flex items-center justify-between mb-2">
-								<h3 className="text-sm font-semibold">Nearby Hospitals ({hospitals.length})</h3>
-								{isLoadingHospitals && <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" />}
-							</div>
-							<p className="text-xs text-muted-foreground mb-3">{hospitalMessage}</p>
-							<div className="mb-3 rounded-md border bg-card p-2 text-xs text-muted-foreground">
-								<div className="flex items-center justify-between gap-2">
-									<span>{routeMessage}</span>
-									{isLoadingRoute && <Loader2 className="h-3 w-3 animate-spin" />}
+									</MapContainer>
 								</div>
+							</div>
+
+							<div className="w-full lg:w-[400px] flex flex-col gap-4 p-4 sm:p-0">
+								<div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-900/30 p-4 shadow-sm flex flex-col h-full max-h-[85vh]">
+									
+									<div className="flex items-center justify-between mb-3 pb-2 border-b border-slate-200 dark:border-slate-800">
+										<h3 className="text-sm font-bold text-slate-800 dark:text-slate-200 flex items-center gap-2">
+											<Building2 className="h-4 w-4 text-blue-500" />
+											Nearby Hospitals <span className="bg-slate-200 dark:bg-slate-800 text-slate-600 dark:text-slate-400 px-1.5 py-0.5 rounded text-xs ml-1">{hospitals.length}</span>
+										</h3>
+										{isLoadingHospitals && <Loader2 className="h-4 w-4 animate-spin text-blue-500" />}
+									</div>
+									
+									<p className="text-xs font-medium text-slate-500 dark:text-slate-400 mb-4">{hospitalMessage}</p>
+									
+									<div className="mb-4 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-3 text-xs shadow-sm">
+										<div className="flex items-center justify-between gap-2 mb-2 pb-2 border-b border-slate-100 dark:border-slate-800/50">
+											<span className="font-medium text-slate-700 dark:text-slate-300">{routeMessage}</span>
+											{isLoadingRoute && <Loader2 className="h-3 w-3 animate-spin text-blue-500" />}
+										</div>
 								{routeInfo && (
 									<p className="mt-1 text-primary font-medium">
 										Distance: {routeInfo.distanceKm.toFixed(2)} km | ETA: {Math.round(routeInfo.durationMin)} min
@@ -1395,154 +1405,114 @@ const DriverDashboard: React.FC = () => {
 										</div>
 									)}
 							</div>
-							<div className="mb-3">
+<div className="mb-4">
 							 <Button
 							  onClick={handleStartTrip}
 									disabled={!selectedHospital || !routeInfo || isLoadingRoute || isStartingTrip || !!activeTripId}
-							  className="w-full"
+							  className="w-full font-bold shadow-md h-12"
+							  variant={activeTripId ? "secondary" : "default"}
 							 >
 							  {isStartingTrip ? (
 							   <>
-							    <Loader2 className="h-4 w-4 mr-2 animate-spin" />
-							    Starting Trip...
+							    <Loader2 className="h-5 w-5 mr-2 animate-spin" />
+							    Starting Emergency Trip...
 							   </>
 							  ) : startedHospitalId && selectedHospital && startedHospitalId === selectedHospital.id ? (
-							   `Trip Started to ${selectedHospital.name}`
+							   `Active Trip to ${selectedHospital.name}`
 							  ) : isLoadingRoute ? (
-							   'Preparing Route...'
+							   'Preparing Navigation...'
 							  ) : selectedHospital ? (
-							   `Start Trip to ${selectedHospital.name}`
+							   `START TRIP to ${selectedHospital.name}`
 							  ) : (
-							   'Select Hospital to Start Trip'
+							   'Select Destination to Start'
 							  )}
 							 </Button>
+							
 							{activeTripId && (
-								<div className="mt-2 flex items-center justify-between rounded-md border bg-card px-3 py-2 text-xs">
-									<div className="flex flex-col">
-										<span className="text-emerald-700 font-medium">Live tracking ON (updates every 10s)</span>
-										<span className="text-[11px] text-muted-foreground">Use Emergency Button for hardware-equivalent priority trigger</span>
+								<div className="mt-3 rounded-lg border border-emerald-200 dark:border-emerald-900/50 bg-emerald-50 dark:bg-emerald-950/20 p-3 shadow-inner">
+									<div className="flex items-start gap-2 mb-3">
+										<div className="w-2 h-2 mt-1.5 rounded-full bg-emerald-500 animate-pulse"></div>
+										<div className="flex flex-col">
+											<span className="text-emerald-800 dark:text-emerald-400 font-bold text-sm">LIVE TRACKING ACTIVE</span>
+											<span className="text-[11px] font-medium text-emerald-600 dark:text-emerald-500/80">Location updating every 10s</span>
+										</div>
 									</div>
-									<div className="flex items-center gap-2">
+									<div className="grid grid-cols-2 gap-2">
 										<Button
 											size="sm"
 											variant="destructive"
+											className="w-full font-bold shadow-sm h-10 bg-red-600 hover:bg-red-700 text-white"
 											onClick={handleEmergencyButtonPress}
 											disabled={isEmergencyTriggering || isEmergencyClearing}
 										>
 											{isEmergencyTriggering ? (
-												<>
-													<Loader2 className="h-3.5 w-3.5 mr-1 animate-spin" />
-													Sending...
-												</>
+												<Loader2 className="h-4 w-4 animate-spin" />
 											) : (
 												<>
-													<AlertTriangle className="h-3.5 w-3.5 mr-1" />
-													Emergency Button
+													<AlertTriangle className="h-4 w-4 mr-1.5" />
+													PRIORITY ON
 												</>
 											)}
 										</Button>
 										<Button
 											size="sm"
 											variant="outline"
+											className="w-full font-bold h-10 border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-700"
 											onClick={handleEmergencyOffButtonPress}
 											disabled={isEmergencyTriggering || isEmergencyClearing}
 										>
 											{isEmergencyClearing ? (
-												<>
-													<Loader2 className="h-3.5 w-3.5 mr-1 animate-spin" />
-													Turning Off...
-												</>
+												<Loader2 className="h-4 w-4 animate-spin" />
 											) : (
-												'Emergency Off'
+												'PRIORITY OFF'
 											)}
 										</Button>
-										<Button size="sm" variant="outline" onClick={handleEndTrip}>
-											End Trip
+										<Button size="sm" variant="default" className="col-span-2 w-full font-bold h-10 mt-1" onClick={handleEndTrip}>
+											COMPLETE TRIP
 										</Button>
 									</div>
 								</div>
 							)}
 							</div>
-							<div className="mb-3 rounded-md border bg-card p-2">
-								<div className="flex items-center justify-between">
-									<h4 className="text-sm font-semibold">Trip History</h4>
-									<span className="text-xs text-muted-foreground">{tripHistory.length} records</span>
-								</div>
-								<div className="mt-2 space-y-2 max-h-40 overflow-y-auto pr-1">
-									{tripHistory.length === 0 ? (
-										<p className="text-xs text-muted-foreground">No trips started yet.</p>
-									) : (
-										tripHistory.map((item) => (
-											<div key={`history-${item.id}`} className="rounded border px-2 py-1.5 text-xs">
-												<div className="flex items-center justify-between gap-2">
-													<p className="font-medium truncate">{item.hospitalName}</p>
-													<span className={item.status === 'active' ? 'text-emerald-700 font-medium' : 'text-muted-foreground'}>
-														{item.status === 'active' ? 'Active' : 'Completed'}
-													</span>
+							
+							<div className="flex-1 overflow-y-auto pr-1 space-y-4 min-h-0">
+								<div className="space-y-2">
+									{hospitals.map((hospital) => (
+										<div
+											key={`${hospital.id}-list`}
+											className={`flex items-center justify-between rounded-lg px-3 py-3 border cursor-pointer transition-all duration-200 ${
+												selectedHospitalId === hospital.id 
+													? 'border-blue-500 bg-blue-50 dark:bg-blue-900/20 shadow-sm ring-1 ring-blue-500/50' 
+													: 'border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 hover:border-blue-300 dark:hover:border-blue-700'
+											}`}
+											onClick={() => {
+												void handleHospitalSelect(hospital);
+											}}
+										>
+											<div className="flex items-start gap-3 min-w-0 flex-1">
+												<div className={`mt-0.5 p-1.5 rounded-md ${selectedHospitalId === hospital.id ? 'bg-blue-100 dark:bg-blue-800/50' : 'bg-slate-100 dark:bg-slate-800'}`}>
+													<Building2 className={`h-4 w-4 flex-shrink-0 ${selectedHospitalId === hospital.id ? 'text-blue-600 dark:text-blue-400' : 'text-slate-500'}`} />
 												</div>
-												<p className="text-muted-foreground">Start: {new Date(item.startedAt).toLocaleString()}</p>
-												{item.endedAt && <p className="text-muted-foreground">End: {new Date(item.endedAt).toLocaleString()}</p>}
-												{item.distanceKm !== undefined && (
-													<p className="text-muted-foreground">
-														Route: {item.distanceKm.toFixed(2)} km{item.etaMin !== undefined ? ` | ETA ${Math.round(item.etaMin)} min` : ''}
-													</p>
-												)}
-											</div>
-										))
-									)}
-								</div>
-							</div>
-							<div className="mb-3 rounded-md border bg-card p-2">
-								<div className="flex items-center justify-between">
-									<h4 className="text-sm font-semibold">Traffic Signals ({trafficSignals.length})</h4>
-									{isLoadingSignals && <Loader2 className="h-3 w-3 animate-spin text-muted-foreground" />}
-								</div>
-								<div className="mt-2 space-y-1.5 max-h-28 overflow-y-auto pr-1">
-									{trafficSignals.length === 0 ? (
-										<p className="text-xs text-muted-foreground">No nearby traffic signals found.</p>
-									) : (
-										trafficSignals.slice(0, 10).map((signal) => (
-											<div key={`signal-list-${signal.id}`} className="flex items-center justify-between rounded border px-2 py-1 text-xs">
-												<div className="flex items-center gap-2">
-													<span className={`inline-block h-2.5 w-2.5 rounded-full ${signal.status === 'red' ? 'bg-red-500' : 'bg-green-500'}`} />
-													<span className="text-muted-foreground truncate max-w-[130px]">{signal.name}</span>
+												<div className="min-w-0 pr-2">
+													<p className={`text-sm font-bold truncate ${selectedHospitalId === hospital.id ? 'text-blue-900 dark:text-blue-100' : 'text-slate-700 dark:text-slate-200'}`}>{hospital.name}</p>
+													<p className="text-xs font-medium text-slate-500 dark:text-slate-400 truncate mt-0.5">{hospital.address}</p>
 												</div>
-												<span className={signal.status === 'red' ? 'font-medium text-red-700' : 'font-medium text-green-700'}>
-													{signal.status.toUpperCase()} | {signal.distance.toFixed(2)} km
-												</span>
 											</div>
-										))
-									)}
-								</div>
-							</div>
-							<div className="space-y-2 max-h-44 overflow-y-auto pr-1">
-								{hospitals.map((hospital) => (
-									<div
-										key={`${hospital.id}-list`}
-										className={`flex items-center justify-between rounded-md bg-card px-3 py-2 border cursor-pointer transition-colors ${
-											selectedHospitalId === hospital.id ? 'border-primary bg-primary/5' : 'hover:bg-muted/40'
-										}`}
-										onClick={() => {
-											void handleHospitalSelect(hospital);
-										}}
-									>
-										<div className="flex items-center gap-2 min-w-0">
-											<Building2 className="h-4 w-4 text-blue-600 flex-shrink-0" />
-											<div className="min-w-0">
-												<p className="text-sm font-medium truncate">{hospital.name}</p>
-												<p className="text-xs text-muted-foreground truncate">{hospital.address}</p>
+											<div className={`text-sm font-black whitespace-nowrap ${selectedHospitalId === hospital.id ? 'text-blue-700 dark:text-blue-400' : 'text-slate-600 dark:text-slate-300'}`}>
+												{hospital.distance.toFixed(1)} km
 											</div>
 										</div>
-										<p className="text-sm font-semibold text-primary ml-3">{hospital.distance.toFixed(2)} km</p>
-									</div>
-								))}
+									))}
+								</div>
 							</div>
 						</div>
-					</CardContent>
-				</Card>
-			</main>
-		</div>
-	);
+					</div>
+				</div>
+				</CardContent>
+			</Card>
+		</main>
+	</div>
+);
 };
 
 export default DriverDashboard;

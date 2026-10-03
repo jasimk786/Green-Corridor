@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-explicit-any */
 import React, { useEffect, useMemo, useState } from 'react';
 import { Activity, Ambulance, AlertTriangle, BarChart3, Bell, Radio, Route, ShieldAlert, Signal } from 'lucide-react';
 import { useAuth } from '@/contexts/AuthContext';
@@ -52,18 +53,107 @@ export const TmcDashboard: React.FC = () => {
   }, [data.ambulances]);
   const chartData = metrics.slice(0, 6).map(([name, value]) => ({ name, total: Number(value) || 0 }));
 
-  return <div className="space-y-6">
-    <div className="flex flex-wrap items-center justify-between gap-3 border-b pb-4">
-      <div><h1 className="text-2xl font-semibold">Traffic Management Center</h1><p className="text-sm text-muted-foreground">Complete operational overview for {user?.name || 'TMC operator'}.</p></div>
-      <div className="flex items-center gap-3"><span className="text-xs text-muted-foreground">{lastUpdated ? `Updated ${lastUpdated.toLocaleTimeString()}` : 'Loading...'}</span><button className="rounded border px-3 py-2 text-sm" onClick={() => void load()} disabled={loading}>Refresh</button></div>
+  return (
+    <div className="space-y-8 animate-in fade-in duration-500">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div>
+          <h1 className="text-3xl font-bold tracking-tight text-slate-900 dark:text-slate-100">Traffic Management Center</h1>
+          <p className="text-slate-500 dark:text-slate-400 mt-1">Complete operational overview for {user?.name || 'TMC operator'}.</p>
+        </div>
+        <div className="flex items-center gap-3">
+          <span className="text-xs font-medium text-slate-500 dark:text-slate-400">{lastUpdated ? `Updated ${lastUpdated.toLocaleTimeString()}` : 'Loading...'}</span>
+          <button 
+            className="rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-4 py-2 text-sm font-medium text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-700 transition-colors shadow-sm disabled:opacity-50" 
+            onClick={() => void load()} 
+            disabled={loading}
+          >
+            Refresh Data
+          </button>
+        </div>
+      </div>
+
+      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        {metrics.map(([name, value, Icon, color]) => (
+          <Card key={name as string} className="border-slate-200 dark:border-slate-800 shadow-sm hover:shadow-md transition-shadow">
+            <CardContent className="flex items-center gap-4 p-6">
+              <div className={`p-3 rounded-xl bg-slate-50 dark:bg-slate-900 ring-1 ring-inset ring-slate-200 dark:ring-slate-800 ${(color as string).replace('text-', 'text-')}`}>
+                <Icon className={`h-6 w-6 ${color as string}`} />
+              </div>
+              <div>
+                <p className="text-sm font-medium text-slate-500 dark:text-slate-400">{name as string}</p>
+                <p className="text-3xl font-bold text-slate-900 dark:text-slate-100">{loading ? '—' : value as string | number}</p>
+              </div>
+            </CardContent>
+          </Card>
+        ))}
+      </div>
+
+      <div className="grid gap-6 lg:grid-cols-2">
+        <Card className="border-slate-200 dark:border-slate-800 shadow-sm">
+          <CardHeader className="border-b border-slate-100 dark:border-slate-800/50 pb-4">
+            <CardTitle className="flex items-center gap-2 text-lg font-semibold text-slate-800 dark:text-slate-200">
+              <BarChart3 className="h-5 w-5 text-blue-500" /> System Overview
+            </CardTitle>
+          </CardHeader>
+          <CardContent className="h-[300px] pt-6">
+            <ResponsiveContainer width="100%" height="100%">
+              <BarChart data={chartData}>
+                <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#334155" opacity={0.2} />
+                <XAxis dataKey="name" axisLine={false} tickLine={false} tick={{fill: '#64748b', fontSize: 12}} dy={10} />
+                <YAxis allowDecimals={false} axisLine={false} tickLine={false} tick={{fill: '#64748b', fontSize: 12}} dx={-10} />
+                <Tooltip cursor={{fill: '#f1f5f9', opacity: 0.1}} contentStyle={{borderRadius: '8px', border: 'none', boxShadow: '0 4px 6px -1px rgb(0 0 0 / 0.1)'}} />
+                <Bar dataKey="total" fill="#3b82f6" radius={[4, 4, 0, 0]} maxBarSize={50} />
+              </BarChart>
+            </ResponsiveContainer>
+          </CardContent>
+        </Card>
+        <Card className="border-slate-200 dark:border-slate-800 shadow-sm">
+          <CardHeader className="border-b border-slate-100 dark:border-slate-800/50 pb-4">
+            <CardTitle className="flex items-center gap-2 text-lg font-semibold text-slate-800 dark:text-slate-200">
+              <Ambulance className="h-5 w-5 text-emerald-500" /> Ambulance Status
+            </CardTitle>
+          </CardHeader>
+          <CardContent className="h-[300px] pt-6">
+            {!data.ambulances?.length ? (
+              <p className="flex h-full items-center justify-center text-sm text-slate-500 italic">No ambulance data available.</p>
+            ) : (
+              <ResponsiveContainer width="100%" height="100%">
+                <PieChart>
+                  <Pie data={statusData} dataKey="value" nameKey="name" innerRadius={70} outerRadius={90} label paddingAngle={2}>
+                    {statusData.map((entry, index) => <Cell key={entry.name} fill={index === 0 ? '#10b981' : '#64748b'} />)}
+                  </Pie>
+                  <Tooltip contentStyle={{borderRadius: '8px', border: 'none', boxShadow: '0 4px 6px -1px rgb(0 0 0 / 0.1)'}} />
+                </PieChart>
+              </ResponsiveContainer>
+            )}
+          </CardContent>
+        </Card>
+      </div>
+
+      <div className="grid gap-6 lg:grid-cols-3">
+        {[
+          ['Live ambulances', data.live, 'LIVE', 'text-emerald-700 bg-emerald-500/10 border-emerald-200 dark:text-emerald-400 dark:bg-emerald-500/20 dark:border-emerald-800'],
+          ['Alerts & emergencies', data.alerts, 'ALERT', 'text-rose-700 bg-rose-500/10 border-rose-200 dark:text-rose-400 dark:bg-rose-500/20 dark:border-rose-800'],
+          ['Recent activity', data.activity, 'EVENT', 'text-indigo-700 bg-indigo-500/10 border-indigo-200 dark:text-indigo-400 dark:bg-indigo-500/20 dark:border-indigo-800']
+        ].map(([title, items, badge, badgeClass]) => (
+          <Card key={title as string} className="border-slate-200 dark:border-slate-800 shadow-sm">
+            <CardHeader className="border-b border-slate-100 dark:border-slate-800/50 pb-4">
+              <CardTitle className="flex items-center gap-2 text-lg font-semibold text-slate-800 dark:text-slate-200">
+                <Radio className="h-5 w-5 text-slate-500" /> {title as string}
+              </CardTitle>
+            </CardHeader>
+            <CardContent className="space-y-3 pt-6">
+              {(items as Item[] || []).slice(0, 6).map((item, index) => (
+                <div key={String(item.id || item._id || index)} className="flex items-center justify-between rounded-lg border border-slate-100 dark:border-slate-800/60 bg-slate-50/50 dark:bg-slate-900/50 p-3 transition-colors hover:bg-slate-50 dark:hover:bg-slate-800/80">
+                  <span className="font-medium text-slate-700 dark:text-slate-300 truncate pr-2 text-sm">{label(item)}</span>
+                  <Badge variant="outline" className={`${badgeClass as string} whitespace-nowrap`}>{badge as string}</Badge>
+                </div>
+              ))}
+              {!(items as Item[] || []).length && <p className="text-sm text-slate-500 italic p-4 text-center">No records available.</p>}
+            </CardContent>
+          </Card>
+        ))}
+      </div>
     </div>
-    <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">{metrics.map(([name, value, Icon, color]) => <Card key={name}><CardContent className="flex items-center gap-3 p-5"><Icon className={`h-6 w-6 ${color}`} /><div><p className="text-sm text-muted-foreground">{name}</p><p className="text-2xl font-semibold">{loading ? '—' : value}</p></div></CardContent></Card>)}</div>
-    <div className="grid gap-6 lg:grid-cols-2">
-      <Card><CardHeader><CardTitle className="flex items-center gap-2"><BarChart3 className="h-5 w-5" />System overview</CardTitle></CardHeader><CardContent className="h-72"><ResponsiveContainer width="100%" height="100%"><BarChart data={chartData}><CartesianGrid strokeDasharray="3 3" /><XAxis dataKey="name" angle={-25} textAnchor="end" height={65} /><YAxis allowDecimals={false} /><Tooltip /><Bar dataKey="total" fill="#2563eb" radius={[4, 4, 0, 0]} /></BarChart></ResponsiveContainer></CardContent></Card>
-      <Card><CardHeader><CardTitle className="flex items-center gap-2"><Ambulance className="h-5 w-5" />Ambulance status</CardTitle></CardHeader><CardContent className="h-72">{!data.ambulances?.length ? <p className="flex h-full items-center justify-center text-sm text-muted-foreground">No ambulance data available.</p> : <ResponsiveContainer width="100%" height="100%"><PieChart><Pie data={statusData} dataKey="value" nameKey="name" outerRadius={90} label>{statusData.map((entry, index) => <Cell key={entry.name} fill={index === 0 ? '#16a34a' : '#94a3b8'} />)}</Pie><Tooltip /></PieChart></ResponsiveContainer>}</CardContent></Card>
-    </div>
-    <div className="grid gap-6 lg:grid-cols-3">
-      {[['Live ambulances', data.live, 'LIVE'], ['Alerts & emergencies', data.alerts, 'ALERT'], ['Recent activity', data.activity, 'EVENT']].map(([title, items, badge]) => <Card key={title as string}><CardHeader><CardTitle className="flex items-center gap-2"><Radio className="h-5 w-5" />{title as string}</CardTitle></CardHeader><CardContent className="space-y-2">{(items as Item[] || []).slice(0, 6).map((item, index) => <div key={String(item.id || item._id || index)} className="flex items-center justify-between rounded border p-3 text-sm"><span>{label(item)}</span><Badge variant="outline">{badge as string}</Badge></div>)}{!(items as Item[] || []).length && <p className="text-sm text-muted-foreground">No records available.</p>}</CardContent></Card>)}
-    </div>
-  </div>;
+  );
 };

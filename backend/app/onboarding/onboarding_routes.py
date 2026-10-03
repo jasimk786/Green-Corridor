@@ -110,15 +110,20 @@ async def create_tmc(payload: TmcCreateSchema, request: Request):
         "createdAt": datetime.utcnow(),
         "updatedAt": datetime.utcnow(),
     }
-    if existing:
-        await db.tmc_users.update_one(
-            {"_id": existing["_id"]},
-            {"$set": document, "$unset": {"removalReason": "", "removedAt": ""}},
-        )
-        account_id = str(existing["_id"])
-    else:
-        result = await db.tmc_users.insert_one(document)
-        account_id = str(result.inserted_id)
+    import pymongo.errors
+    try:
+        if existing:
+            await db.tmc_users.update_one(
+                {"_id": existing["_id"]},
+                {"$set": document, "$unset": {"removalReason": "", "removedAt": ""}},
+            )
+            account_id = str(existing["_id"])
+        else:
+            result = await db.tmc_users.insert_one(document)
+            account_id = str(result.inserted_id)
+    except pymongo.errors.DuplicateKeyError:
+        raise HTTPException(status_code=409, detail="TMC email or username is already taken by another account")
+
     recipient = (payload.sendTo or "").strip() or str(payload.email)
     email_sent = await send_credentials_email(recipient, payload.name, payload.username, password, role)
     return {"id": account_id, "username": payload.username, "role": role, "temporaryPassword": password, "emailSent": email_sent, "emailSentTo": recipient}

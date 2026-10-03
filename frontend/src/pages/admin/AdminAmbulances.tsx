@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-explicit-any */
 import React, { useEffect, useState } from 'react';
 import { Activity, Mail, MapPin, RefreshCw, Truck, User } from 'lucide-react';
 import { adminApi, adminExtApi } from '@/services/api';

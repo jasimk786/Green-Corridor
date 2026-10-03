@@ -99,119 +99,49 @@ const useCurrentLocation = () => {
   return { location, error, loading };
 };
 
-// --- Hook: Demo ambulance data relative to user location ---
-// To switch to SSE later, replace interval logic with EventSource listener
+// --- Hook: Ambulance data from context ---
 const useLiveAmbulanceData = (center: [number, number]) => {
-  const { hospitals } = useMedicalOfficer();
-  const mainHospital = hospitals[0];
-  const hospitalName = mainHospital?.name || 'City Hospital';
-
+  const { trips } = useMedicalOfficer();
+  
   const [liveAmbulances, setLiveAmbulances] = useState<LiveAmbulance[]>([]);
-  const [initialized, setInitialized] = useState(false);
 
-  // Initialize ambulances around the user's real location
   useEffect(() => {
-    if (initialized) return;
-    const [lat, lng] = center;
+    if (!trips) return;
+    
+    // Filter only active trips
+    const activeTrips = trips.filter(t => t.status === 'ACTIVE');
+    
+    const mapped = activeTrips.map(t => {
+      // Use last location or fallback to center if missing
+      const lat = t.lastLocationLat || center[0] + (Math.random() - 0.5) * 0.02;
+      const lng = t.lastLocationLng || center[1] + (Math.random() - 0.5) * 0.02;
+      
+      const destLat = center[0];
+      const destLng = center[1];
 
-    setLiveAmbulances([
-      {
-        id: 'AMB-101',
-        vehicleNumber: 'KA-01-AB-1234',
-        driverName: 'Rajesh Kumar',
-        status: 'Critical Emergency',
-        latitude: lat - 0.012,
-        longitude: lng - 0.015,
-        destination: hospitalName,
-        destLat: lat,
-        destLng: lng,
-        etaMin: 8,
-        speedKmh: 65,
-        tripId: 'TRP-9921',
-        routeProgress: 35,
+      return {
+        id: t.ambulanceId || 'Unknown',
+        vehicleNumber: t.ambulanceNumber || 'Unknown',
+        driverName: t.driverName || 'Unknown',
+        status: t.priority === 'CRITICAL' ? 'Critical Emergency' : 'Normal Transport',
+        latitude: lat,
+        longitude: lng,
+        destination: t.destinationHospital || 'Hospital',
+        destLat,
+        destLng,
+        etaMin: t.routeEtaMin || 5,
+        speedKmh: t.currentSpeedKmh || 40,
+        tripId: t.tripId || t.id || '',
+        routeProgress: 50,
         routeCoordinates: [
-          [lat - 0.012, lng - 0.015],
-          [lat - 0.006, lng - 0.008],
-          [lat - 0.002, lng - 0.003],
           [lat, lng],
-        ],
-      },
-      {
-        id: 'AMB-102',
-        vehicleNumber: 'KA-01-CD-5678',
-        driverName: 'Arun Sharma',
-        status: 'Patient Pickup',
-        latitude: lat + 0.018,
-        longitude: lng + 0.010,
-        destination: 'Pickup: Sector 4 Junction',
-        destLat: lat + 0.008,
-        destLng: lng + 0.005,
-        etaMin: 4,
-        speedKmh: 40,
-        tripId: 'TRP-9922',
-        routeProgress: 65,
-        routeCoordinates: [
-          [lat + 0.018, lng + 0.010],
-          [lat + 0.012, lng + 0.007],
-          [lat + 0.008, lng + 0.005],
-        ],
-      },
-      {
-        id: 'AMB-105',
-        vehicleNumber: 'KA-01-EF-9012',
-        driverName: 'Suresh Menon',
-        status: 'Normal Transport',
-        latitude: lat + 0.005,
-        longitude: lng - 0.020,
-        destination: hospitalName,
-        destLat: lat,
-        destLng: lng,
-        etaMin: 15,
-        speedKmh: 35,
-        tripId: 'TRP-9923',
-        routeProgress: 15,
-        routeCoordinates: [
-          [lat + 0.005, lng - 0.020],
-          [lat + 0.002, lng - 0.012],
-          [lat, lng],
-        ],
-      },
-    ]);
-    setInitialized(true);
-  }, [center, initialized, hospitalName]);
-
-  // Simulate movement every 3 seconds (DEMO DATA)
-  useEffect(() => {
-    const interval = setInterval(() => {
-      setLiveAmbulances((prev) =>
-        prev.map((amb) => {
-          const latDiff = amb.destLat - amb.latitude;
-          const lngDiff = amb.destLng - amb.longitude;
-          const moveFactor = 0.025;
-
-          const newLat = amb.latitude + latDiff * moveFactor;
-          const newLng = amb.longitude + lngDiff * moveFactor;
-
-          // Update route coordinates to reflect current position
-          const updatedRoute: [number, number][] = [
-            [newLat, newLng],
-            ...amb.routeCoordinates.slice(1),
-          ];
-
-          return {
-            ...amb,
-            latitude: newLat,
-            longitude: newLng,
-            routeProgress: Math.min(100, amb.routeProgress + 0.5),
-            etaMin: Math.max(0, amb.etaMin - 0.05),
-            speedKmh: Math.max(10, amb.speedKmh + (Math.random() * 6 - 3)),
-            routeCoordinates: updatedRoute,
-          };
-        })
-      );
-    }, 3000);
-    return () => clearInterval(interval);
-  }, []);
+          [destLat, destLng]
+        ] as [number, number][],
+      } as LiveAmbulance;
+    });
+    
+    setLiveAmbulances(mapped);
+  }, [trips, center]);
 
   return liveAmbulances;
 };

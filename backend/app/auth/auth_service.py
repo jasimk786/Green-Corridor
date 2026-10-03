@@ -58,9 +58,9 @@ async def _find_user_by_identifier(identifier: str):
 
 
 async def signup_driver(data: DriverSignup):
-    existing = await db.users.find_one({"email": data.email})
-    existing = await db.drivers.find_one({"email": data.email})
-    if existing:
+    existing_user = await db.users.find_one({"email": data.email})
+    existing_driver = await db.drivers.find_one({"email": data.email})
+    if existing_user or existing_driver:
         raise ValueError("Email already registered")
 
     doc = data.dict()
@@ -71,8 +71,12 @@ async def signup_driver(data: DriverSignup):
     now = datetime.utcnow()
     doc["createdAt"] = now
     doc["updatedAt"] = now
+    driver_doc = doc.copy()
     result = await db.users.insert_one(doc)
-    result = await db.drivers.insert_one(doc)
+    
+    # Make sure driver_doc has the same _id
+    driver_doc["_id"] = result.inserted_id
+    await db.drivers.insert_one(driver_doc)
     return {"id": str(result.inserted_id)}
 
 
@@ -86,7 +90,6 @@ async def login(data: Dict[str, Any]):
     if not identifier or not password:
         return None
 
-    user = await _find_user_by_identifier(identifier)
     user, coll_name = await _find_user_by_identifier(identifier)
     if not user:
         return None
@@ -124,6 +127,7 @@ async def login(data: Dict[str, Any]):
         safe_user.get("username") or safe_user.get("email")
     )
     safe_user["email"] = safe_user.get("email") or safe_user.get("username")
+    safe_user["mustChangePassword"] = user.get("mustChangePassword", False)
     safe_user.pop("password_hash", None)
     safe_user.pop("password", None)
 
@@ -139,9 +143,10 @@ async def get_user_by_id(user_id: str):
     if not user_id:
         return None
     try:
-        user = await db.users.find_one({"_id": ObjectId(user_id)})
-        return user
         oid = ObjectId(user_id)
+        user = await db.users.find_one({"_id": oid})
+        if user:
+            return user
     except Exception:
         return None
         
@@ -164,6 +169,7 @@ async def get_current_user(user_id: str):
         safe_user.get("name") or safe_user.get("full_name") or
         safe_user.get("username") or safe_user.get("email")
     )
+    safe_user["mustChangePassword"] = user.get("mustChangePassword", False)
     safe_user.pop("password_hash", None)
     safe_user.pop("password", None)
     return safe_user

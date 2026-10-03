@@ -1,8 +1,9 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { AlertTriangle, Ambulance, MapPin, Clock, Bell, BellOff, CheckCircle, Activity, Navigation, Hospital } from 'lucide-react';
+import { useMedicalOfficer } from '@/contexts/MedicalOfficerContext';
 
 // --- Alert Types ---
 type AlertType =
@@ -104,29 +105,51 @@ const formatTime = (iso: string) => {
 
 // --- Main Component ---
 export const Alerts = () => {
-  const [alerts, setAlerts] = useState<AlertItem[]>(DEMO_ALERTS);
+  const { auditLogs } = useMedicalOfficer();
   const [filter, setFilter] = useState<'all' | 'critical' | 'unread'>('all');
   const [liveFeed, setLiveFeed] = useState(true);
+  const [readIds, setReadIds] = useState<Set<string>>(new Set());
 
-  // Simulate incoming alerts (replace with SSE later)
-  useEffect(() => {
-    if (!liveFeed) return;
-    const interval = setInterval(() => {
-      setAlerts(prev => [generateRandomAlert(), ...prev].slice(0, 50));
-    }, 15000); // New alert every 15s
-    return () => clearInterval(interval);
-  }, [liveFeed]);
+  const mappedAlerts = useMemo<AlertItem[]>(() => {
+    return (auditLogs || []).map(log => {
+      let type: AlertType = 'Normal Transport';
+      const action = log.action.toLowerCase();
+      if (action.includes('critical') || action.includes('emergency')) type = 'Critical Emergency';
+      else if (action.includes('started')) type = 'Trip Started';
+      else if (action.includes('completed')) type = 'Trip Completed';
+      else if (action.includes('hospital')) type = 'Ambulance Reached Hospital';
+      else if (action.includes('pickup')) type = 'Patient Pickup';
+      else if (action.includes('dropped')) type = 'Patient Dropped';
+      
+      return {
+        id: log.id,
+        type,
+        ambulanceId: log.entityId || 'Unknown',
+        driverName: log.officerName || 'System',
+        location: log.module || 'System',
+        destinationHospital: log.reason || '',
+        time: log.timestamp,
+        tripId: log.entityId || '',
+        read: readIds.has(log.id),
+      };
+    });
+  }, [auditLogs, readIds]);
 
-  const markAllRead = () => setAlerts(prev => prev.map(a => ({ ...a, read: true })));
-  const markRead = (id: string) => setAlerts(prev => prev.map(a => a.id === id ? { ...a, read: true } : a));
+  const markAllRead = () => {
+    setReadIds(new Set(mappedAlerts.map(a => a.id)));
+  };
+  const markRead = (id: string) => {
+    setReadIds(prev => new Set(prev).add(id));
+  };
 
-  const filtered = alerts.filter(a => {
+  const filtered = mappedAlerts.filter(a => {
     if (filter === 'critical') return a.type === 'Critical Emergency' || a.type === 'Emergency Activated';
     if (filter === 'unread') return !a.read;
     return true;
   });
 
-  const unreadCount = alerts.filter(a => !a.read).length;
+  const unreadCount = mappedAlerts.filter(a => !a.read).length;
+
 
   return (
     <div className="space-y-6 animate-fade-in">

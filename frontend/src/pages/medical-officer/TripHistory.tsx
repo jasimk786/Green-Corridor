@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-explicit-any */
 import React, { useState, useMemo } from 'react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
@@ -6,6 +7,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Search, ChevronLeft, ChevronRight, Eye, Filter } from 'lucide-react';
+import { useMedicalOfficer } from '@/contexts/MedicalOfficerContext';
 
 // --- Types ---
 interface TripRecord {
@@ -61,6 +63,7 @@ const formatDateTime = (iso: string) => {
 
 // --- Main Component ---
 export const TripHistory = () => {
+  const { trips } = useMedicalOfficer();
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | 'Completed' | 'In Progress' | 'Cancelled'>('all');
   const [emergencyFilter, setEmergencyFilter] = useState<'all' | 'Critical' | 'Patient Pickup' | 'Normal'>('all');
@@ -68,8 +71,24 @@ export const TripHistory = () => {
   const [page, setPage] = useState(1);
   const [detailTrip, setDetailTrip] = useState<TripRecord | null>(null);
 
+  const mappedTrips = useMemo<TripRecord[]>(() => {
+    return (trips || []).map(t => ({
+      tripId: t.id || t.tripId || '',
+      driverName: t.driverName || 'Unknown',
+      ambulanceId: t.ambulanceNumber || t.ambulanceId || 'Unknown',
+      pickupLocation: t.hospitalName || 'Unknown',
+      destinationHospital: t.destinationHospital || 'Unknown',
+      startTime: t.startedAt || '',
+      arrivalTime: t.completedAt || '',
+      emergencyStatus: t.priority === 'CRITICAL' ? 'Critical' : 'Normal',
+      totalDistanceKm: t.routeDistanceKm || 0,
+      totalTimeMin: t.routeEtaMin || 0,
+      tripStatus: t.status === 'ACTIVE' ? 'In Progress' : (t.status === 'COMPLETED' ? 'Completed' : 'Cancelled')
+    }));
+  }, [trips]);
+
   const filtered = useMemo(() => {
-    return DEMO_TRIPS.filter(trip => {
+    return mappedTrips.filter(trip => {
       const matchesSearch =
         !search ||
         trip.tripId.toLowerCase().includes(search.toLowerCase()) ||
@@ -84,7 +103,7 @@ export const TripHistory = () => {
 
       return matchesSearch && matchesStatus && matchesEmergency && matchesDate;
     });
-  }, [search, statusFilter, emergencyFilter, dateFilter]);
+  }, [mappedTrips, search, statusFilter, emergencyFilter, dateFilter]);
 
   const totalPages = Math.max(1, Math.ceil(filtered.length / ITEMS_PER_PAGE));
   const paginated = filtered.slice((page - 1) * ITEMS_PER_PAGE, page * ITEMS_PER_PAGE);

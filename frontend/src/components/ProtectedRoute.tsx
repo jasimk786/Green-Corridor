@@ -2,6 +2,7 @@ import React from 'react';
 import { Navigate, useLocation } from 'react-router-dom';
 import { useAuth } from '@/contexts/AuthContext';
 import { UserRole } from '@/types';
+import { ForcePasswordChange } from './ForcePasswordChange';
 
 interface ProtectedRouteProps {
   children: React.ReactNode;
@@ -46,6 +47,10 @@ const ProtectedRoute: React.FC<ProtectedRouteProps> = ({ children, allowedRoles 
 
     if (!allowed) {
       return <Navigate to={getDashboardPath(userRole)} replace />;
+    }
+    
+    if (user.mustChangePassword) {
+      return <ForcePasswordChange />;
     }
   }
 
