@@ -8,20 +8,32 @@ import { ModificationDialog } from '@/components/medical-officer/ModificationDia
 import { useToast } from '@/hooks/use-toast';
 
 export const HospitalDetails = () => {
-  const { hospitals, updateHospital } = useMedicalOfficer();
+  const { hospitals, updateHospital, user } = useMedicalOfficer();
   const { toast } = useToast();
-  const hospital = hospitals[0]; // Assuming MO manages one primary hospital for demo
+  
+  // Find the MO's assigned hospital
+  const hospital = hospitals.find(
+    (h) => h.id === user?.hospitalId || (h as any)._id === user?.hospitalId
+  ) || hospitals[0];
   
   const [formData, setFormData] = useState<Partial<MOHospital>>(hospital || {});
   const [isEditing, setIsEditing] = useState(false);
 
   const handleChange = (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => {
-    setFormData({ ...formData, [e.target.name]: e.target.value });
+    const { name, value } = e.target;
+    let finalValue: any = value;
+    
+    if (name === 'latitude' || name === 'longitude') {
+      finalValue = value === '' ? '' : parseFloat(value);
+    }
+    
+    setFormData({ ...formData, [name]: finalValue });
   };
 
-  const handleSave = (reason: string) => {
+  const handleSave = async (reason: string) => {
     if (hospital) {
-      updateHospital(hospital.id, formData, reason);
+      const targetId = hospital.id || (hospital as any)._id;
+      await updateHospital(targetId, formData, reason);
       setIsEditing(false);
       toast({ title: "Hospital Updated", description: "Changes logged successfully." });
     }

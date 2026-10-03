@@ -7,6 +7,7 @@ import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 import { useMedicalOfficer } from '@/contexts/MedicalOfficerContext';
 import { Button } from '@/components/ui/button';
+import { MapCompass } from '@/components/MapCompass';
 
 // --- Types for Live Data ---
 export interface LiveAmbulance {
@@ -54,7 +55,6 @@ const redIcon = createMarkerIcon('#dc2626', 'A', true);
 const yellowIcon = createMarkerIcon('#eab308', 'A');
 const greenIcon = createMarkerIcon('#22c55e', 'A');
 const hospitalIcon = createMarkerIcon('#3b82f6', 'H');
-const myLocationIcon = createMarkerIcon('#8b5cf6', '📍', true);
 
 // --- Helper: Focus Map ---
 const MapController: React.FC<{ focusCoords?: [number, number] | null }> = ({ focusCoords }) => {
@@ -63,41 +63,11 @@ const MapController: React.FC<{ focusCoords?: [number, number] | null }> = ({ fo
     if (focusCoords) {
       map.flyTo(focusCoords, 15, { animate: true, duration: 1.5 });
     }
-  }, [focusCoords, map]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [focusCoords?.[0], focusCoords?.[1], map]);
   return null;
 };
 
-// --- Hook: Browser Geolocation ---
-const useCurrentLocation = () => {
-  const [location, setLocation] = useState<[number, number] | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [loading, setLoading] = useState(true);
-
-  useEffect(() => {
-    if (!navigator.geolocation) {
-      setError('Geolocation not supported by this browser');
-      setLoading(false);
-      return;
-    }
-
-    const watchId = navigator.geolocation.watchPosition(
-      (pos) => {
-        setLocation([pos.coords.latitude, pos.coords.longitude]);
-        setLoading(false);
-        setError(null);
-      },
-      (err) => {
-        setError(err.message);
-        setLoading(false);
-      },
-      { enableHighAccuracy: true, timeout: 10000, maximumAge: 5000 }
-    );
-
-    return () => navigator.geolocation.clearWatch(watchId);
-  }, []);
-
-  return { location, error, loading };
-};
 
 // --- Hook: Ambulance data from context ---
 const useLiveAmbulanceData = (center: [number, number]) => {
@@ -111,34 +81,42 @@ const useLiveAmbulanceData = (center: [number, number]) => {
     // Filter only active trips
     const activeTrips = trips.filter(t => t.status === 'ACTIVE');
     
-    const mapped = activeTrips.map(t => {
-      // Use last location or fallback to center if missing
-      const lat = t.lastLocationLat || center[0] + (Math.random() - 0.5) * 0.02;
-      const lng = t.lastLocationLng || center[1] + (Math.random() - 0.5) * 0.02;
+    const mapped: LiveAmbulance[] = [];
+    
+    for (const t of activeTrips) {
+      // Extract location from nested backend fields
+      const startLoc = t.startLocation || t.location || {};
+      const destLoc = t.destination || {};
+      const route = t.route || {};
       
-      const destLat = center[0];
-      const destLng = center[1];
+      const lat = startLoc.latitude ?? t.latitude;
+      const lng = startLoc.longitude ?? t.longitude;
+      const destLat = destLoc.latitude ?? center[0];
+      const destLng = destLoc.longitude ?? center[1];
 
-      return {
-        id: t.ambulanceId || 'Unknown',
+      // Skip trips without valid coordinates
+      if (lat == null || lng == null || isNaN(lat) || isNaN(lng)) continue;
+
+      mapped.push({
+        id: t.ambulanceNumber || t.ambulanceId || 'Unknown',
         vehicleNumber: t.ambulanceNumber || 'Unknown',
         driverName: t.driverName || 'Unknown',
         status: t.priority === 'CRITICAL' ? 'Critical Emergency' : 'Normal Transport',
         latitude: lat,
         longitude: lng,
-        destination: t.destinationHospital || 'Hospital',
+        destination: t.hospitalName || t.destinationHospital || 'Hospital',
         destLat,
         destLng,
-        etaMin: t.routeEtaMin || 5,
-        speedKmh: t.currentSpeedKmh || 40,
-        tripId: t.tripId || t.id || '',
-        routeProgress: 50,
+        etaMin: route.etaMin ?? t.routeEtaMin ?? 5,
+        speedKmh: t.currentSpeedKmh ?? t.speedKmh ?? 0,
+        tripId: t.id || t._id || '',
+        routeProgress: t.routeProgress ?? 50,
         routeCoordinates: [
           [lat, lng],
-          [destLat, destLng]
+          [destLat, destLng],
         ] as [number, number][],
-      } as LiveAmbulance;
-    });
+      });
+    }
     
     setLiveAmbulances(mapped);
   }, [trips, center]);
@@ -148,12 +126,24 @@ const useLiveAmbulanceData = (center: [number, number]) => {
 
 // --- Main Component ---
 export const LiveMap = () => {
-  const { hospitals } = useMedicalOfficer();
-  const { location: myLocation, error: geoError, loading: geoLoading } = useCurrentLocation();
+  const { hospitals, user, isDataLoaded } = useMedicalOfficer();
+
   const [selectedAmbulanceCoords, setSelectedAmbulanceCoords] = useState<[number, number] | null>(null);
 
-  // Use real location or fallback
-  const mapCenter: [number, number] = myLocation || [12.9716, 77.5946]; // Fallback: Bangalore
+  // Find the MO's assigned hospital, fallback to hospitals[0] if none matches
+  const moHospital = hospitals.find(
+    (h) => h.id === user?.hospitalId || (h as any)._id === user?.hospitalId
+  ) || hospitals[0];
+
+  const hospitalCenter: [number, number] | null =
+    moHospital && moHospital.latitude != null && moHospital.longitude != null
+      ? [moHospital.latitude, moHospital.longitude]
+      : null;
+
+  // Priority: hospital location → Bangalore fallback
+  const mapCenter: [number, number] = hospitalCenter || [12.9716, 77.5946];
+  
+  // Custom hook for active trips
   const liveAmbulances = useLiveAmbulanceData(mapCenter);
 
   const getIconForStatus = (status: string) => {
@@ -176,13 +166,12 @@ export const LiveMap = () => {
     return <Badge className="bg-green-500 hover:bg-green-600">Normal</Badge>;
   };
 
-  if (geoLoading) {
+  if (!isDataLoaded) {
     return (
       <div className="flex items-center justify-center h-[60vh] animate-fade-in">
         <div className="text-center space-y-4">
           <Loader2 className="h-8 w-8 animate-spin mx-auto text-primary" />
-          <p className="text-muted-foreground">Acquiring your location...</p>
-          <p className="text-xs text-muted-foreground">Please allow location access when prompted</p>
+          <p className="text-muted-foreground">Loading hospital location...</p>
         </div>
       </div>
     );
@@ -197,20 +186,7 @@ export const LiveMap = () => {
       <div className="mb-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 shrink-0">
         <div>
           <h1 className="text-3xl font-bold tracking-tight">Live Ambulance Tracking</h1>
-          <div className="flex items-center gap-2 mt-1">
-            <p className="text-muted-foreground">Real-time telemetry (DEMO DATA)</p>
-            {myLocation && (
-              <Badge variant="outline" className="text-xs">
-                <LocateFixed className="w-3 h-3 mr-1" />
-                Using your location
-              </Badge>
-            )}
-            {geoError && (
-              <Badge variant="destructive" className="text-xs">
-                GPS: {geoError}
-              </Badge>
-            )}
-          </div>
+          <p className="text-muted-foreground mt-1 text-sm">Real-time telemetry</p>
         </div>
         <div className="flex gap-2 flex-wrap">
           <Badge variant="outline" className="text-xs py-1">
@@ -222,16 +198,14 @@ export const LiveMap = () => {
           <Badge variant="outline" className="text-xs py-1">
             <span className="w-2 h-2 rounded-full bg-green-500 mr-2 inline-block"></span>Normal
           </Badge>
-          <Badge variant="outline" className="text-xs py-1">
-            <span className="w-2 h-2 rounded-full bg-violet-500 mr-2 inline-block"></span>You
-          </Badge>
         </div>
       </div>
 
       <div className="flex gap-4 flex-1 min-h-0">
         {/* MAP SECTION */}
         <Card className="flex-1 overflow-hidden shadow-soft flex flex-col">
-          <div className="flex-1 relative bg-muted z-0">
+          <div className="flex-1 relative bg-muted z-0 min-h-[400px]">
+            <MapCompass />
             <MapContainer
               center={mapCenter}
               zoom={14}
@@ -242,28 +216,13 @@ export const LiveMap = () => {
                 attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
                 url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
               />
-              <MapController focusCoords={selectedAmbulanceCoords} />
+              <MapController focusCoords={selectedAmbulanceCoords || mapCenter} />
 
-              {/* YOUR CURRENT LOCATION */}
-              {myLocation && (
-                <>
-                  <Circle
-                    center={myLocation}
-                    radius={200}
-                    pathOptions={{ color: '#8b5cf6', fillColor: '#8b5cf640', fillOpacity: 0.2, weight: 2 }}
-                  />
-                  <Marker position={myLocation} icon={myLocationIcon}>
-                    <Popup>
-                      <strong>📍 Your Current Location</strong>
-                      <br />
-                      Lat: {myLocation[0].toFixed(5)}, Lng: {myLocation[1].toFixed(5)}
-                    </Popup>
-                  </Marker>
-                </>
-              )}
 
               {/* Render Hospitals */}
-              {hospitals.map((hosp) => (
+              {hospitals
+                .filter((hosp) => hosp.latitude != null && hosp.longitude != null && !isNaN(hosp.latitude) && !isNaN(hosp.longitude))
+                .map((hosp) => (
                 <Marker key={`hosp-${hosp.id}`} position={[hosp.latitude, hosp.longitude]} icon={hospitalIcon}>
                   <Popup>
                     <strong>{hosp.name}</strong>
@@ -319,20 +278,6 @@ export const LiveMap = () => {
             </CardTitle>
           </CardHeader>
           <CardContent className="p-0 overflow-y-auto flex-1">
-            {/* My Location button */}
-            {myLocation && (
-              <div className="p-3 border-b bg-violet-50">
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  className="w-full justify-start text-violet-700 hover:bg-violet-100"
-                  onClick={() => setSelectedAmbulanceCoords(myLocation)}
-                >
-                  <LocateFixed className="w-4 h-4 mr-2" />
-                  Center on My Location
-                </Button>
-              </div>
-            )}
 
             <div className="divide-y">
               {liveAmbulances.map((amb) => (

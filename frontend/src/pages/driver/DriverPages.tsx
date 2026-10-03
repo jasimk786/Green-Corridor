@@ -9,6 +9,7 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import { useToast } from '@/hooks/use-toast';
+import { MapCompass } from '@/components/MapCompass';
 
 // ── Icons ─────────────────────────────────────────────────────────────────────
 const ambIcon = new L.DivIcon({
@@ -192,8 +193,9 @@ export const DriverHospitals: React.FC = () => {
 
         {/* Map */}
         <Card className="overflow-hidden">
-          <CardContent className="p-0">
+          <CardContent className="p-0 relative">
             <style>{`.leaflet-container{height:70vh;width:100%}`}</style>
+            <MapCompass />
             <MapContainer center={mapCenter} zoom={13} scrollWheelZoom>
               <TileLayer attribution='&copy; OpenStreetMap contributors' url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png" />
               <FollowPosition position={pos} />

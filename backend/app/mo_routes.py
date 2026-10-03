@@ -42,6 +42,29 @@ async def get_mo_hospitals(request: Request):
     docs = await db.hospitals.find(query).to_list(length=10)
     return [doc_to_dict(doc) for doc in docs]
 
+@router.put("/hospitals/{hospital_id}")
+async def update_mo_hospital(hospital_id: str, request: Request):
+    _require_mo(request)
+    # Get JSON payload
+    data = await request.json()
+    
+    from bson import ObjectId
+    try:
+        query = {"_id": ObjectId(hospital_id)}
+    except:
+        query = {"id": hospital_id}
+        
+    # Remove fields we don't want to accidentally override like _id
+    update_data = {k: v for k, v in data.items() if k not in ["_id", "id"]}
+    
+    result = await db.hospitals.update_one(query, {"$set": update_data})
+    
+    if result.matched_count == 0:
+        raise HTTPException(status_code=404, detail="Hospital not found")
+        
+    updated_doc = await db.hospitals.find_one(query)
+    return doc_to_dict(updated_doc)
+
 @router.get("/ambulances")
 async def get_mo_ambulances(request: Request):
     _require_mo(request)
@@ -78,8 +101,8 @@ async def register_driver(payload: MODriverRegistrationSchema, request: Request)
     if await db.users.find_one({"licenseNumber": payload.licenseNumber}) or await db.drivers.find_one({"licenseNumber": payload.licenseNumber}):
         raise HTTPException(status_code=409, detail="License number already registered")
         
-    driver_id = await _unique_id("id", "DRV")
-    password = _new_password()
+    driver_id = payload.driverId if payload.driverId else await _unique_id("id", "DRV")
+    password = payload.password if payload.password else _new_password()
     hospital_id = getattr(request.state, "hospital_id", None)
     
     doc = payload.dict()
@@ -89,7 +112,7 @@ async def register_driver(payload: MODriverRegistrationSchema, request: Request)
     doc["role"] = "driver"
     doc["status"] = "Active"
     doc["hospitalId"] = hospital_id
-    doc["assignedAmbulanceId"] = None
+    doc["assignedAmbulanceId"] = payload.ambulanceId if payload.ambulanceId else None
     doc["createdAt"] = datetime.utcnow()
     doc["updatedAt"] = datetime.utcnow()
     doc["mustChangePassword"] = True
@@ -100,13 +123,15 @@ async def register_driver(payload: MODriverRegistrationSchema, request: Request)
     email_sent = await send_credentials_email(
         to=payload.email,
         name=payload.name,
-        username=payload.email,
+        username=driver_id,
         password=password,
-        role="driver"
+        role="driver",
+        ambulance_id=payload.ambulanceId
     )
     
     return {
         "driverId": driver_id,
+        "ambulanceId": payload.ambulanceId,
         "temporaryPassword": password,
         "emailSent": email_sent,
         "message": "Driver registered successfully. Please provide these credentials to the driver."
@@ -177,6 +202,40 @@ async def assign_driver(payload: MOAssignDriverSchema, request: Request):
     await db.ambulances.update_one({"id": payload.ambulanceId}, {"$set": {"assignedDriverId": payload.driverId}})
     
     return {"message": "Driver assigned to ambulance successfully"}
+
+@router.delete("/drivers/{driver_id}")
+async def delete_driver(driver_id: str, request: Request):
+    _require_mo(request)
+    hospital_id = getattr(request.state, "hospital_id", None)
+    
+    from bson import ObjectId
+    from bson.errors import InvalidId
+    query = [{"id": driver_id}, {"driverId": driver_id}]
+    try:
+        query.append({"_id": ObjectId(driver_id)})
+    except InvalidId:
+        pass
+        
+    final_query = {"$or": query}
+    driver = await db.drivers.find_one(final_query)
+    
+    if not driver:
+        raise HTTPException(status_code=404, detail="Driver not found")
+        
+    if hospital_id and driver.get("hospitalId") != hospital_id:
+        raise HTTPException(status_code=403, detail="Not authorized to delete this driver")
+        
+    # Free up the assigned ambulance if any
+    amb_id = driver.get("assignedAmbulanceId")
+    if amb_id:
+        await db.ambulances.update_many({"id": amb_id}, {"$set": {"assignedDriverId": None}})
+        
+    # Delete from both collections using the _id to be absolutely sure we hit the right one
+    real_id = driver.get("_id")
+    await db.drivers.delete_one({"_id": real_id})
+    await db.users.delete_one({"_id": real_id})
+    
+    return {"message": "Driver permanently deleted"}
 
 @router.get("/trip-logs")
 async def get_mo_trip_logs(request: Request):

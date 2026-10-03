@@ -71,6 +71,7 @@ interface MOContextType {
   logSignalControl: (signalId: string, action: 'changed' | 'override') => void;
   logDeviceEvent: (deviceId: string, event: string, details: string) => void;
   logUserActivity: (action: string, targetUserId: string) => void;
+  isDataLoaded: boolean;
 }
 
 const defaultHospitals: MOHospital[] = [
@@ -161,6 +162,8 @@ export const MedicalOfficerProvider: React.FC<{ children: ReactNode }> = ({ chil
   const [auditLogs, setAuditLogs] = useState<MOAuditLog[]>(defaultAuditLogs);
   const [trips, setTrips] = useState<any[]>([]);
 
+  const [isDataLoaded, setIsDataLoaded] = useState(false);
+
   const fetchBackendData = useCallback(async () => {
     try {
       const [hospitalsRes, ambulancesRes, driversRes, tripsRes, auditsRes] = await Promise.allSettled([
@@ -181,7 +184,9 @@ export const MedicalOfficerProvider: React.FC<{ children: ReactNode }> = ({ chil
       }
       if (auditsRes.status === 'fulfilled' && Array.isArray(auditsRes.value.data) && auditsRes.value.data.length > 0)
         setAuditLogs(auditsRes.value.data);
-    } catch { /* fall through to defaults */ }
+    } catch { /* fall through to defaults */ } finally {
+      setIsDataLoaded(true);
+    }
   }, []);
 
   useEffect(() => { void fetchBackendData(); }, [fetchBackendData]);
@@ -213,7 +218,7 @@ export const MedicalOfficerProvider: React.FC<{ children: ReactNode }> = ({ chil
     logAudit('Logout', 'User', user?.id || 'current-user', 'User logged out of the system', user?.role || 'unknown', 'AuthContext');
   };
 
-  const updateHospital = (id: string, data: Partial<MOHospital>, reason: string) => {
+  const updateHospital = async (id: string, data: Partial<MOHospital>, reason: string) => {
     if (!reason || reason.trim().length === 0) {
       toast({
         title: 'Validation Error',
@@ -223,8 +228,18 @@ export const MedicalOfficerProvider: React.FC<{ children: ReactNode }> = ({ chil
       return;
     }
 
-    setHospitals(prev => prev.map(h => (h.id === id ? { ...h, ...data } : h)));
-    logAudit('Updated Hospital', 'Hospital', id, reason, user?.role || 'medical-officer', 'MedicalOfficerContext');
+    try {
+      await api.put(`/medical-officer/hospitals/${id}`, data);
+      setHospitals(prev => prev.map(h => (h.id === id || (h as any)._id === id ? { ...h, ...data } : h)));
+      logAudit('Updated Hospital', 'Hospital', id, reason, user?.role || 'medical-officer', 'MedicalOfficerContext');
+    } catch (err) {
+      console.error('Failed to update hospital:', err);
+      toast({
+        title: 'Update Failed',
+        description: 'Could not save hospital changes to server.',
+        variant: 'destructive',
+      });
+    }
   };
 
   const updateAmbulance = (id: string, data: Partial<MOAmbulance>, reason: string) => {
@@ -253,6 +268,26 @@ export const MedicalOfficerProvider: React.FC<{ children: ReactNode }> = ({ chil
 
     setDrivers(prev => prev.map(d => (d.id === id ? { ...d, ...data } : d)));
     logAudit('Updated Driver', 'Driver', id, reason, user?.role || 'medical-officer', 'MedicalOfficerContext');
+  };
+
+  const removeDriver = async (id: string, reason: string) => {
+    if (!reason || reason.trim().length === 0) {
+      toast({
+        title: 'Validation Error',
+        description: 'A reason is required to remove a driver',
+        variant: 'destructive',
+      });
+      return;
+    }
+    
+    try {
+      await api.delete(`/medical-officer/drivers/${id}`);
+      setDrivers(prev => prev.filter(d => d.id !== id));
+      logAudit('Removed Driver', 'Driver', id, reason, user?.role || 'medical-officer', 'MedicalOfficerContext');
+      toast({ title: 'Success', description: 'Driver was permanently removed from the system.' });
+    } catch (err: any) {
+      toast({ title: 'Error', description: err.response?.data?.detail || 'Failed to remove driver', variant: 'destructive' });
+    }
   };
 
   const logEmergencyActivation = (emergencyId: string, details: string) => {
@@ -297,11 +332,13 @@ export const MedicalOfficerProvider: React.FC<{ children: ReactNode }> = ({ chil
         updateHospital,
         updateAmbulance,
         updateDriver,
+        removeDriver,
         logEmergencyActivation,
         logCorridorActivation,
         logSignalControl,
         logDeviceEvent,
         logUserActivity,
+        isDataLoaded,
       }}
     >
       {children}

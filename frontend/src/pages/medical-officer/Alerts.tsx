@@ -173,9 +173,9 @@ export const Alerts = () => {
 
       {/* Filter Tabs */}
       <div className="flex gap-2">
-        <Button variant={filter === 'all' ? 'default' : 'outline'} size="sm" onClick={() => setFilter('all')}>All ({alerts.length})</Button>
+        <Button variant={filter === 'all' ? 'default' : 'outline'} size="sm" onClick={() => setFilter('all')}>All ({mappedAlerts.length})</Button>
         <Button variant={filter === 'critical' ? 'destructive' : 'outline'} size="sm" onClick={() => setFilter('critical')}>
-          <AlertTriangle className="w-3 h-3 mr-1" /> Critical ({alerts.filter(a => a.type === 'Critical Emergency' || a.type === 'Emergency Activated').length})
+          <AlertTriangle className="w-3 h-3 mr-1" /> Critical ({mappedAlerts.filter(a => a.type === 'Critical Emergency' || a.type === 'Emergency Activated').length})
         </Button>
         <Button variant={filter === 'unread' ? 'default' : 'outline'} size="sm" onClick={() => setFilter('unread')}>Unread ({unreadCount})</Button>
       </div>

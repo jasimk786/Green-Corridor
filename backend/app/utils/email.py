@@ -19,12 +19,27 @@ SMTP_PASSWORD = os.getenv("SMTP_PASSWORD", "")
 SMTP_FROM = os.getenv("SMTP_FROM", SMTP_USER)
 
 
-def _send_sync(to: str, name: str, username: str, password: str, role: str) -> bool:
+def _send_sync(to: str, name: str, username: str, password: str, role: str, ambulance_id: str = None) -> bool:
     msg = MIMEMultipart("alternative")
     msg["Subject"] = "Your Green Corridor Account Credentials"
     msg["From"] = SMTP_FROM
     msg["To"] = to
-    body = f"""Hello {name},
+    
+    if role == "driver":
+        body = f"""Hello {name},
+
+Your Green Corridor driver account has been created.
+
+  Driver ID    : {username}
+  Ambulance ID : {ambulance_id or 'Not assigned'}
+  Password     : {password}
+
+Please log in to the driver portal using these credentials.
+
+— Green Corridor System
+"""
+    else:
+        body = f"""Hello {name},
 
 Your Green Corridor account has been created.
 
@@ -45,12 +60,12 @@ Please log in and keep your credentials secure.
     return True
 
 
-async def send_credentials_email(to: str, name: str, username: str, password: str, role: str) -> bool:
+async def send_credentials_email(to: str, name: str, username: str, password: str, role: str, ambulance_id: str = None) -> bool:
     if not SMTP_USER or not SMTP_PASSWORD or SMTP_PASSWORD.endswith("_here"):
         logger.error("Email not sent: configure SMTP_USER and a real SMTP App Password in backend/.env")
         return False
     try:
-        result = await asyncio.to_thread(_send_sync, to, name, username, password, role)
+        result = await asyncio.to_thread(_send_sync, to, name, username, password, role, ambulance_id)
         logger.info("Credentials email sent to %s", to)
         return result
     except Exception as e:

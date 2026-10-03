@@ -15,7 +15,7 @@ import { Label } from '@/components/ui/label';
 import { useToast } from '@/hooks/use-toast';
 
 export const DriverManagement = () => {
-  const { drivers, updateDriver } = useMedicalOfficer();
+  const { drivers, updateDriver, removeDriver } = useMedicalOfficer();
   const [editingDriver, setEditingDriver] = useState<MODriver | null>(null);
   const [isDialogOpen, setIsDialogOpen] = useState(false);
   const { toast } = useToast();
@@ -33,7 +33,10 @@ export const DriverManagement = () => {
     licenseNumber: '',
     licenseExpiry: '',
     drivingExperience: '',
-    employmentId: ''
+    employmentId: '',
+    driverId: '',
+    ambulanceId: '',
+    password: ''
   });
 
   const loadPendingDrivers = async () => {
@@ -102,6 +105,7 @@ export const DriverManagement = () => {
         </Button>
       </div>
 
+      <div className="grid gap-6 md:grid-cols-2">
         <Card>
           <CardHeader><CardTitle>Pending driver registrations</CardTitle></CardHeader>
           <CardContent>
@@ -119,6 +123,8 @@ export const DriverManagement = () => {
         </Card>
 
         {credentials && <Card className="border-success"><CardHeader><CardTitle className="flex items-center gap-2"><KeyRound className="h-5 w-5" />Driver credentials ready</CardTitle></CardHeader><CardContent className="space-y-3"><p className="text-sm text-muted-foreground">These credentials are shown once. Store and provide them securely to the driver.</p><div className="rounded-md bg-muted p-4 font-mono text-sm"><p>Driver ID: {credentials.driverId}</p><p>Ambulance ID: {credentials.ambulanceId}</p><p>Password: {credentials.temporaryPassword}</p></div><Button variant="outline" onClick={() => void copyCredentials()}><Copy className="mr-2 h-4 w-4" />Copy credentials</Button></CardContent></Card>}
+      </div>
+
       <Card>
         <CardHeader>
           <CardTitle>Registered Drivers</CardTitle>
@@ -152,7 +158,16 @@ export const DriverManagement = () => {
                     )}
                   </TableCell>
                   <TableCell className="text-right">
-                    <Button variant="outline" size="sm" onClick={() => openEditDialog(driver)}>Edit</Button>
+                    <div className="flex justify-end gap-2">
+                      <Button variant="outline" size="sm" onClick={() => openEditDialog(driver)}>Edit</Button>
+                      <ModificationDialog 
+                        title="Remove Driver" 
+                        description={`Provide a reason for permanently removing ${driver.name} from the system.`}
+                        onConfirm={(reason) => removeDriver(driver.id, reason)}
+                      >
+                        <Button variant="destructive" size="sm">Remove</Button>
+                      </ModificationDialog>
+                    </div>
                   </TableCell>
                 </TableRow>
               ))}
@@ -269,12 +284,26 @@ export const DriverManagement = () => {
                 <Input type="number" value={newDriver.drivingExperience} onChange={e => setNewDriver({...newDriver, drivingExperience: e.target.value})} placeholder="5" />
               </div>
             </div>
+            <div className="grid grid-cols-3 gap-4">
+              <div className="space-y-2">
+                <Label>Driver ID</Label>
+                <Input value={newDriver.driverId} onChange={e => setNewDriver({...newDriver, driverId: e.target.value})} placeholder="DRV-XXX" />
+              </div>
+              <div className="space-y-2">
+                <Label>Ambulance ID</Label>
+                <Input value={newDriver.ambulanceId} onChange={e => setNewDriver({...newDriver, ambulanceId: e.target.value})} placeholder="AMB-XXX" />
+              </div>
+              <div className="space-y-2">
+                <Label>Password</Label>
+                <Input type="password" value={newDriver.password} onChange={e => setNewDriver({...newDriver, password: e.target.value})} placeholder="Required for login" />
+              </div>
+            </div>
             
             <div className="mt-4 flex justify-end gap-2">
               <Button variant="ghost" onClick={() => setIsRegisterDialogOpen(false)}>Cancel</Button>
               <Button disabled={isRegistering} onClick={async () => {
-                if (!newDriver.name || !newDriver.email || !newDriver.mobileNumber || !newDriver.licenseNumber) {
-                  toast({ title: 'Validation Error', description: 'Please fill in all required fields.', variant: 'destructive' });
+                if (!newDriver.name || !newDriver.email || !newDriver.mobileNumber || !newDriver.licenseNumber || !newDriver.driverId || !newDriver.ambulanceId || !newDriver.password) {
+                  toast({ title: 'Validation Error', description: 'Please fill in all required fields including Driver ID, Ambulance ID, and Password.', variant: 'destructive' });
                   return;
                 }
                 setIsRegistering(true);
@@ -282,7 +311,7 @@ export const DriverManagement = () => {
                   const res = await medicalOfficerApi.registerDriver(newDriver);
                   setCredentials(res);
                   setIsRegisterDialogOpen(false);
-                  setNewDriver({ name: '', mobileNumber: '', email: '', address: '', licenseNumber: '', licenseExpiry: '', drivingExperience: '', employmentId: '' });
+                  setNewDriver({ name: '', mobileNumber: '', email: '', address: '', licenseNumber: '', licenseExpiry: '', drivingExperience: '', employmentId: '', driverId: '', ambulanceId: '', password: '' });
                   toast({ title: 'Driver Registered', description: res.message || 'Credentials generated successfully.' });
                   // refresh drivers list here if possible, but Context will need a refresh method
                 } catch (err: any) {

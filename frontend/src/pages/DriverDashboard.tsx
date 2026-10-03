@@ -8,6 +8,7 @@ import { Ambulance, MapPin, Clock, AlertTriangle, X, LogOut, Loader2, RefreshCw,
 import { MapContainer, Marker, Polyline, Popup, TileLayer, useMap, Circle } from 'react-leaflet';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
+import { MapCompass } from '@/components/MapCompass';
 
 const DEFAULT_CENTER: [number, number] = [28.6139, 77.2090];
 
@@ -1234,6 +1235,7 @@ const DriverDashboard: React.FC = () => {
 								</div>
 								
 								<div className="relative rounded-xl overflow-hidden border border-slate-200 dark:border-slate-800 shadow-inner">
+									<MapCompass />
 									<MapContainer center={mapCenter} zoom={14} scrollWheelZoom style={{ height: '65vh', width: '100%', zIndex: 0 }}>
 							<TileLayer
 								attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'

@@ -8,6 +8,7 @@ import { Ambulance, AlertCircle, Bell, Loader2, MapPin, RefreshCw } from 'lucide
 import { MapContainer, Marker, Polyline, Popup, TileLayer, useMap } from 'react-leaflet';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
+import { MapCompass } from '@/components/MapCompass';
 
 const DEFAULT_CENTER: [number, number] = [28.6139, 77.2090];
 
@@ -528,7 +529,8 @@ const LiveTracking: React.FC = () => {
         </Card>
 
         {/* Live Map */}
-        <Card className="shadow-soft overflow-hidden">
+        <Card className="shadow-soft overflow-hidden relative">
+          <MapCompass />
           <MapContainer
             className="admin-live-tracking-map"
             center={DEFAULT_CENTER}

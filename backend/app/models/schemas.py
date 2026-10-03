@@ -131,6 +131,9 @@ class MODriverRegistrationSchema(BaseModel):
     licenseExpiry: str
     drivingExperience: str
     employmentId: str
+    driverId: str
+    ambulanceId: str
+    password: str
 
 
 class MOAmbulanceRegistrationSchema(BaseModel):

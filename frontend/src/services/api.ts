@@ -293,6 +293,10 @@ export const medicalOfficerApi = {
     const response = await api.post<IssuedCredentials & { message: string }>('/medical-officer/approve-driver', { driverId, ambulanceId });
     return response.data;
   },
+  deleteDriver: async (driverId: string): Promise<{ message: string }> => {
+    const response = await api.delete<{ message: string }>(`/medical-officer/drivers/${driverId}`);
+    return response.data;
+  },
   getHospitals: async (): Promise<any[]> => {
     const response = await api.get('/medical-officer/hospitals');
     return response.data;

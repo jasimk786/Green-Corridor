@@ -6,6 +6,7 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import { AlertCircle, Ambulance, Bell, Hospital, Loader2, MapPin, RefreshCw, Signal } from 'lucide-react';
+import { MapCompass } from '@/components/MapCompass';
 import { MapContainer, Marker, Polyline, Popup, TileLayer, useMap } from 'react-leaflet';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
@@ -281,8 +282,10 @@ export const TmcMap: React.FC = () => {
           <span><i className="mr-1 inline-block h-3 w-6 rounded bg-red-600" />High</span>
           <span className="text-muted-foreground">Based on live route and signal data</span>
         </div>
-        <MapContainer center={DEFAULT_CENTER} zoom={11} scrollWheelZoom style={{ height: 500, width: '100%' }}>
-          <TileLayer attribution='&copy; OpenStreetMap contributors' url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png" />
+        <div className="relative">
+          <MapCompass />
+          <MapContainer center={DEFAULT_CENTER} zoom={11} scrollWheelZoom style={{ height: 500, width: '100%' }}>
+            <TileLayer attribution='&copy; OpenStreetMap contributors' url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png" />
           <FitBounds points={points} />
           <CurrentLocationControl location={currentLocation} />
           {currentLocation && <Marker position={currentLocation} icon={currentLocationIcon}><Popup><div className="text-sm"><p className="font-semibold text-violet-700">Current device location</p><p className="font-mono text-xs">{currentLocation[0].toFixed(6)}, {currentLocation[1].toFixed(6)}</p></div></Popup></Marker>}
@@ -298,6 +301,7 @@ export const TmcMap: React.FC = () => {
           })}
           {signals.map((signal) => <Marker key={signal.id} position={[signal.latitude, signal.longitude]} icon={signalIcon}><Popup><div className="text-sm"><p className="font-semibold flex items-center gap-1"><Signal className="h-4 w-4 text-amber-500" />{signal.name || 'Traffic signal'}</p><p>Status: {signal.status || 'Unknown'}</p><p className="font-mono text-xs">{signal.id}</p></div></Popup></Marker>)}
         </MapContainer>
+        </div>
       </Card>
 
       {isLoading ? (
