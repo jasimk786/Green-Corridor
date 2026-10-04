@@ -66,9 +66,10 @@ app.include_router(map_router)
 app.include_router(onboarding_router)
 app.include_router(operations_router)
 app.include_router(mo_router)
-# New route endpoint for OSRM calculations and junction proximity
 from app.route_routes import router as route_router
 app.include_router(route_router)
+from app.notification_routes import router as notification_router
+app.include_router(notification_router)
 
 
 @app.on_event("startup")

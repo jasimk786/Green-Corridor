@@ -25,6 +25,7 @@ class ApproachIn(BaseModel):
 class JunctionIn(BaseModel):
     junction_id: str = Field(..., description="Unique identifier, e.g. JUNC-001")
     name: str = Field(..., description="Human readable name")
+    area: str = Field(..., description="Geographic area or neighbourhood of the junction")
     activation_radius_m: int = Field(..., ge=0, description="Activation radius in meters")
     active: bool = Field(True, description="Whether the junction participates in the corridor")
     approaches: Dict[str, ApproachIn] = Field(..., description="Mapping of directions (north/east/south/west) to approach data")
@@ -33,14 +34,18 @@ class JunctionOut(JunctionSchema):
     id: str = Field(..., alias="_id")
 
 # ---------- Helper ----------
-def _require_admin_or_tmc(request: Request):
-    # admins and tmc operators / supervisors are allowed
-    _require(request, {"admin", "tmc-operator", "tmc-supervisor"})
+def _require_tmc(request: Request):
+    # Only TMC supervisors may modify data (POST, PUT, DELETE)
+    _require(request, {"tmc-supervisor"})
+
+# For read‑only access (GET) allow all roles
+def _require_read(request: Request):
+    _require(request, {"admin", "tmc-operator", "tmc-supervisor", "medical-officer", "driver"})
 
 # ---------- CRUD Endpoints ----------
 @router.post("", response_model=JunctionOut, summary="Create a new junction")
 async def create_junction(junction: JunctionIn, request: Request):
-    _require_admin_or_tmc(request)
+    _require_tmc(request)
     doc = junction.dict()
     await db.junctions.insert_one(doc)
     created = await db.junctions.find_one({"junction_id": junction.junction_id})
@@ -48,7 +53,7 @@ async def create_junction(junction: JunctionIn, request: Request):
 
 @router.get("", response_model=List[JunctionOut], summary="List all junctions")
 async def list_junctions(request: Request, active: bool | None = None):
-    _require_admin_or_tmc(request)
+    _require_read(request)
     query = {}
     if active is not None:
         query["active"] = active
@@ -57,7 +62,7 @@ async def list_junctions(request: Request, active: bool | None = None):
 
 @router.get("/{junction_id}", response_model=JunctionOut, summary="Get a single junction")
 async def get_junction(junction_id: str, request: Request):
-    _require_admin_or_tmc(request)
+    _require_read(request)
     doc = await db.junctions.find_one({"junction_id": junction_id})
     if not doc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Junction not found")
@@ -65,7 +70,7 @@ async def get_junction(junction_id: str, request: Request):
 
 @router.put("/{junction_id}", response_model=JunctionOut, summary="Update a junction")
 async def update_junction(junction_id: str, payload: JunctionIn, request: Request):
-    _require_admin_or_tmc(request)
+    _require_tmc(request)
     result = await db.junctions.update_one({"junction_id": junction_id}, {"$set": payload.dict()})
     if result.matched_count == 0:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Junction not found")
@@ -74,7 +79,7 @@ async def update_junction(junction_id: str, payload: JunctionIn, request: Reques
 
 @router.delete("/{junction_id}", summary="Delete a junction")
 async def delete_junction(junction_id: str, request: Request):
-    _require_admin_or_tmc(request)
+    _require_tmc(request)
     result = await db.junctions.delete_one({"junction_id": junction_id})
     if result.deleted_count == 0:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Junction not found")

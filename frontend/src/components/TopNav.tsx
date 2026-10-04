@@ -15,7 +15,7 @@ const dashboardPath: Record<string, string> = {
 };
 
 const TopNav: React.FC = () => {
-  const { user, logout } = useAuth();
+  const { user, isAuthenticated, logout } = useAuth();
   const navigate = useNavigate();
 
   const handleLogout = () => { logout(); navigate('/'); };
@@ -41,7 +41,7 @@ const TopNav: React.FC = () => {
 
         {/* Right side */}
         <div className="flex items-center gap-2 sm:gap-4">
-          {user && path && (
+          {isAuthenticated && path && (
             <Link to={path}>
               <Button variant="ghost" size="sm" className="gap-2 text-slate-600 dark:text-slate-300 hover:text-blue-600 dark:hover:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-900/20 transition-colors">
                 <LayoutDashboard className="h-4 w-4" />
@@ -50,7 +50,7 @@ const TopNav: React.FC = () => {
             </Link>
           )}
 
-          {!user ? (
+          {!isAuthenticated ? (
             <Link to="/login">
               <Button size="sm" className="gap-2 font-semibold shadow-sm hover:shadow-md transition-all">
                 Sign In <ArrowRight className="h-4 w-4" />
@@ -58,7 +58,7 @@ const TopNav: React.FC = () => {
             </Link>
           ) : (
             <div className="flex items-center gap-1 sm:gap-2 pl-2 sm:pl-4 border-l border-slate-200 dark:border-slate-800">
-              <NotificationBell userRole={user.role} userId={user.id} />
+              {user && <NotificationBell userRole={user.role} userId={user.id} />}
               
               <Button variant="ghost" size="sm" onClick={handleLogout} className="gap-2 text-slate-500 hover:text-red-600 dark:hover:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/30 transition-colors">
                 <LogOut className="h-4 w-4" />

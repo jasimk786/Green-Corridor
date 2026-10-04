@@ -27,6 +27,7 @@ import AdminReports from "./pages/admin/AdminReports";
 import AdminSettings from "./pages/admin/AdminSettings";
 // TMC pages
 import { TmcMap } from "./pages/tmc/TmcMap";
+import TmcJunctions from "./pages/tmc/TmcJunctions";
 import { TmcAmbulances } from "./pages/tmc/TmcAmbulances";
 import { TmcSignals, TmcCorridors, TmcAlerts, TmcReports, TmcActivityLog } from "./pages/tmc/TmcPages";
 // Driver pages
@@ -87,6 +88,7 @@ const App = () => (
             <Route path="/tmc/map" element={<ProtectedRoute allowedRoles={['tmc']}><DashboardLayout role="tmc"><TmcMap /></DashboardLayout></ProtectedRoute>} />
             <Route path="/tmc/ambulances" element={<ProtectedRoute allowedRoles={['tmc']}><DashboardLayout role="tmc"><TmcAmbulances /></DashboardLayout></ProtectedRoute>} />
             <Route path="/tmc/hospitals" element={<ProtectedRoute allowedRoles={['tmc']}><DashboardLayout role="tmc"><TmcHospitals /></DashboardLayout></ProtectedRoute>} />
+            <Route path="/tmc/junctions" element={<ProtectedRoute allowedRoles={['tmc']}><DashboardLayout role="tmc"><TmcJunctions /></DashboardLayout></ProtectedRoute>} />
             <Route path="/tmc/signals" element={<ProtectedRoute allowedRoles={['tmc']}><DashboardLayout role="tmc"><TmcSignals /></DashboardLayout></ProtectedRoute>} />
             <Route path="/tmc/corridors" element={<ProtectedRoute allowedRoles={['tmc']}><DashboardLayout role="tmc"><TmcCorridors /></DashboardLayout></ProtectedRoute>} />
             <Route path="/tmc/alerts" element={<ProtectedRoute allowedRoles={['tmc']}><DashboardLayout role="tmc"><TmcAlerts /></DashboardLayout></ProtectedRoute>} />

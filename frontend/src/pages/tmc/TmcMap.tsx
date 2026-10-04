@@ -2,12 +2,13 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { tmcApi } from '@/services/api';
-import { Badge } from '@/components/ui/badge';
+import { junctionApi } from '@/services/junctionService';
 import { Button } from '@/components/ui/button';
+import { Badge } from '@/components/ui/badge';
 import { Card, CardContent } from '@/components/ui/card';
 import { AlertCircle, Ambulance, Bell, Hospital, Loader2, MapPin, RefreshCw, Signal } from 'lucide-react';
 import { MapCompass } from '@/components/MapCompass';
-import { MapContainer, Marker, Polyline, Popup, TileLayer, useMap } from 'react-leaflet';
+import { MapContainer, Marker, Polyline, Popup, TileLayer, useMap, Circle as LeafletCircle } from 'react-leaflet';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 
@@ -30,6 +31,7 @@ const currentLocationIcon = makeIcon('#7c3aed', 'You');
 const FitBounds: React.FC<{ points: [number, number][] }> = ({ points }) => {
   const map = useMap();
   useEffect(() => {
+    console.log('FitBounds points:', points);
     if (points.length === 0) { map.setView(DEFAULT_CENTER, 11, { animate: true }); return; }
     if (points.length === 1) { map.setView(points[0], 14, { animate: true }); return; }
     map.fitBounds(L.latLngBounds(points), { padding: [45, 45], maxZoom: 15, animate: true });
@@ -124,22 +126,39 @@ export const TmcMap: React.FC = () => {
   const [routePaths, setRoutePaths] = useState<Record<string, [number, number][]>>({});
   const [notifications, setNotifications] = useState<{ id: string; msg: string; at: number }[]>([]);
   const [signals, setSignals] = useState<MapSignal[]>([]);
+  const [junctions, setJunctions] = useState<any[]>([]);
   const [loadError, setLoadError] = useState('');
   const [lastUpdated, setLastUpdated] = useState<Date | null>(null);
   const [currentLocation, setCurrentLocation] = useState<[number, number] | null>(null);
   const prevRef = useRef<Set<string>>(new Set());
 
-  const points = useMemo<[number, number][]>(() =>
-    [...ambulances.flatMap((a) => {
+  const points = useMemo<[number, number][]>(() => {
+    const ambPoints = ambulances.flatMap((a) => {
       const pts: [number, number][] = [[a.latitude, a.longitude]];
       if (a.destinationLatitude && a.destinationLongitude) pts.push([a.destinationLatitude, a.destinationLongitude]);
       return pts;
-    }), ...signals.map((signal) => [signal.latitude, signal.longitude] as [number, number]), ...(currentLocation ? [currentLocation] : [])], [ambulances, signals, currentLocation]);
+    });
+    const signalPoints = signals.map((s) => [s.latitude, s.longitude] as [number, number]);
+    const junctionPoints = junctions.flatMap((j) =>
+      Object.values(j.approaches ?? {}).map((appr) => [appr.latitude, appr.longitude] as [number, number])
+    );
+    const allPoints = [...ambPoints, ...signalPoints, ...junctionPoints];
+    const validPoints = allPoints.filter(p => p && Number.isFinite(p[0]) && Number.isFinite(p[1]) && !(p[0] === 0 && p[1] === 0) && Math.abs(p[0]) <= 90 && Math.abs(p[1]) <= 180);
+    if (validPoints.length > 0) return validPoints;
+    if (currentLocation && Number.isFinite(currentLocation[0]) && Number.isFinite(currentLocation[1])) return [currentLocation];
+    return [];
+  }, [ambulances, signals, junctions, currentLocation]);
 
   const load = async (manual = false) => {
     if (manual) setIsRefreshing(true);
     try {
-      const [data, signalData] = await Promise.all([tmcApi.getLiveTrips(), tmcApi.getSignals()]);
+      const [data, signalData, junctionData] = await Promise.all([
+        tmcApi.getLiveTrips(),
+        tmcApi.getSignals(),
+        junctionApi.list(),
+      ]);
+      setJunctions(junctionData as any);
+
       const mapped = (data as any[])
         .map((i, idx) => {
           const location = i.location || i.currentLocation || i.driver?.location || {};
@@ -147,7 +166,7 @@ export const TmcMap: React.FC = () => {
           const longitude = Number(location.longitude ?? i.longitude ?? i.currentLongitude);
           return { source: i, idx, latitude, longitude };
         })
-        .filter((item) => Number.isFinite(item.latitude) && Number.isFinite(item.longitude))
+        .filter(item => Number.isFinite(item.latitude) && Number.isFinite(item.longitude))
         .map(({ source: i, idx, latitude, longitude }) => ({
           tripId: i.tripId || `t-${idx}`,
           driverName: i.driver?.name || i.driverName,
@@ -156,8 +175,12 @@ export const TmcMap: React.FC = () => {
           isEmergency: Boolean(i.emergency_active ?? i.emergencyActive),
           latitude,
           longitude,
-          destinationLatitude: Number.isFinite(Number(i.destination?.latitude ?? i.destinationLatitude)) ? Number(i.destination?.latitude ?? i.destinationLatitude) : undefined,
-          destinationLongitude: Number.isFinite(Number(i.destination?.longitude ?? i.destinationLongitude)) ? Number(i.destination?.longitude ?? i.destinationLongitude) : undefined,
+          destinationLatitude: Number.isFinite(Number(i.destination?.latitude ?? i.destinationLatitude))
+            ? Number(i.destination?.latitude ?? i.destinationLatitude)
+            : undefined,
+          destinationLongitude: Number.isFinite(Number(i.destination?.longitude ?? i.destinationLongitude))
+            ? Number(i.destination?.longitude ?? i.destinationLongitude)
+            : undefined,
           routeDistanceKm: i.route?.distanceKm ?? i.routeDistanceKm,
           routeEtaMin: i.route?.etaMin ?? i.routeEtaMin,
           trafficLevel: String(i.route?.trafficLevel ?? i.trafficLevel ?? '').toLowerCase() || undefined,
@@ -165,15 +188,22 @@ export const TmcMap: React.FC = () => {
           signalCount: Number(i.route?.signalCount ?? i.signalCount ?? 0),
           health: i.health || i.deviceHealth,
         }));
-      const newIds = new Set(mapped.map((a) => a.tripId));
-      const added = mapped.filter((a) => !prevRef.current.has(a.tripId));
+
+      const newIds = new Set(mapped.map(a => a.tripId));
+      const added = mapped.filter(a => !prevRef.current.has(a.tripId));
       if (added.length > 0) {
-        setNotifications((prev) =>
-          [...added.map((a) => ({ id: `n-${a.tripId}-${Date.now()}`, msg: `${a.ambulanceNumber || 'AMB'} trip started to ${a.destination || 'hospital'}`, at: Date.now() })), ...prev].slice(0, 20)
-        );
+        setNotifications(prev => [
+          ...added.map(a => ({
+            id: `n-${a.tripId}-${Date.now()}`,
+            msg: `${a.ambulanceNumber || 'AMB'} trip started to ${a.destination || 'hospital'}`,
+            at: Date.now(),
+          })),
+          ...prev,
+        ].slice(0, 20));
       }
       prevRef.current = newIds;
       setAmbulances(mapped);
+
       setSignals((Array.isArray(signalData) ? signalData : [])
         .map((item: any, idx) => ({
           id: String(item.id || item._id || `signal-${idx}`),
@@ -182,7 +212,8 @@ export const TmcMap: React.FC = () => {
           longitude: Number(item.longitude ?? item.location?.longitude),
           status: item.status,
         }))
-        .filter((item) => Number.isFinite(item.latitude) && Number.isFinite(item.longitude)));
+        .filter(item => Number.isFinite(item.latitude) && Number.isFinite(item.longitude)));
+
       setLoadError('');
       setLastUpdated(new Date());
     } catch {
@@ -192,6 +223,7 @@ export const TmcMap: React.FC = () => {
       setIsRefreshing(false);
     }
   };
+
 
   useEffect(() => {
     void load();
@@ -300,6 +332,31 @@ export const TmcMap: React.FC = () => {
             );
           })}
           {signals.map((signal) => <Marker key={signal.id} position={[signal.latitude, signal.longitude]} icon={signalIcon}><Popup><div className="text-sm"><p className="font-semibold flex items-center gap-1"><Signal className="h-4 w-4 text-amber-500" />{signal.name || 'Traffic signal'}</p><p>Status: {signal.status || 'Unknown'}</p><p className="font-mono text-xs">{signal.id}</p></div></Popup></Marker>)}
+        {/* Junction markers and activation radius */}
+        {junctions.map((j) => {
+          const approachEntries = Object.entries(j.approaches ?? {});
+          const markers = approachEntries.map(([key, appr]) => (
+            <Marker
+              key={`${j.id}-${key}`}
+              position={[appr.latitude, appr.longitude]}
+              icon={signalIcon}
+            >
+              <Popup>
+                <div className="text-sm">
+                  <p className="font-semibold">Junction {j.name || j.junction_id}</p>
+                  <p>Approach: {key}</p>
+                  <p className="font-mono text-xs">{appr.latitude.toFixed(6)}, {appr.longitude.toFixed(6)}</p>
+                </div>
+              </Popup>
+            </Marker>
+          ));
+          const first = approachEntries[0]?.[1];
+          return (
+            <React.Fragment key={j.id}>
+              {markers}
+            </React.Fragment>
+          );
+        })}
         </MapContainer>
         </div>
       </Card>

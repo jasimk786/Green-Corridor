@@ -13,7 +13,7 @@ def doc_to_dict(doc: Dict[str, Any]) -> Dict[str, Any]:
     out = {}
     for k, v in doc.items():
         if k == "_id":
-            out["id"] = str(v)
+            out["_id"] = str(v)
             continue
         if isinstance(v, ObjectId):
             out[k] = str(v)

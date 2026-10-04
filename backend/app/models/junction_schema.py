@@ -9,6 +9,7 @@ class Approach(BaseModel):
 class JunctionSchema(BaseModel):
     junction_id: str = Field(..., description="Unique identifier for the junction, e.g., JUNC-001")
     name: str = Field(..., description="Human readable name for the junction")
+    area: str = Field(..., description="Geographic area or neighbourhood of the junction")
     activation_radius_m: int = Field(..., ge=0, description="Radius in meters within which the ambulance can request priority")
     active: bool = Field(True, description="Whether this junction participates in Green Corridor")
     approaches: Dict[str, Approach] = Field(

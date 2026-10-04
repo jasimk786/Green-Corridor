@@ -35,6 +35,7 @@ const roleNav: Record<string, SidebarItem[]> = {
     { name: 'Map', href: '/tmc/map' },
     { name: 'Ambulances', href: '/tmc/ambulances' },
     { name: 'Hospitals', href: '/tmc/hospitals' },
+    { name: 'Junctions', href: '/tmc/junctions' },
     { name: 'Signals', href: '/tmc/signals' },
     { name: 'Corridors', href: '/tmc/corridors' },
     { name: 'Alerts', href: '/tmc/alerts' },

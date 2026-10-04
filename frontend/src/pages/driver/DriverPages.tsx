@@ -4,7 +4,8 @@ import { AlertTriangle, Building2, CheckCircle2, Clock, History, Loader2, Naviga
 import { MapContainer, Marker, Polyline, Popup, TileLayer, useMap } from 'react-leaflet';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
-import { tripApi } from '@/services/api';
+import { tripApi, tmcApi } from '@/services/api';
+import { junctionApi } from '@/services/junctionService';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
@@ -22,6 +23,15 @@ const ambIcon = new L.DivIcon({
     </svg></div>`,
   iconSize: [32, 32], iconAnchor: [16, 16],
 });
+
+const makeIcon = (color: string, label: string) =>
+  new L.DivIcon({
+    html: `<div style="width:40px;height:40px;border-radius:50%;background:${color};color:white;display:flex;align-items:center;justify-content:center;border:3px solid white;box-shadow:0 4px 12px rgba(0,0,0,0.3);font-weight:700;font-size:15px">${label}</div>`,
+    iconSize: [40, 40],
+    iconAnchor: [20, 20],
+  });
+
+const signalIcon = makeIcon('#f59e0b', 'S');
 
 const hospIcon = new L.DivIcon({
   className: '',
@@ -63,21 +73,61 @@ async function fetchHospitalsNear(lat: number, lng: number): Promise<NearbyHosp[
 }
 
 async function fetchSignalsNear(lat: number, lng: number): Promise<NearbySignal[]> {
-  const q = `[out:json][timeout:25];node["highway"="traffic_signals"](around:12000,${lat},${lng});out;`;
-  const r = await fetch('https://overpass-api.de/api/interpreter', { method: 'POST', body: `data=${encodeURIComponent(q)}` });
-  if (!r.ok) throw new Error(`Traffic signal service error: ${r.status}`);
-  const d = await r.json();
-  return ((d.elements || []) as Array<{ id: number; lat?: number; lon?: number; tags?: { name?: string } }>)
-    .filter((e) => typeof e.lat === 'number' && typeof e.lon === 'number')
-    .map((e) => ({
-      id: `s-${e.id}`,
-      name: e.tags?.name || 'Traffic signal',
-      latitude: e.lat as number,
-      longitude: e.lon as number,
-      distance: haversineKm(lat, lng, e.lat as number, e.lon as number),
-      status: e.id % 2 === 0 ? 'green' : 'red',
-    }))
-    .sort((a, b) => a.distance - b.distance);
+  try {
+    const [signalsData, junctionsData] = await Promise.all([
+      tmcApi.getSignals().catch(e => { console.error("tmcApi.getSignals err", e); return []; }),
+      junctionApi.list().catch(e => { console.error("junctionApi.list err", e); return []; })
+    ]);
+
+    console.log("fetchSignalsNear fetched junctionsData:", junctionsData);
+    console.log("fetchSignalsNear fetched signalsData:", signalsData);
+
+    const items: NearbySignal[] = [];
+
+    // Add standalone signals
+    if (Array.isArray(signalsData)) {
+      signalsData.forEach((s: any) => {
+        const sLat = Number(s.latitude ?? s.location?.latitude);
+        const sLng = Number(s.longitude ?? s.location?.longitude);
+        if (Number.isFinite(sLat) && Number.isFinite(sLng)) {
+          items.push({
+            id: String(s.id || s._id),
+            name: s.name || s.locationName || 'Traffic Signal',
+            latitude: sLat,
+            longitude: sLng,
+            distance: haversineKm(lat, lng, sLat, sLng),
+            status: s.status === 'green' ? 'green' : 'red',
+          });
+        }
+      });
+    }
+
+    // Add signals from junctions
+    junctionsData.forEach((j) => {
+      Object.entries(j.approaches || {}).forEach(([key, appr]) => {
+        const aLat = Number(appr.latitude);
+        const aLng = Number(appr.longitude);
+        if (Number.isFinite(aLat) && Number.isFinite(aLng)) {
+          items.push({
+            id: `${j._id || j.id || j.junction_id}-${key}`,
+            name: `${j.name || j.junction_id} (${key})`,
+            latitude: aLat,
+            longitude: aLng,
+            distance: haversineKm(lat, lng, aLat, aLng),
+            status: 'red', // Default status unless we have real-time state
+          });
+        }
+      });
+    });
+
+    const sorted = items.sort((a, b) => a.distance - b.distance);
+    console.log("fetchSignalsNear fetched junctionsData:", junctionsData);
+    console.log("fetchSignalsNear returning items:", sorted);
+    return sorted;
+  } catch (e) {
+    console.error('Failed to fetch signals:', e);
+    return [];
+  }
 }
 
 async function fetchRoute(oLat: number, oLng: number, dLat: number, dLng: number): Promise<{ coords: [number, number][]; km: number; min: number } | null> {
@@ -98,9 +148,29 @@ const FitRoute: React.FC<{ coords: [number, number][] }> = ({ coords }) => {
   return null;
 };
 
-const FollowPosition: React.FC<{ position: [number, number] }> = ({ position }) => {
+const FitAllPoints: React.FC<{ pos: [number, number] | null, junctions: any[] }> = ({ pos, junctions }) => {
   const map = useMap();
-  useEffect(() => { map.panTo(position, { animate: true }); }, [map, position]);
+  useEffect(() => {
+    if (junctions.length === 0) {
+      if (pos) map.panTo(pos, { animate: true });
+      return;
+    }
+    const points: [number, number][] = [];
+    if (pos) points.push(pos);
+    junctions.forEach(j => {
+      Object.values(j.approaches || {}).forEach((appr: any) => {
+        const lat = Number(appr.latitude);
+        const lng = Number(appr.longitude);
+        if (Number.isFinite(lat) && Number.isFinite(lng)) points.push([lat, lng]);
+      });
+    });
+    
+    if (points.length > 1) {
+      map.fitBounds(L.latLngBounds(points), { padding: [40, 40], maxZoom: 15, animate: true });
+    } else if (points.length === 1) {
+      map.panTo(points[0], { animate: true });
+    }
+  }, [map, pos, junctions]);
   return null;
 };
 
@@ -108,16 +178,31 @@ const FollowPosition: React.FC<{ position: [number, number] }> = ({ position }) 
 export const DriverHospitals: React.FC = () => {
   const [pos, setPos] = useState<[number, number] | null>(null);
   const [hospitals, setHospitals] = useState<NearbyHosp[]>([]);
-  const [signals, setSignals] = useState<NearbySignal[]>([]);
+  const [junctions, setJunctions] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [selected, setSelected] = useState<NearbyHosp | null>(null);
   const [route, setRoute] = useState<{ coords: [number, number][]; km: number; min: number } | null>(null);
   const [routeLoading, setRouteLoading] = useState(false);
 
   useEffect(() => {
+    let watchId: number;
+    let intervalId: number;
+    
     if (!navigator.geolocation) { setLoading(false); return; }
+    
+    const updateData = (lat: number, lng: number) => {
+      // Fire independently so slow Overpass API doesn't block fast internal TMC API
+      fetchHospitalsNear(lat, lng).then(data => {
+        setHospitals(data);
+      }).catch(console.error);
+      
+      junctionApi.list().then(data => {
+        setJunctions(data);
+      }).catch(console.error);
+    };
+
     let firstFix = true;
-    const watchId = navigator.geolocation.watchPosition(
+    watchId = navigator.geolocation.watchPosition(
       async (p) => {
         const coords: [number, number] = [p.coords.latitude, p.coords.longitude];
         setPos(coords);
@@ -129,20 +214,25 @@ export const DriverHospitals: React.FC = () => {
           ...current,
           distance: haversineKm(coords[0], coords[1], current.latitude, current.longitude),
         } : null);
-        if (!firstFix) return;
-        firstFix = false;
-        const [hospitalResult, signalResult] = await Promise.allSettled([
-          fetchHospitalsNear(coords[0], coords[1]),
-          fetchSignalsNear(coords[0], coords[1]),
-        ]);
-        if (hospitalResult.status === 'fulfilled') setHospitals(hospitalResult.value);
-        if (signalResult.status === 'fulfilled') setSignals(signalResult.value);
-        setLoading(false);
+        
+        if (firstFix) {
+          firstFix = false;
+          await updateData(coords[0], coords[1]);
+          setLoading(false);
+          
+          // Poll for updates every 15 seconds
+          intervalId = window.setInterval(() => {
+             updateData(coords[0], coords[1]);
+          }, 15000);
+        }
       },
       () => setLoading(false),
       { enableHighAccuracy: true, timeout: 10000, maximumAge: 5000 }
     );
-    return () => navigator.geolocation.clearWatch(watchId);
+    return () => {
+      navigator.geolocation.clearWatch(watchId);
+      if (intervalId) window.clearInterval(intervalId);
+    };
   }, []);
 
   const selectHospital = async (h: NearbyHosp) => {
@@ -168,6 +258,9 @@ export const DriverHospitals: React.FC = () => {
 
   return (
     <div className="space-y-4">
+      <div className="p-4 bg-gray-100 border rounded-lg text-xs break-all shadow-sm">
+        <strong className="text-red-500">DEBUG TMC SIGNALS:</strong> Junctions = {junctions.length} <br />
+      </div>
       <div><h1 className="text-2xl font-bold">Nearby Hospitals</h1><p className="text-muted-foreground">Click a hospital to see the route from your location</p></div>
       <div className="grid gap-4 lg:grid-cols-2">
         {/* Hospital list */}
@@ -198,7 +291,9 @@ export const DriverHospitals: React.FC = () => {
             <MapCompass />
             <MapContainer center={mapCenter} zoom={13} scrollWheelZoom>
               <TileLayer attribution='&copy; OpenStreetMap contributors' url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png" />
-              <FollowPosition position={pos} />
+              
+              {!route && <FitAllPoints pos={pos} junctions={junctions} />}
+
               {/* Driver position */}
               <Marker position={pos} icon={ambIcon}><Popup>Your Location</Popup></Marker>
               {/* All hospitals when none selected */}
@@ -207,10 +302,38 @@ export const DriverHospitals: React.FC = () => {
                   <Popup><strong>{h.name}</strong><br />{h.distance.toFixed(2)} km away</Popup>
                 </Marker>
               ))}
-              {signals.map((signal) => (
-                <Marker key={signal.id} position={[signal.latitude, signal.longitude]}>
-                  <Popup><strong>{signal.name}</strong><br />{signal.distance.toFixed(2)} km · {signal.status.toUpperCase()}</Popup>
-                </Marker>
+
+              {/* Render Junction Approaches as Signals exactly like TmcMap */}
+              {junctions.map((j) => (
+                <React.Fragment key={`junc-${j._id || j.junction_id}`}>
+                  {Object.entries(j.approaches ?? {}).map(([dir, appr]: [string, any]) => {
+                    const lat = Number(appr.latitude);
+                    const lng = Number(appr.longitude);
+                    if (!Number.isFinite(lat) || !Number.isFinite(lng)) {
+                      console.error("Invalid coordinates for junction", j.junction_id, dir, appr);
+                      return null;
+                    }
+                    console.log("Rendering marker for", j.junction_id, dir, lat, lng);
+                    return (
+                      <Marker
+                        key={`junc-${j._id || j.id || j.junction_id}-${dir}`}
+                        position={[lat, lng]}
+                        icon={signalIcon}
+                      >
+                        <Popup>
+                          <div className="text-sm">
+                            <p className="font-semibold">Junction: {j.name || j.junction_id}</p>
+                            <p>Area: {j.area || 'Unknown'}</p>
+                            <p>Approach: {dir.toUpperCase()}</p>
+                            <p>Signal: {appr.signal_name || appr.signal_id}</p>
+                            <p>Latitude: {lat.toFixed(6)}</p>
+                            <p>Longitude: {lng.toFixed(6)}</p>
+                          </div>
+                        </Popup>
+                      </Marker>
+                    );
+                  })}
+                </React.Fragment>
               ))}
               {/* Selected hospital + route */}
               {selected && (

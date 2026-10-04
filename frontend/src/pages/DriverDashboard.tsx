@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useAuth } from '@/contexts/AuthContext';
 import { tripApi, driverApi } from '@/services/api';
+import { junctionApi } from '@/services/junctionService';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { useToast } from '@/hooks/use-toast';
@@ -78,6 +79,10 @@ interface TrafficSignal {
 	longitude: number;
 	distance: number;
 	status: 'red' | 'green';
+	junctionName?: string;
+	area?: string;
+	approach?: string;
+	signalName?: string;
 }
 
 interface TripHistoryItem {
@@ -288,47 +293,36 @@ async function fetchNearbyHospitals(lat: number, lng: number): Promise<NearbyHos
 }
 
 async function fetchNearbyTrafficSignals(lat: number, lng: number): Promise<TrafficSignal[]> {
-	const query = `
-		[out:json][timeout:25];
-		node["highway"="traffic_signals"](around:12000,${lat},${lng});
-		out;
-	`;
+	try {
+		const junctionsData = await junctionApi.list();
+		const items: TrafficSignal[] = [];
 
-	const response = await fetch('https://overpass-api.de/api/interpreter', {
-		method: 'POST',
-		headers: {
-			'Content-Type': 'application/x-www-form-urlencoded',
-		},
-		body: `data=${encodeURIComponent(query)}`,
-	});
+		junctionsData.forEach((j) => {
+			Object.entries(j.approaches || {}).forEach(([key, appr]: [string, any]) => {
+				const aLat = Number(appr.latitude);
+				const aLng = Number(appr.longitude);
+				if (Number.isFinite(aLat) && Number.isFinite(aLng)) {
+					items.push({
+						id: `${j._id || j.id || j.junction_id}-${key}`,
+						name: appr.signal_name || appr.signal_id || 'Traffic Signal',
+						latitude: aLat,
+						longitude: aLng,
+						distance: calculateDistanceKm(lat, lng, aLat, aLng),
+						status: 'red', // Default status unless we have real-time state
+						junctionName: j.name || j.junction_id,
+						area: j.area,
+						approach: key.toUpperCase(),
+						signalName: appr.signal_name || appr.signal_id,
+					});
+				}
+			});
+		});
 
-	if (!response.ok) {
-		throw new Error(`Overpass traffic signal error: ${response.status}`);
+		return items.sort((a, b) => a.distance - b.distance);
+	} catch (error) {
+		console.error("Failed to fetch junctions", error);
+		return [];
 	}
-
-	const data = await response.json();
-	const elements: OverpassElement[] = Array.isArray(data?.elements) ? data.elements : [];
-
-	return elements
-		.map((element) => {
-			if (element.lat === undefined || element.lon === undefined) {
-				return null;
-			}
-
-			const status: 'red' | 'green' = element.id % 2 === 0 ? 'red' : 'green';
-			const signalName = element.tags?.name?.trim() || `Signal ${element.id}`;
-
-			return {
-				id: `signal-${element.id}`,
-				name: signalName,
-				latitude: element.lat,
-				longitude: element.lon,
-				distance: calculateDistanceKm(lat, lng, element.lat, element.lon),
-				status,
-			} as TrafficSignal;
-		})
-		.filter((item): item is TrafficSignal => item !== null)
-		.sort((a, b) => a.distance - b.distance);
 }
 
 async function fetchEasiestRoute(
@@ -1290,8 +1284,19 @@ const DriverDashboard: React.FC = () => {
 								>
 									<Popup>
 										<div className="text-sm">
-											<p className="font-medium">{signal.name}</p>
-											<p className={signal.status === 'red' ? 'font-medium text-red-600' : 'font-medium text-green-600'}>
+											{signal.junctionName ? (
+												<>
+													<p className="font-semibold">Junction: {signal.junctionName}</p>
+													<p>Area: {signal.area || 'Unknown'}</p>
+													<p>Approach: {signal.approach}</p>
+													<p>Signal: {signal.signalName}</p>
+													<p className="font-mono text-xs mt-1">Latitude: {signal.latitude.toFixed(6)}</p>
+													<p className="font-mono text-xs">Longitude: {signal.longitude.toFixed(6)}</p>
+												</>
+											) : (
+												<p className="font-medium">{signal.name}</p>
+											)}
+											<p className={signal.status === 'red' ? 'font-medium text-red-600 mt-2' : 'font-medium text-green-600 mt-2'}>
 												Status: {signal.status.toUpperCase()}
 											</p>
 											<p className="text-muted-foreground">{signal.distance.toFixed(2)} km from ambulance</p>

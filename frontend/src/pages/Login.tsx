@@ -188,10 +188,6 @@ const Login: React.FC = () => {
                     <><ShieldCheck className="mr-2 h-4 w-4" />Sign In</>
                   )}
                 </Button>
-                <p className="text-center text-sm text-muted-foreground">
-                  New ambulance driver?{' '}
-                  <Link to="/signup" className="font-medium text-primary hover:underline">Register here</Link>
-                </p>
               </CardFooter>
             </form>
           </Tabs>

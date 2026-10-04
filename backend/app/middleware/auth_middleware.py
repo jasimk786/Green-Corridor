@@ -17,7 +17,9 @@ PUBLIC_ROUTES = [
     "/api/auth/logout",
     "/api/auth/me",
     "/api/hospitals/register",
+    "/api/notification/stream",
 ]
+
 
 
 class JWTAuthMiddleware(BaseHTTPMiddleware):

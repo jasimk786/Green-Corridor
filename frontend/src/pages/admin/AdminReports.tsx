@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
-import { Download, RefreshCw } from 'lucide-react';
+import { Download, RefreshCw, Network } from 'lucide-react';
 import { adminApi } from '@/services/api';
+import { junctionApi, Junction } from '@/services/junctionService';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -17,13 +18,18 @@ interface TripItem {
 
 const AdminReports: React.FC = () => {
   const [trips, setTrips] = useState<TripItem[]>([]);
+  const [junctions, setJunctions] = useState<Junction[]>([]);
   const [isLoading, setIsLoading] = useState(true);
 
   const load = async () => {
     setIsLoading(true);
     try {
-      const data = await adminApi.getTripLogs();
+      const [data, junctionData] = await Promise.all([
+        adminApi.getTripLogs(),
+        junctionApi.list()
+      ]);
       setTrips(data as unknown as TripItem[]);
+      setJunctions(junctionData);
     } finally {
       setIsLoading(false);
     }
@@ -44,6 +50,9 @@ const AdminReports: React.FC = () => {
     return Math.round(total / withDuration.length);
   })();
 
+  const activeJunctions = junctions.filter(j => j.active).length;
+  const totalApproaches = junctions.reduce((acc, j) => acc + Object.keys(j.approaches || {}).length, 0);
+
   const exportCsv = () => {
     const headers = ['Trip ID', 'Driver', 'Ambulance', 'Hospital', 'Started', 'Completed', 'Status'];
     const rows = trips.map((t) => [t.id, t.driverName || '', t.ambulanceNumber || '', t.hospitalName || '', t.startedAt || '', t.completedAt || '', t.status || '']);
@@ -62,7 +71,7 @@ const AdminReports: React.FC = () => {
       <div className="flex items-center justify-between">
         <div>
           <h1 className="text-2xl font-bold">Reports</h1>
-          <p className="text-muted-foreground">Trip statistics and exportable data</p>
+          <p className="text-muted-foreground">Trip statistics, Junction summary and exportable data</p>
         </div>
         <div className="flex gap-2">
           <Button variant="outline" size="sm" onClick={() => void load()} disabled={isLoading}>
@@ -92,7 +101,7 @@ const AdminReports: React.FC = () => {
         ))}
       </div>
 
-      <div className="grid gap-4 md:grid-cols-2">
+      <div className="grid gap-4 md:grid-cols-3">
         <Card>
           <CardHeader><CardTitle>Trip Status Breakdown</CardTitle></CardHeader>
           <CardContent className="space-y-3">
@@ -111,6 +120,28 @@ const AdminReports: React.FC = () => {
                 </div>
               </div>
             ))}
+          </CardContent>
+        </Card>
+
+        <Card>
+          <CardHeader><CardTitle>Junction Summary</CardTitle></CardHeader>
+          <CardContent className="space-y-4">
+            <div className="flex items-center justify-between border-b pb-2">
+              <span className="text-sm flex items-center gap-2"><Network className="h-4 w-4" /> Total Configured</span>
+              <span className="font-medium text-lg">{junctions.length}</span>
+            </div>
+            <div className="flex items-center justify-between border-b pb-2">
+              <span className="text-sm text-green-600">Active</span>
+              <Badge className="bg-green-500 hover:bg-green-600">{activeJunctions}</Badge>
+            </div>
+            <div className="flex items-center justify-between border-b pb-2">
+              <span className="text-sm text-muted-foreground">Inactive</span>
+              <Badge variant="secondary">{junctions.length - activeJunctions}</Badge>
+            </div>
+            <div className="flex items-center justify-between pt-1">
+              <span className="text-sm font-medium">Mapped Signal Approaches</span>
+              <span className="font-bold">{totalApproaches}</span>
+            </div>
           </CardContent>
         </Card>
 
