@@ -162,6 +162,39 @@ const hospitalIcon = new L.DivIcon({
 	iconAnchor: [17, 17],
 });
 
+const nearestHospitalIcon = new L.DivIcon({
+	className: 'driver-nearest-hospital-icon',
+	html: `
+		<div style="
+			width: 44px;
+			height: 44px;
+			border-radius: 50%;
+			background: #10b981;
+			display: flex;
+			align-items: center;
+			justify-content: center;
+			border: 3px solid white;
+			box-shadow: 0 4px 14px rgba(16, 185, 129, 0.55);
+			animation: pulse-ring 2s cubic-bezier(0.215, 0.61, 0.355, 1) infinite;
+		">
+			<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+				<path d="M12 6v12"/>
+				<path d="M6 12h12"/>
+				<rect x="3" y="3" width="18" height="18" rx="2"/>
+			</svg>
+		</div>
+		<style>
+			@keyframes pulse-ring {
+				0% { box-shadow: 0 0 0 0 rgba(16, 185, 129, 0.7); }
+				70% { box-shadow: 0 0 0 10px rgba(16, 185, 129, 0); }
+				100% { box-shadow: 0 0 0 0 rgba(16, 185, 129, 0); }
+			}
+		</style>
+	`,
+	iconSize: [44, 44],
+	iconAnchor: [22, 22],
+});
+
 const trafficSignalRedIcon = new L.DivIcon({
 	className: 'driver-traffic-signal-icon',
 	html: `
@@ -248,19 +281,35 @@ async function fetchNearbyHospitals(lat: number, lng: number): Promise<NearbyHos
 		out center;
 	`;
 
-	const response = await fetch('https://overpass-api.de/api/interpreter', {
-		method: 'POST',
-		headers: {
-			'Content-Type': 'application/x-www-form-urlencoded',
-		},
-		body: `data=${encodeURIComponent(query)}`,
-	});
+	let data: any = null;
+	try {
+		const response = await fetch('https://overpass-api.de/api/interpreter', {
+			method: 'POST',
+			headers: {
+				'Content-Type': 'application/x-www-form-urlencoded',
+			},
+			body: `data=${encodeURIComponent(query)}`,
+		});
 
-	if (!response.ok) {
-		throw new Error(`Overpass API error: ${response.status}`);
+		if (!response.ok) {
+			throw new Error(`Overpass API error: ${response.status}`);
+		}
+		data = await response.json();
+	} catch (e) {
+		const response = await fetch('https://overpass.kumi.systems/api/interpreter', {
+			method: 'POST',
+			headers: {
+				'Content-Type': 'application/x-www-form-urlencoded',
+			},
+			body: `data=${encodeURIComponent(query)}`,
+		});
+
+		if (!response.ok) {
+			throw new Error(`Overpass secondary API error: ${response.status}`);
+		}
+		data = await response.json();
 	}
 
-	const data = await response.json();
 	const elements: OverpassElement[] = Array.isArray(data?.elements) ? data.elements : [];
 
 	const hospitals = elements
@@ -1248,11 +1297,11 @@ const DriverDashboard: React.FC = () => {
 								</Popup>
 							</Marker>
 
-							{hospitals.map((hospital) => (
+							{hospitals.map((hospital, index) => (
 								<Marker
 									key={hospital.id}
 									position={[hospital.latitude, hospital.longitude]}
-									icon={hospitalIcon}
+									icon={index === 0 ? nearestHospitalIcon : hospitalIcon}
 									eventHandlers={{
 										click: () => {
 											void handleHospitalSelect(hospital);
@@ -1261,11 +1310,16 @@ const DriverDashboard: React.FC = () => {
 								>
 									<Popup>
 										<div className="min-w-[180px]">
+											{index === 0 && (
+												<div className="mb-1">
+													<Badge className="bg-emerald-500 hover:bg-emerald-600 text-white border-none shadow-sm px-1.5 py-0">Nearest</Badge>
+												</div>
+											)}
 											<strong>{hospital.name}</strong>
 											<br />
 											<span className="text-xs text-gray-500">{hospital.address}</span>
 											<br />
-											<span className="text-sm font-medium text-blue-600">{hospital.distance.toFixed(2)} km away</span>
+											<span className={`text-sm font-medium ${index === 0 ? 'text-emerald-600' : 'text-blue-600'}`}>{hospital.distance.toFixed(2)} km away</span>
 											<div className="mt-2">
 												<Button size="sm" className="w-full" onClick={() => void handleHospitalSelect(hospital)}>
 													Show Easiest Path
