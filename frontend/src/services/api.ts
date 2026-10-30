@@ -14,6 +14,8 @@ import {
   HospitalRegistration,
   TmcUser,
   User,
+  ProblemStatement,
+  ProblemStatementInput,
 } from '@/types';
 
 const configuredBaseUrl = (import.meta.env.VITE_API_BASE_URL || '').trim();
@@ -385,6 +387,45 @@ export const adminExtApi = {
   },
   getSoftwareErrorReports: async (): Promise<any[]> => {
     const response = await api.get('/admin/software-error-reports');
+    return response.data;
+  },
+};
+
+export const problemStatementApi = {
+  list: async (params?: { domain?: string; status?: string; search?: string }): Promise<ProblemStatement[]> => {
+    const response = await api.get('/problem-statements', { params });
+    return response.data;
+  },
+  get: async (id: string): Promise<ProblemStatement> => {
+    const response = await api.get(`/problem-statements/${id}`);
+    return response.data;
+  },
+  create: async (data: ProblemStatementInput): Promise<ProblemStatement> => {
+    const response = await api.post('/problem-statements', data);
+    return response.data;
+  },
+  update: async (id: string, data: Partial<ProblemStatementInput>): Promise<ProblemStatement> => {
+    const response = await api.put(`/problem-statements/${id}`, data);
+    return response.data;
+  },
+  delete: async (id: string): Promise<any> => {
+    const response = await api.delete(`/problem-statements/${id}`);
+    return response.data;
+  },
+  select: async (id: string, payload: { team_id: string; team_name: string; team_domain: string }): Promise<{ status: string; message: string; statement: ProblemStatement }> => {
+    const response = await api.post(`/problem-statements/${id}/select`, payload);
+    return response.data;
+  },
+  unselect: async (id: string, payload: { team_id: string }): Promise<{ status: string; message: string; statement: ProblemStatement }> => {
+    const response = await api.post(`/problem-statements/${id}/unselect`, payload);
+    return response.data;
+  },
+  reset: async (id: string): Promise<{ status: string; message: string; statement: ProblemStatement }> => {
+    const response = await api.post(`/problem-statements/${id}/reset`);
+    return response.data;
+  },
+  seed: async (): Promise<{ status: string; message: string; count: number }> => {
+    const response = await api.post('/problem-statements/seed');
     return response.data;
   },
 };

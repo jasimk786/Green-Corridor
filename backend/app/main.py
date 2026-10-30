@@ -70,6 +70,8 @@ from app.route_routes import router as route_router
 app.include_router(route_router)
 from app.notification_routes import router as notification_router
 app.include_router(notification_router)
+from app.problem_statement_routes import router as problem_statement_router
+app.include_router(problem_statement_router)
 
 
 @app.on_event("startup")

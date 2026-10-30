@@ -140,7 +140,7 @@ export const TmcMap: React.FC = () => {
     });
     const signalPoints = signals.map((s) => [s.latitude, s.longitude] as [number, number]);
     const junctionPoints = junctions.flatMap((j) =>
-      Object.values(j.approaches ?? {}).map((appr) => [appr.latitude, appr.longitude] as [number, number])
+      Object.values(j.approaches ?? {}).map((appr: any) => [appr.latitude, appr.longitude] as [number, number])
     );
     const allPoints = [...ambPoints, ...signalPoints, ...junctionPoints];
     const validPoints = allPoints.filter(p => p && Number.isFinite(p[0]) && Number.isFinite(p[1]) && !(p[0] === 0 && p[1] === 0) && Math.abs(p[0]) <= 90 && Math.abs(p[1]) <= 180);
@@ -335,7 +335,7 @@ export const TmcMap: React.FC = () => {
         {/* Junction markers and activation radius */}
         {junctions.map((j) => {
           const approachEntries = Object.entries(j.approaches ?? {});
-          const markers = approachEntries.map(([key, appr]) => (
+          const markers = approachEntries.map(([key, appr]: [string, any]) => (
             <Marker
               key={`${j.id}-${key}`}
               position={[appr.latitude, appr.longitude]}

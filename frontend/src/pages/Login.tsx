@@ -27,6 +27,21 @@ const Login: React.FC = () => {
   const navigate = useNavigate();
   const { toast } = useToast();
 
+  const handleQuickFill = () => {
+    setPassword('Test@1234');
+    setError('');
+    if (activeRole === 'admin') {
+      setAdminUsername('admin');
+    } else if (activeRole === 'tmc') {
+      setTmcId(tmcRole === 'supervisor' ? 'tmc_supervisor' : 'tmc_operator');
+    } else if (activeRole === 'medical-officer') {
+      setMoUsername('medical_officer');
+    } else if (activeRole === 'driver') {
+      setDriverId('DRV-001');
+      setAmbulanceId('AMB-001');
+    }
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
@@ -180,13 +195,22 @@ const Login: React.FC = () => {
                 </div>
               </CardContent>
 
-              <CardFooter className="flex flex-col gap-4">
+              <CardFooter className="flex flex-col gap-3">
                 <Button type="submit" className="w-full" size="lg" disabled={isLoading}>
                   {isLoading ? (
                     <><div className="h-4 w-4 mr-2 animate-spin rounded-full border-2 border-primary-foreground border-t-transparent" />Authenticating...</>
                   ) : (
                     <><ShieldCheck className="mr-2 h-4 w-4" />Sign In</>
                   )}
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="w-full text-xs text-muted-foreground hover:text-foreground border-dashed"
+                  onClick={handleQuickFill}
+                >
+                  ⚡ Fill Test Credentials ({activeRole})
                 </Button>
               </CardFooter>
             </form>

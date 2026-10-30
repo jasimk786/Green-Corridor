@@ -111,3 +111,42 @@ export interface TmcStats {
   signals: number;
   alerts: number;
 }
+
+export interface TeamSelectionItem {
+  team_id: string;
+  team_name: string;
+  team_domain: string;
+  selected_at?: string;
+}
+
+export interface ProblemStatement {
+  _id?: string;
+  id: string;
+  code: string;
+  title: string;
+  description: string;
+  domain: string;
+  max_limit: number;
+  selected_count: number;
+  selected_teams: TeamSelectionItem[];
+  is_limit_reached: boolean;
+  available_slots: number;
+  sponsor?: string;
+  difficulty?: string;
+  tags?: string[];
+  is_active: boolean;
+  created_at?: string;
+  updated_at?: string;
+}
+
+export interface ProblemStatementInput {
+  code?: string;
+  title: string;
+  description: string;
+  domain: string;
+  max_limit: number;
+  sponsor?: string;
+  difficulty?: string;
+  tags?: string[];
+  is_active?: boolean;
+}

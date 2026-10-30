@@ -55,6 +55,7 @@ const roleNav: Record<string, SidebarItem[]> = {
     { name: 'Reports', href: '/admin/reports' },
     { name: 'Audit Logs', href: '/admin/audit-logs' },
     { name: 'Devices', href: '/admin/devices' },
+    { name: 'Problem Statements', href: '/admin/problem-statements' },
     { name: 'Settings', href: '/admin/settings' },
   ],
 };

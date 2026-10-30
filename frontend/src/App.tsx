@@ -25,6 +25,7 @@ import AdminMonitoring from "./pages/admin/AdminMonitoring";
 import AdminEmergencies from "./pages/admin/AdminEmergencies";
 import AdminReports from "./pages/admin/AdminReports";
 import AdminSettings from "./pages/admin/AdminSettings";
+import AdminProblemStatements from "./pages/admin/AdminProblemStatements";
 // TMC pages
 import { TmcMap } from "./pages/tmc/TmcMap";
 import TmcJunctions from "./pages/tmc/TmcJunctions";
@@ -118,7 +119,11 @@ const App = () => (
             <Route path="/admin/audit-logs" element={<ProtectedRoute allowedRoles={['admin']}><DashboardLayout role="admin"><AdminAuditLogsPage /></DashboardLayout></ProtectedRoute>} />
             <Route path="/admin/tracking" element={<ProtectedRoute allowedRoles={['admin']}><LiveTracking /></ProtectedRoute>} />
             <Route path="/admin/devices" element={<ProtectedRoute allowedRoles={['admin']}><AdminDevices /></ProtectedRoute>} />
+            <Route path="/admin/problem-statements" element={<ProtectedRoute allowedRoles={['admin']}><DashboardLayout role="admin"><AdminProblemStatements /></DashboardLayout></ProtectedRoute>} />
             <Route path="/admin/settings" element={<ProtectedRoute allowedRoles={['admin']}><DashboardLayout role="admin"><AdminSettings /></DashboardLayout></ProtectedRoute>} />
+
+            {/* Direct Problem Statements View for Students and Teams */}
+            <Route path="/problem-statements" element={<DashboardLayout role="admin"><AdminProblemStatements /></DashboardLayout>} />
 
             {/* Catch-all */}
             <Route path="*" element={<><TopNav /><NotFound /></>} />

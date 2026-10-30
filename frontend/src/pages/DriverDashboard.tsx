@@ -3,6 +3,7 @@ import { useAuth } from '@/contexts/AuthContext';
 import { tripApi, driverApi } from '@/services/api';
 import { junctionApi } from '@/services/junctionService';
 import { Button } from '@/components/ui/button';
+import { Badge } from '@/components/ui/badge';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { useToast } from '@/hooks/use-toast';
 import { Ambulance, MapPin, Clock, AlertTriangle, X, LogOut, Loader2, RefreshCw, Building2 } from 'lucide-react';
@@ -352,7 +353,7 @@ async function fetchNearbyTrafficSignals(lat: number, lng: number): Promise<Traf
 				const aLng = Number(appr.longitude);
 				if (Number.isFinite(aLat) && Number.isFinite(aLng)) {
 					items.push({
-						id: `${j._id || j.id || j.junction_id}-${key}`,
+						id: `${(j as any)._id || j.id || j.junction_id}-${key}`,
 						name: appr.signal_name || appr.signal_id || 'Traffic Signal',
 						latitude: aLat,
 						longitude: aLng,
@@ -869,7 +870,7 @@ const DriverDashboard: React.FC = () => {
 					gpsAccuracyM: gpsAccuracyM ?? undefined,
 					batteryLevel: batteryLevel ?? undefined,
 					signalType,
-				})
+				} as any)
 				.then((response) => {
 					if (response?.autoEnded) {
 						const endedAt = new Date().toISOString();

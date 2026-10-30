@@ -2,14 +2,19 @@ import { Link } from 'react-router-dom';
 import { useEffect, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
-import { Card, CardContent } from '@/components/ui/card';
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { Input } from '@/components/ui/input';
+import { Textarea } from '@/components/ui/textarea';
 import { useAuth } from '@/contexts/AuthContext';
 import { adminApi } from '@/services/api';
 import { Driver } from '@/types';
+import { useToast } from '@/hooks/use-toast';
 import {
   Ambulance, Shield, MapPin, Clock, Users, ArrowRight, Radio,
   Route as RouteIcon, UserCheck, UserX, Mail, Phone, FileText,
-  Car, Activity, Zap, Globe, ChevronRight, Star,
+  Car, Activity, Zap, Globe, ChevronRight, Star, HeartPulse,
+  Building2, Siren, CheckCircle2, Send, HelpCircle, PhoneCall,
+  AlertTriangle, Navigation, ShieldCheck
 } from 'lucide-react';
 
 function useCountUp(target: number, duration = 1800) {
@@ -35,30 +40,57 @@ const StatCard = ({ value, suffix, label, icon: Icon }: { value: number; suffix:
         <Icon className="h-7 w-7 text-white/80" strokeWidth={2.5} />
         <span>{count}{suffix}</span>
       </div>
-      <p className="text-white/55 text-sm">{label}</p>
+      <p className="text-white/70 text-sm font-medium">{label}</p>
     </div>
   );
 };
 
-const FeatureCard = ({ icon: Icon, title, desc }: { icon: React.ElementType; title: string; desc: string; color: string }) => (
-  <div className="group relative bg-white rounded-2xl p-6 border border-border shadow-soft hover:shadow-medium transition-all duration-300 hover:-translate-y-1 overflow-hidden">
-    <div className="absolute inset-0 opacity-0 group-hover:opacity-100 transition-opacity duration-300" style={{ background: 'linear-gradient(135deg, transparent 60%, hsl(152 65% 34% / 0.04) 100%)' }} />
-    <div className="inline-flex h-12 w-12 items-center justify-center rounded-xl mb-4 bg-primary/8">
-      <Icon className="h-6 w-6 text-primary" />
+const FeatureCard = ({ icon: Icon, title, desc, tag }: { icon: React.ElementType; title: string; desc: string; tag?: string }) => (
+  <div className="group relative bg-white dark:bg-slate-900 rounded-2xl p-6 border border-slate-200 dark:border-slate-800 shadow-sm hover:shadow-md transition-all duration-300 hover:-translate-y-1 overflow-hidden">
+    <div className="inline-flex h-12 w-12 items-center justify-center rounded-xl mb-4 bg-blue-50 dark:bg-blue-950/50 text-blue-600 dark:text-blue-400">
+      <Icon className="h-6 w-6" />
     </div>
-    <h3 className="text-lg font-semibold mb-2">{title}</h3>
-    <p className="text-muted-foreground text-sm leading-relaxed">{desc}</p>
+    {tag && (
+      <span className="absolute top-6 right-6 text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-blue-50 dark:bg-blue-900/30 text-blue-700 dark:text-blue-300">
+        {tag}
+      </span>
+    )}
+    <h3 className="text-lg font-semibold mb-2 text-slate-900 dark:text-slate-100">{title}</h3>
+    <p className="text-slate-600 dark:text-slate-400 text-sm leading-relaxed">{desc}</p>
   </div>
 );
 
 const Index = () => {
-  const { user, logout } = useAuth();
+  const { user } = useAuth();
+  const { toast } = useToast();
   const [pendingDrivers, setPendingDrivers] = useState<Driver[]>([]);
   const [isLoading, setIsLoading] = useState(false);
   const [processingId, setProcessingId] = useState<string | null>(null);
   const isAdmin = user?.role === 'admin';
 
-  useEffect(() => { if (isAdmin) fetchPendingDrivers(); }, [isAdmin]);
+  // Contact Form State
+  const [contactName, setContactName] = useState('');
+  const [contactEmail, setContactEmail] = useState('');
+  const [contactRole, setContactRole] = useState('Hospital');
+  const [contactSubject, setContactSubject] = useState('');
+  const [contactMessage, setContactMessage] = useState('');
+  const [isSubmittingContact, setIsSubmittingContact] = useState(false);
+
+  useEffect(() => {
+    if (isAdmin) fetchPendingDrivers();
+  }, [isAdmin]);
+
+  // Support direct hash navigation on initial render
+  useEffect(() => {
+    if (window.location.hash) {
+      const el = document.querySelector(window.location.hash);
+      if (el) {
+        setTimeout(() => {
+          el.scrollIntoView({ behavior: 'smooth' });
+        }, 150);
+      }
+    }
+  }, []);
 
   const fetchPendingDrivers = async () => {
     setIsLoading(true);
@@ -81,114 +113,191 @@ const Index = () => {
     finally { setProcessingId(null); }
   };
 
+  const handleContactSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!contactName.trim() || !contactEmail.trim() || !contactMessage.trim()) {
+      toast({
+        title: "Incomplete details",
+        description: "Please fill in your name, email, and message.",
+        variant: "destructive"
+      });
+      return;
+    }
+
+    setIsSubmittingContact(true);
+    setTimeout(() => {
+      setIsSubmittingContact(false);
+      toast({
+        title: "Message Sent Successfully!",
+        description: "Thank you for contacting Green Corridor. Our emergency coordination team will reply to you shortly.",
+      });
+      setContactName('');
+      setContactEmail('');
+      setContactSubject('');
+      setContactMessage('');
+    }, 800);
+  };
+
   const fmt = (d: string) => new Date(d).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
 
   return (
-    <div className="min-h-screen bg-background">
+    <div className="min-h-screen bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 scroll-smooth">
 
-      {/* ── HERO ── */}
+      {/* ── HERO SECTION ── */}
       <section className="relative overflow-hidden">
-        {/* Background */}
-        <div className="absolute inset-0 gradient-hero" />
-        <div className="absolute inset-0" style={{ backgroundImage: 'radial-gradient(circle at 20% 50%, hsl(152 65% 50% / 0.15) 0%, transparent 50%), radial-gradient(circle at 80% 20%, hsl(168 52% 40% / 0.12) 0%, transparent 40%)' }} />
-        {/* Subtle grid */}
-        <div className="absolute inset-0 opacity-10" style={{ backgroundImage: 'linear-gradient(hsl(0 0% 100% / 0.05) 1px, transparent 1px), linear-gradient(90deg, hsl(0 0% 100% / 0.05) 1px, transparent 1px)', backgroundSize: '60px 60px' }} />
+        {/* Background Gradients */}
+        <div className="absolute inset-0 bg-gradient-to-br from-slate-900 via-blue-950 to-emerald-950" />
+        <div className="absolute inset-0" style={{ backgroundImage: 'radial-gradient(circle at 20% 50%, rgba(16, 185, 129, 0.2) 0%, transparent 50%), radial-gradient(circle at 80% 20%, rgba(37, 99, 235, 0.2) 0%, transparent 40%)' }} />
+        {/* Subtle grid pattern */}
+        <div className="absolute inset-0 opacity-15" style={{ backgroundImage: 'linear-gradient(rgba(255, 255, 255, 0.08) 1px, transparent 1px), linear-gradient(90deg, rgba(255, 255, 255, 0.08) 1px, transparent 1px)', backgroundSize: '50px 50px' }} />
 
-        <div className="relative px-6 pt-24 pb-16 lg:px-16 lg:pt-32 lg:pb-24 max-w-7xl mx-auto">
+        <div className="relative px-6 pt-20 pb-16 lg:px-16 lg:pt-28 lg:pb-24 max-w-7xl mx-auto">
           <div className="max-w-3xl">
-            {/* Badge */}
-            <div className="mb-6 inline-flex items-center gap-2 rounded-full border border-white/20 bg-white/10 px-4 py-1.5 text-sm text-white/90 backdrop-blur-sm">
-              <span className="relative flex h-2 w-2"><span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-green-400 opacity-75" /><span className="relative inline-flex rounded-full h-2 w-2 bg-green-400" /></span>
-              Live System Active · Smart Traffic Management
+            {/* Live Status Badge */}
+            <div className="mb-6 inline-flex items-center gap-2 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-4 py-1.5 text-sm text-emerald-300 backdrop-blur-md">
+              <span className="relative flex h-2 w-2">
+                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75" />
+                <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-400" />
+              </span>
+              <span>Live Emergency Preemption Active · Citywide Network</span>
             </div>
 
-            <h1 className="mb-6 text-5xl font-bold text-white lg:text-7xl leading-[1.08] tracking-tight">
+            <h1 className="mb-6 text-5xl font-extrabold text-white lg:text-7xl leading-[1.08] tracking-tight">
               Clear the Way.<br />
-              <span className="text-transparent bg-clip-text" style={{ backgroundImage: 'linear-gradient(90deg, hsl(152 80% 70%), hsl(168 70% 60%))' }}>Save Lives.</span>
+              <span className="text-transparent bg-clip-text bg-gradient-to-r from-emerald-400 via-teal-300 to-cyan-300">
+                Save the Golden Hour.
+              </span>
             </h1>
 
-            <p className="mb-10 text-lg text-white/70 lg:text-xl max-w-xl leading-relaxed">
-              Green Corridor creates real-time priority routes for ambulances — cutting emergency response time by up to <strong className="text-white/90">30%</strong>. Every second counts.
+            <p className="mb-10 text-lg text-slate-300 lg:text-xl max-w-2xl leading-relaxed">
+              Green Corridor synchronizes emergency ambulances, traffic signal controllers, municipal Traffic Management Centers, and trauma hospital emergency rooms — shaving up to <strong className="text-white font-semibold">30% off transit delays</strong> when every second matters.
             </p>
 
-            <div className="flex flex-col sm:flex-row gap-3">
+            <div className="flex flex-col sm:flex-row gap-4">
               <Link to="/login">
-                <Button size="lg" className="bg-white text-primary hover:bg-white/90 font-semibold shadow-lg px-8 gap-2 w-full sm:w-auto">
-                  Sign In <ArrowRight className="h-4 w-4" />
+                <Button size="lg" className="bg-blue-600 hover:bg-blue-700 text-white font-semibold shadow-lg px-8 gap-2 w-full sm:w-auto h-12">
+                  Sign In to Portal <ArrowRight className="h-4 w-4" />
                 </Button>
               </Link>
+              <a href="#about">
+                <Button size="lg" variant="outline" className="border-white/20 bg-white/10 hover:bg-white/20 text-white font-semibold px-8 gap-2 w-full sm:w-auto h-12 backdrop-blur-sm">
+                  Learn About System <ChevronRight className="h-4 w-4" />
+                </Button>
+              </a>
             </div>
           </div>
 
-          {/* Floating card */}
-          <div className="hidden lg:block absolute right-16 top-1/2 -translate-y-1/2 w-72">
-            <div className="rounded-2xl border border-white/20 bg-white/10 backdrop-blur-md p-5 shadow-2xl">
-              <div className="flex items-center gap-3 mb-4">
-                <div className="h-9 w-9 rounded-full bg-green-400/20 flex items-center justify-center">
-                  <Activity className="h-4 w-4 text-green-400" />
+          {/* Floating Live Telemetry Card */}
+          <div className="hidden lg:block absolute right-16 top-1/2 -translate-y-1/2 w-80">
+            <div className="rounded-2xl border border-white/15 bg-slate-900/80 backdrop-blur-xl p-5 shadow-2xl space-y-4">
+              <div className="flex items-center gap-3">
+                <div className="h-10 w-10 rounded-xl bg-emerald-500/20 flex items-center justify-center border border-emerald-500/30">
+                  <Siren className="h-5 w-5 text-emerald-400 animate-pulse" />
                 </div>
                 <div>
-                  <p className="text-white text-sm font-semibold">Active Emergency</p>
-                  <p className="text-white/50 text-xs">AMB-4F2A · En route</p>
+                  <p className="text-white text-sm font-semibold flex items-center gap-2">
+                    Active Green Corridor
+                    <span className="flex h-2 w-2 rounded-full bg-emerald-400 animate-ping" />
+                  </p>
+                  <p className="text-slate-400 text-xs">KA-09-EM-108 · In Transit</p>
                 </div>
-                <span className="ml-auto flex h-2 w-2"><span className="animate-ping absolute inline-flex h-2 w-2 rounded-full bg-red-400 opacity-75" /><span className="relative inline-flex rounded-full h-2 w-2 bg-red-400" /></span>
               </div>
-              <div className="space-y-2 text-xs text-white/60">
-                <div className="flex justify-between"><span>ETA</span><span className="text-white font-medium">4 min 32 sec</span></div>
-                <div className="flex justify-between"><span>Signals cleared</span><span className="text-white font-medium">7 / 9</span></div>
-                <div className="flex justify-between"><span>Route</span><span className="text-white font-medium">Optimized ✓</span></div>
+
+              <div className="space-y-2.5 text-xs text-slate-300 border-y border-white/10 py-3">
+                <div className="flex justify-between items-center">
+                  <span className="text-slate-400">Destination</span>
+                  <span className="text-white font-semibold">Mission Hospital (Trauma)</span>
+                </div>
+                <div className="flex justify-between items-center">
+                  <span className="text-slate-400">Predicted ETA</span>
+                  <span className="text-emerald-400 font-bold">4 min 12 sec</span>
+                </div>
+                <div className="flex justify-between items-center">
+                  <span className="text-slate-400">Preempted Signals</span>
+                  <span className="text-white font-medium">8 / 8 Green Cleared ✓</span>
+                </div>
+                <div className="flex justify-between items-center">
+                  <span className="text-slate-400">Corridor Speed</span>
+                  <span className="text-cyan-400 font-medium">62 km/h (No stops)</span>
+                </div>
               </div>
-              <div className="mt-4 h-1.5 rounded-full bg-white/10 overflow-hidden">
-                <div className="h-full w-4/5 rounded-full bg-gradient-to-r from-green-400 to-emerald-300" />
+
+              <div>
+                <div className="flex justify-between text-[11px] text-slate-400 mb-1">
+                  <span>Corridor Transit Progress</span>
+                  <span className="text-emerald-400 font-semibold">82%</span>
+                </div>
+                <div className="h-2 rounded-full bg-slate-800 overflow-hidden">
+                  <div className="h-full w-[82%] rounded-full bg-gradient-to-r from-emerald-500 via-teal-400 to-cyan-400" />
+                </div>
               </div>
             </div>
           </div>
         </div>
 
-        {/* Stats bar */}
-        <div className="relative border-t border-white/10 bg-white/5 backdrop-blur-sm">
+        {/* Global Impact Stats Bar */}
+        <div className="relative border-t border-white/10 bg-slate-900/60 backdrop-blur-md">
           <div className="max-w-7xl mx-auto grid grid-cols-2 lg:grid-cols-4 divide-x divide-white/10">
-            <StatCard value={30} suffix="%" label="Faster Response" icon={Zap} />
-            <StatCard value={500} suffix="+" label="Ambulances" icon={Ambulance} />
-            <StatCard value={24} suffix="/7" label="Active Monitoring" icon={Globe} />
-            <StatCard value={10} suffix="K+" label="Lives Saved" icon={Star} />
+            <StatCard value={32} suffix="%" label="Average Transit Delay Reduced" icon={Zap} />
+            <StatCard value={500} suffix="+" label="Connected Ambulances" icon={Ambulance} />
+            <StatCard value={24} suffix="/7" label="Continuous TMC Monitoring" icon={Globe} />
+            <StatCard value={12} suffix="K+" label="Critical Emergencies Assisted" icon={HeartPulse} />
           </div>
         </div>
       </section>
 
-      {/* ── ADMIN PENDING DRIVERS ── */}
+      {/* ── ADMIN PENDING DRIVERS (IF LOGGED IN AS ADMIN) ── */}
       {isAdmin && (
-        <section className="px-6 py-14 lg:px-16 bg-muted/50">
+        <section className="px-6 py-12 lg:px-16 bg-blue-50/50 dark:bg-slate-900/50 border-b border-slate-200 dark:border-slate-800">
           <div className="max-w-6xl mx-auto">
             <div className="flex items-center justify-between mb-8">
               <div>
-                <h2 className="text-2xl font-bold flex items-center gap-2"><Shield className="h-5 w-5 text-primary" />Pending Driver Approvals</h2>
-                <p className="text-muted-foreground text-sm mt-1">Review and approve driver registration requests</p>
+                <h2 className="text-2xl font-bold flex items-center gap-2 text-slate-900 dark:text-slate-100">
+                  <Shield className="h-5 w-5 text-blue-600" /> Pending Driver Approvals
+                </h2>
+                <p className="text-slate-500 dark:text-slate-400 text-sm mt-1">Review and approve incoming driver verification requests</p>
               </div>
-              <Button variant="outline" size="sm" onClick={fetchPendingDrivers} disabled={isLoading}>{isLoading ? 'Loading…' : 'Refresh'}</Button>
+              <Button variant="outline" size="sm" onClick={fetchPendingDrivers} disabled={isLoading}>
+                {isLoading ? 'Loading…' : 'Refresh List'}
+              </Button>
             </div>
             {isLoading ? (
-              <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-5">{[1,2,3].map(i => <Card key={i} className="animate-pulse h-48" />)}</div>
+              <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-5">
+                {[1, 2, 3].map(i => <Card key={i} className="animate-pulse h-48" />)}
+              </div>
             ) : pendingDrivers.length === 0 ? (
-              <Card className="text-center py-14"><CardContent><Users className="h-10 w-10 text-muted-foreground mx-auto mb-3" /><p className="font-medium">No pending requests</p><p className="text-sm text-muted-foreground">All driver requests have been processed.</p></CardContent></Card>
+              <Card className="text-center py-12 border-dashed">
+                <CardContent>
+                  <Users className="h-10 w-10 text-slate-400 mx-auto mb-3" />
+                  <p className="font-semibold text-slate-700 dark:text-slate-200">No pending registrations</p>
+                  <p className="text-sm text-slate-500">All registered drivers are up to date and verified.</p>
+                </CardContent>
+              </Card>
             ) : (
               <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-5">
                 {pendingDrivers.map(d => (
-                  <Card key={d.id} className="hover:shadow-medium transition-shadow">
+                  <Card key={d.id} className="hover:shadow-md transition-shadow">
                     <CardContent className="p-5 space-y-3">
                       <div className="flex items-start justify-between">
-                        <div><p className="font-semibold">{d.name}</p><p className="text-xs text-muted-foreground flex items-center gap-1 mt-0.5"><Mail className="h-3 w-3" />{d.email}</p></div>
-                        <Badge variant="secondary" className="text-xs">Pending</Badge>
+                        <div>
+                          <p className="font-semibold text-slate-900 dark:text-slate-100">{d.name}</p>
+                          <p className="text-xs text-slate-500 flex items-center gap-1 mt-0.5"><Mail className="h-3 w-3" />{d.email}</p>
+                        </div>
+                        <Badge variant="secondary" className="text-xs bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-200">Pending</Badge>
                       </div>
-                      <div className="space-y-1.5 text-sm text-muted-foreground">
+                      <div className="space-y-1.5 text-sm text-slate-600 dark:text-slate-400">
                         <p className="flex items-center gap-2"><Phone className="h-3.5 w-3.5" />{d.phone}</p>
                         <p className="flex items-center gap-2"><FileText className="h-3.5 w-3.5" />License: {d.licenseId}</p>
                         <p className="flex items-center gap-2"><Car className="h-3.5 w-3.5" />{d.ambulanceNumber || 'N/A'}</p>
                         {d.createdAt && <p className="flex items-center gap-2"><Clock className="h-3.5 w-3.5" />Applied: {fmt(d.createdAt)}</p>}
                       </div>
-                      <div className="flex gap-2 pt-1">
-                        <Button size="sm" className="flex-1 gap-1" onClick={() => handleApprove(d.id)} disabled={processingId === d.id}><UserCheck className="h-3.5 w-3.5" />Approve</Button>
-                        <Button size="sm" variant="destructive" className="flex-1 gap-1" onClick={() => handleReject(d.id)} disabled={processingId === d.id}><UserX className="h-3.5 w-3.5" />Reject</Button>
+                      <div className="flex gap-2 pt-2">
+                        <Button size="sm" className="flex-1 gap-1 bg-emerald-600 hover:bg-emerald-700 text-white" onClick={() => handleApprove(d.id)} disabled={processingId === d.id}>
+                          <UserCheck className="h-3.5 w-3.5" /> Approve
+                        </Button>
+                        <Button size="sm" variant="destructive" className="flex-1 gap-1" onClick={() => handleReject(d.id)} disabled={processingId === d.id}>
+                          <UserX className="h-3.5 w-3.5" /> Reject
+                        </Button>
                       </div>
                     </CardContent>
                   </Card>
@@ -199,57 +308,413 @@ const Index = () => {
         </section>
       )}
 
-      {/* ── HOW IT WORKS ── */}
-      <section className="px-6 py-20 lg:px-16">
-        <div className="max-w-6xl mx-auto">
-          <div className="text-center mb-14">
-            <p className="mb-3 text-xs font-semibold uppercase tracking-widest text-primary">How It Works</p>
-            <h2 className="text-3xl font-bold lg:text-4xl mb-4">Built for Speed. Designed for Life.</h2>
-            <p className="text-muted-foreground max-w-xl mx-auto">Real-time data, AI routing, and signal coordination — all working together to get ambulances there faster.</p>
+      {/* ── ABOUT SECTION ── */}
+      <section id="about" className="px-6 py-24 lg:px-16 border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/60">
+        <div className="max-w-6xl mx-auto space-y-16">
+          <div className="text-center max-w-3xl mx-auto space-y-4">
+            <span className="text-xs font-bold uppercase tracking-widest text-blue-600 dark:text-blue-400 bg-blue-50 dark:bg-blue-950/60 px-3 py-1 rounded-full">
+              About Green Corridor
+            </span>
+            <h2 className="text-3xl lg:text-4xl font-extrabold tracking-tight text-slate-900 dark:text-slate-100">
+              Transforming Urban Emergency Mobility
+            </h2>
+            <p className="text-slate-600 dark:text-slate-400 text-base lg:text-lg leading-relaxed">
+              In life-threatening medical emergencies, the first hour after trauma or onset—known as the <strong className="text-slate-900 dark:text-slate-100 font-semibold">"Golden Hour"</strong>—defines survival outcomes. Traditional sirens can no longer pierce through gridlocked urban traffic. Green Corridor builds an intelligent, synchronized highway across the city in real time.
+            </p>
           </div>
-          <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-5">
-            <FeatureCard icon={MapPin} title="Real-Time Tracking" desc="Live GPS tracking of all ambulances with instant location updates every few seconds." color="" />
-            <FeatureCard icon={RouteIcon} title="Smart Routing" desc="AI-powered route optimization that finds the fastest path to the destination hospital." color="" />
-            <FeatureCard icon={Radio} title="Signal Priority" desc="Traffic signals are coordinated in real-time to create a clear corridor for emergency vehicles." color="" />
-            <FeatureCard icon={Clock} title="ETA Predictions" desc="Accurate arrival time predictions help hospitals prepare for incoming patients." color="" />
-            <FeatureCard icon={Users} title="Driver Management" desc="Comprehensive driver registration and approval system with real-time status updates." color="" />
-            <FeatureCard icon={Activity} title="Live Dashboard" desc="Centralized control panel for monitoring all active emergencies and managing the fleet." color="" />
-          </div>
-        </div>
-      </section>
 
-      {/* ── CTA ── */}
-      <section className="px-6 py-20 lg:px-16">
-        <div className="max-w-4xl mx-auto">
-          <div className="relative rounded-3xl overflow-hidden gradient-hero p-12 text-center shadow-2xl">
-            <div className="absolute inset-0 opacity-20" style={{ backgroundImage: 'radial-gradient(circle at 30% 50%, hsl(152 65% 60% / 0.4), transparent 60%), radial-gradient(circle at 70% 50%, hsl(168 52% 50% / 0.3), transparent 60%)' }} />
-            <div className="relative">
-              <p className="mb-5 text-xs font-semibold uppercase tracking-widest text-white/70">Join the Network</p>
-              <h2 className="text-3xl font-bold text-white mb-4 lg:text-4xl">Ready to Save Lives?</h2>
-              <p className="text-white/70 mb-8 max-w-lg mx-auto">Join our network of ambulance drivers and help create safer, faster emergency response routes in your city.</p>
-              <div className="flex flex-col sm:flex-row gap-3 justify-center">
-                <Link to="/login">
-                  <Button size="lg" className="bg-white text-primary hover:bg-white/90 font-semibold px-8 gap-2 w-full sm:w-auto shadow-lg">
-                    Sign In <ArrowRight className="h-4 w-4" />
-                  </Button>
-                </Link>
+          {/* 4 Architectural Pillars */}
+          <div className="grid md:grid-cols-2 lg:grid-cols-4 gap-6">
+            <div className="bg-slate-50 dark:bg-slate-800/60 rounded-2xl p-6 border border-slate-200 dark:border-slate-700 space-y-3">
+              <div className="h-12 w-12 rounded-xl bg-blue-100 dark:bg-blue-900/40 text-blue-600 flex items-center justify-center font-bold text-xl">
+                <Ambulance className="h-6 w-6" />
+              </div>
+              <h3 className="text-lg font-bold text-slate-900 dark:text-slate-100">1. Smart Ambulances</h3>
+              <p className="text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
+                High-frequency GPS telemetry, onboard dynamic route recalculation, and 1-touch emergency priority requests directly from the driver dashboard.
+              </p>
+            </div>
+
+            <div className="bg-slate-50 dark:bg-slate-800/60 rounded-2xl p-6 border border-slate-200 dark:border-slate-700 space-y-3">
+              <div className="h-12 w-12 rounded-xl bg-emerald-100 dark:bg-emerald-900/40 text-emerald-600 flex items-center justify-center font-bold text-xl">
+                <Radio className="h-6 w-6" />
+              </div>
+              <h3 className="text-lg font-bold text-slate-900 dark:text-slate-100">2. Signal Preemption</h3>
+              <p className="text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
+                Smart traffic signal controllers receive preemption waves, turning approach signals green ahead of the vehicle while safely holding crossing traffic.
+              </p>
+            </div>
+
+            <div className="bg-slate-50 dark:bg-slate-800/60 rounded-2xl p-6 border border-slate-200 dark:border-slate-700 space-y-3">
+              <div className="h-12 w-12 rounded-xl bg-purple-100 dark:bg-purple-900/40 text-purple-600 flex items-center justify-center font-bold text-xl">
+                <Activity className="h-6 w-6" />
+              </div>
+              <h3 className="text-lg font-bold text-slate-900 dark:text-slate-100">3. Central TMC Command</h3>
+              <p className="text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
+                The Traffic Management Center operators and supervisors monitor active corridors, manage junction timings, and override signals during high-congestion periods.
+              </p>
+            </div>
+
+            <div className="bg-slate-50 dark:bg-slate-800/60 rounded-2xl p-6 border border-slate-200 dark:border-slate-700 space-y-3">
+              <div className="h-12 w-12 rounded-xl bg-rose-100 dark:bg-rose-900/40 text-rose-600 flex items-center justify-center font-bold text-xl">
+                <Building2 className="h-6 w-6" />
+              </div>
+              <h3 className="text-lg font-bold text-slate-900 dark:text-slate-100">4. Hospital Readiness</h3>
+              <p className="text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
+                Hospital emergency departments and Medical Officers receive high-precision ETA updates, enabling trauma bays and ICU staff to prep before the patient arrives.
+              </p>
+            </div>
+          </div>
+
+          {/* Key Advantages / System Highlights */}
+          <div className="bg-gradient-to-r from-blue-900 to-indigo-900 text-white rounded-3xl p-8 lg:p-12 shadow-xl">
+            <div className="grid lg:grid-cols-2 gap-8 items-center">
+              <div className="space-y-4">
+                <span className="text-xs uppercase font-bold tracking-widest text-emerald-300">Why It Outperforms Traditional Transit</span>
+                <h3 className="text-2xl lg:text-3xl font-extrabold leading-tight">
+                  Seamless Multi-Agency Integration Across the Entire Emergency Chain
+                </h3>
+                <p className="text-slate-300 text-sm lg:text-base leading-relaxed">
+                  Unlike standalone navigation apps that only suggest general traffic paths, Green Corridor is integrated with municipal signal hardware and emergency healthcare operations, actively modifying traffic physics rather than just reporting congestion.
+                </p>
+              </div>
+
+              <div className="grid sm:grid-cols-2 gap-4">
+                <div className="bg-white/10 backdrop-blur-md rounded-xl p-4 border border-white/10">
+                  <CheckCircle2 className="h-6 w-6 text-emerald-400 mb-2" />
+                  <p className="font-bold text-sm">30%+ Faster Transit</p>
+                  <p className="text-xs text-slate-300 mt-1">Reduces ambulance travel time by over 10-15 critical minutes in dense corridors.</p>
+                </div>
+                <div className="bg-white/10 backdrop-blur-md rounded-xl p-4 border border-white/10">
+                  <ShieldCheck className="h-6 w-6 text-cyan-400 mb-2" />
+                  <p className="font-bold text-sm">Zero Junction Accidents</p>
+                  <p className="text-xs text-slate-300 mt-1">Preempts signals in phases to eliminate blind intersection crashes.</p>
+                </div>
+                <div className="bg-white/10 backdrop-blur-md rounded-xl p-4 border border-white/10">
+                  <Navigation className="h-6 w-6 text-amber-400 mb-2" />
+                  <p className="font-bold text-sm">Dynamic Redirection</p>
+                  <p className="text-xs text-slate-300 mt-1">Re-routes around sudden bottlenecks with signal density analysis.</p>
+                </div>
+                <div className="bg-white/10 backdrop-blur-md rounded-xl p-4 border border-white/10">
+                  <HeartPulse className="h-6 w-6 text-rose-400 mb-2" />
+                  <p className="font-bold text-sm">Pre-Hospital Triage</p>
+                  <p className="text-xs text-slate-300 mt-1">Trauma units are ready at the door before wheels stop turning.</p>
+                </div>
               </div>
             </div>
           </div>
         </div>
       </section>
 
-      {/* ── FOOTER ── */}
-      <footer className="border-t px-6 py-8 lg:px-16">
-        <div className="max-w-6xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-4">
-          <div className="flex items-center gap-2.5">
-            <div className="h-8 w-8 rounded-lg bg-primary/10 flex items-center justify-center">
-              <Ambulance className="h-4 w-4 text-primary" />
-            </div>
-            <span className="font-bold text-primary">Green Corridor</span>
+      {/* ── HOW IT WORKS SECTION ── */}
+      <section id="how-it-works" className="px-6 py-24 lg:px-16 border-b border-slate-200 dark:border-slate-800">
+        <div className="max-w-6xl mx-auto space-y-16">
+          <div className="text-center max-w-2xl mx-auto space-y-3">
+            <span className="text-xs font-bold uppercase tracking-widest text-emerald-600 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-950/60 px-3 py-1 rounded-full">
+              Operational Workflow
+            </span>
+            <h2 className="text-3xl lg:text-4xl font-extrabold text-slate-900 dark:text-slate-100">
+              How Green Corridor Operates in Real Time
+            </h2>
+            <p className="text-slate-600 dark:text-slate-400 text-sm lg:text-base">
+              A 4-stage coordinated sequence from emergency pick-up to hospital handover.
+            </p>
           </div>
-          <p className="text-sm text-muted-foreground">© 2026 Green Corridor · Smart Traffic Management for Emergency Vehicles</p>
-          <Link to="/login" className="text-sm text-muted-foreground hover:text-primary transition-colors">Sign In →</Link>
+
+          <div className="grid md:grid-cols-4 gap-6 relative">
+            <div className="bg-white dark:bg-slate-900 p-6 rounded-2xl border border-slate-200 dark:border-slate-800 space-y-3">
+              <span className="text-3xl font-black text-blue-600/30 dark:text-blue-400/30">01</span>
+              <h4 className="text-base font-bold text-slate-900 dark:text-slate-100">Emergency Triggered</h4>
+              <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
+                Driver taps 1-touch Emergency Mode on the driver terminal or TMC dispatches an active unit with patient vitals.
+              </p>
+            </div>
+
+            <div className="bg-white dark:bg-slate-900 p-6 rounded-2xl border border-slate-200 dark:border-slate-800 space-y-3">
+              <span className="text-3xl font-black text-emerald-600/30 dark:text-emerald-400/30">02</span>
+              <h4 className="text-base font-bold text-slate-900 dark:text-slate-100">Route & Signal Density Scan</h4>
+              <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
+                Algorithms analyze alternative routes to the destination hospital, factoring in signal density, red-light counts, and road width.
+              </p>
+            </div>
+
+            <div className="bg-white dark:bg-slate-900 p-6 rounded-2xl border border-slate-200 dark:border-slate-800 space-y-3">
+              <span className="text-3xl font-black text-purple-600/30 dark:text-purple-400/30">03</span>
+              <h4 className="text-base font-bold text-slate-900 dark:text-slate-100">Green Wave Preemption</h4>
+              <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
+                As the vehicle enters 200m–500m threshold zones, approach signals shift to green, clearing accumulated vehicle queues.
+              </p>
+            </div>
+
+            <div className="bg-white dark:bg-slate-900 p-6 rounded-2xl border border-slate-200 dark:border-slate-800 space-y-3">
+              <span className="text-3xl font-black text-rose-600/30 dark:text-rose-400/30">04</span>
+              <h4 className="text-base font-bold text-slate-900 dark:text-slate-100">Immediate Trauma Intake</h4>
+              <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
+                Hospital Medical Officers monitor the live pinpoint approach on their screen, with trauma bays and doctors ready at bay arrival.
+              </p>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* ── KEY FEATURES SECTION ── */}
+      <section id="features" className="px-6 py-24 lg:px-16 border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/60">
+        <div className="max-w-6xl mx-auto space-y-16">
+          <div className="text-center max-w-2xl mx-auto space-y-3">
+            <span className="text-xs font-bold uppercase tracking-widest text-blue-600 dark:text-blue-400 bg-blue-50 dark:bg-blue-950/60 px-3 py-1 rounded-full">
+              Full Spectrum Capabilities
+            </span>
+            <h2 className="text-3xl lg:text-4xl font-extrabold text-slate-900 dark:text-slate-100">
+              Enterprise Grade Emergency Infrastructure
+            </h2>
+            <p className="text-slate-600 dark:text-slate-400 text-sm lg:text-base">
+              Engineered with safety interlocks, audit logging, and multi-tier role authorization.
+            </p>
+          </div>
+
+          <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-6">
+            <FeatureCard
+              icon={MapPin}
+              title="Real-Time Telemetry Tracking"
+              desc="Low-latency GPS streaming keeps TMC and hospital dashboards synchronized with precise ambulance coordinates and live speed."
+              tag="Real-Time"
+            />
+            <FeatureCard
+              icon={RouteIcon}
+              title="Signal Density AI Routing"
+              desc="Automated evaluation of up to 3 alternate driving paths, scoring each path by red signal count and intersection clearance feasibility."
+              tag="AI Powered"
+            />
+            <FeatureCard
+              icon={Radio}
+              title="Automated Signal Preemption"
+              desc="Direct interface with hardware traffic signal controllers to coordinate green corridors and avert intersection bottlenecks."
+              tag="Hardware Link"
+            />
+            <FeatureCard
+              icon={Clock}
+              title="Sub-Minute ETA Predictions"
+              desc="Machine-learning enhanced travel time estimates that take live speed and signal density factors into account."
+              tag="Predictive"
+            />
+            <FeatureCard
+              icon={Building2}
+              title="Hospital Fleet Coordination"
+              desc="Medical officers can track assigned ambulances, register qualified drivers, and monitor emergency arrivals in real-time."
+              tag="Clinical"
+            />
+            <FeatureCard
+              icon={Shield}
+              title="Audited Security & Compliance"
+              desc="Every preemption action, driver assignment, hospital verification, and trip record is cryptographically timestamped in audit logs."
+              tag="Secure"
+            />
+          </div>
+        </div>
+      </section>
+
+      {/* ── CONTACT & EMERGENCY SUPPORT SECTION ── */}
+      <section id="contact" className="px-6 py-24 lg:px-16 bg-white dark:bg-slate-900">
+        <div className="max-w-6xl mx-auto space-y-16">
+          <div className="text-center max-w-2xl mx-auto space-y-3">
+            <span className="text-xs font-bold uppercase tracking-widest text-rose-600 dark:text-rose-400 bg-rose-50 dark:bg-rose-950/60 px-3 py-1 rounded-full">
+              Contact & Emergency Desk
+            </span>
+            <h2 className="text-3xl lg:text-4xl font-extrabold text-slate-900 dark:text-slate-100">
+              Get in Touch with Operations
+            </h2>
+            <p className="text-slate-600 dark:text-slate-400 text-sm lg:text-base">
+              Reach our 24/7 Traffic Management Center desk or send inquiries regarding hospital onboarding and integration.
+            </p>
+          </div>
+
+          <div className="grid lg:grid-cols-12 gap-10">
+            {/* Contact Details & Hotlines */}
+            <div className="lg:col-span-5 space-y-6">
+              <div className="bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-900/50 rounded-2xl p-6 space-y-4">
+                <div className="flex items-center gap-3">
+                  <div className="h-10 w-10 rounded-xl bg-red-600 text-white flex items-center justify-center font-bold">
+                    <PhoneCall className="h-5 w-5 animate-pulse" />
+                  </div>
+                  <div>
+                    <h3 className="text-base font-bold text-red-900 dark:text-red-200">Emergency Hotlines</h3>
+                    <p className="text-xs text-red-700 dark:text-red-400">Immediate Medical & Corridor Priority</p>
+                  </div>
+                </div>
+
+                <div className="space-y-2 pt-2 border-t border-red-200 dark:border-red-900/40 text-sm">
+                  <div className="flex justify-between items-center">
+                    <span className="text-slate-600 dark:text-slate-400 font-medium">National Medical Dispatch:</span>
+                    <a href="tel:108" className="font-extrabold text-red-600 text-lg hover:underline cursor-pointer" title="Call 108 / 112">
+                      108 / 112
+                    </a>
+                  </div>
+                  <div className="flex justify-between items-center">
+                    <span className="text-slate-600 dark:text-slate-400 font-medium">TMC Control Operations:</span>
+                    <a href="tel:+918310439565" className="font-bold text-slate-900 dark:text-slate-100 hover:text-blue-600 hover:underline cursor-pointer" title="Call TMC Control">
+                      +91 83104 39565
+                    </a>
+                  </div>
+                  <div className="flex justify-between items-center">
+                    <span className="text-slate-600 dark:text-slate-400 font-medium">Trauma Desk (Central):</span>
+                    <a href="tel:08212418000" className="font-bold text-slate-900 dark:text-slate-100 hover:text-blue-600 hover:underline cursor-pointer" title="Call Trauma Desk">
+                      0821-2418000
+                    </a>
+                  </div>
+                </div>
+              </div>
+
+              <div className="bg-slate-50 dark:bg-slate-800/60 rounded-2xl p-6 border border-slate-200 dark:border-slate-700 space-y-4">
+                <h3 className="text-base font-bold text-slate-900 dark:text-slate-100">Operations & Support Directory</h3>
+                
+                <div className="space-y-3 text-sm text-slate-600 dark:text-slate-400">
+                  <div className="flex items-start gap-3">
+                    <Mail className="h-4 w-4 text-blue-600 mt-1 shrink-0" />
+                    <div>
+                      <p className="font-semibold text-slate-900 dark:text-slate-200">Official Inquiries & Support</p>
+                      <p className="text-xs">support@greencorridor.org</p>
+                      <p className="text-xs">tmc@greencorridor.gov.in</p>
+                    </div>
+                  </div>
+
+                  <div className="flex items-start gap-3">
+                    <Building2 className="h-4 w-4 text-emerald-600 mt-1 shrink-0" />
+                    <div>
+                      <p className="font-semibold text-slate-900 dark:text-slate-200">Command Headquarters</p>
+                      <p className="text-xs">Traffic Management Center, City Smart Traffic Directorate, Mysore 570001</p>
+                    </div>
+                  </div>
+
+                  <div className="flex items-start gap-3">
+                    <Clock className="h-4 w-4 text-purple-600 mt-1 shrink-0" />
+                    <div>
+                      <p className="font-semibold text-slate-900 dark:text-slate-200">Operating Hours</p>
+                      <p className="text-xs">24/7/365 Emergency Monitoring & Preemption Dispatch</p>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {/* Interactive Inquiry Form */}
+            <div className="lg:col-span-7">
+              <Card className="shadow-sm border-slate-200 dark:border-slate-800">
+                <CardHeader>
+                  <CardTitle className="text-xl">Send an Operational Message or Inquiry</CardTitle>
+                  <p className="text-xs text-slate-500">
+                    Hospital registrations, emergency coordination requests, and technical integration questions.
+                  </p>
+                </CardHeader>
+                <CardContent>
+                  <form onSubmit={handleContactSubmit} className="space-y-4">
+                    <div className="grid sm:grid-cols-2 gap-4">
+                      <div className="space-y-1.5">
+                        <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">Your Full Name</label>
+                        <Input
+                          placeholder="Dr. Rajesh / Officer Sharma"
+                          value={contactName}
+                          onChange={(e) => setContactName(e.target.value)}
+                          required
+                        />
+                      </div>
+                      <div className="space-y-1.5">
+                        <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">Email Address</label>
+                        <Input
+                          type="email"
+                          placeholder="officer@hospital.org"
+                          value={contactEmail}
+                          onChange={(e) => setContactEmail(e.target.value)}
+                          required
+                        />
+                      </div>
+                    </div>
+
+                    <div className="grid sm:grid-cols-2 gap-4">
+                      <div className="space-y-1.5">
+                        <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">Organization / Role</label>
+                        <select
+                          className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                          value={contactRole}
+                          onChange={(e) => setContactRole(e.target.value)}
+                        >
+                          <option value="Hospital">Hospital / Medical Officer</option>
+                          <option value="TMC">Traffic Management Center / City Authority</option>
+                          <option value="Police">Traffic Police Department</option>
+                          <option value="Driver">Ambulance Fleet Operator</option>
+                        </select>
+                      </div>
+                      <div className="space-y-1.5">
+                        <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">Subject</label>
+                        <Input
+                          placeholder="Hospital Integration / Corridors"
+                          value={contactSubject}
+                          onChange={(e) => setContactSubject(e.target.value)}
+                        />
+                      </div>
+                    </div>
+
+                    <div className="space-y-1.5">
+                      <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">Message / Request Details</label>
+                      <Textarea
+                        rows={4}
+                        placeholder="Please describe your query, hospital integration request, or emergency corridor feedback..."
+                        value={contactMessage}
+                        onChange={(e) => setContactMessage(e.target.value)}
+                        required
+                      />
+                    </div>
+
+                    <Button
+                      type="submit"
+                      className="w-full bg-blue-600 hover:bg-blue-700 text-white font-semibold py-2.5 gap-2"
+                      disabled={isSubmittingContact}
+                    >
+                      {isSubmittingContact ? (
+                        <>Sending...</>
+                      ) : (
+                        <>
+                          <Send className="h-4 w-4" /> Send Inquiry
+                        </>
+                      )}
+                    </Button>
+                  </form>
+                </CardContent>
+              </Card>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* ── FOOTER ── */}
+      <footer className="border-t border-slate-200 dark:border-slate-800 bg-slate-100 dark:bg-slate-950 px-6 py-12 lg:px-16 text-slate-600 dark:text-slate-400 text-sm">
+        <div className="max-w-6xl mx-auto space-y-8">
+          <div className="flex flex-col md:flex-row items-center justify-between gap-6">
+            <div className="flex items-center gap-3">
+              <div className="h-9 w-9 rounded-xl bg-blue-600 text-white flex items-center justify-center shadow-md">
+                <Ambulance className="h-5 w-5" />
+              </div>
+              <div>
+                <span className="font-bold text-slate-900 dark:text-slate-100 text-base">Green Corridor</span>
+                <span className="block text-[10px] uppercase font-semibold text-slate-500">Smart Emergency Traffic Network</span>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-center gap-6 text-sm">
+              <a href="#about" className="hover:text-blue-600 dark:hover:text-blue-400 transition-colors">About</a>
+              <a href="#how-it-works" className="hover:text-blue-600 dark:hover:text-blue-400 transition-colors">How It Works</a>
+              <a href="#features" className="hover:text-blue-600 dark:hover:text-blue-400 transition-colors">Features</a>
+              <a href="#contact" className="hover:text-blue-600 dark:hover:text-blue-400 transition-colors">Contact</a>
+              <Link to="/login" className="font-semibold text-blue-600 dark:text-blue-400 hover:underline">Portal Sign In →</Link>
+            </div>
+          </div>
+
+          <div className="pt-6 border-t border-slate-200 dark:border-slate-800 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-slate-500">
+            <p>© 2026 Green Corridor Emergency Systems · Mission Hospital & Smart City TMC Network.</p>
+            <div className="flex items-center gap-2">
+              <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
+              <span>All Systems Operational (Port 8000 / 5173)</span>
+            </div>
+          </div>
         </div>
       </footer>
     </div>

@@ -18,6 +18,7 @@ PUBLIC_ROUTES = [
     "/api/auth/me",
     "/api/hospitals/register",
     "/api/notification/stream",
+    "/api/problem-statements",
 ]
 
 

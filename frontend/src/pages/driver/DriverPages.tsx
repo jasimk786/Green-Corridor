@@ -136,12 +136,12 @@ async function fetchSignalsNear(lat: number, lng: number): Promise<NearbySignal[
 
     // Add signals from junctions
     junctionsData.forEach((j) => {
-      Object.entries(j.approaches || {}).forEach(([key, appr]) => {
+      Object.entries(j.approaches || {}).forEach(([key, appr]: [string, any]) => {
         const aLat = Number(appr.latitude);
         const aLng = Number(appr.longitude);
         if (Number.isFinite(aLat) && Number.isFinite(aLng)) {
           items.push({
-            id: `${j._id || j.id || j.junction_id}-${key}`,
+            id: `${(j as any)._id || j.id || j.junction_id}-${key}`,
             name: `${j.name || j.junction_id} (${key})`,
             latitude: aLat,
             longitude: aLng,
