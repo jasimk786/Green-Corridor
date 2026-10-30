@@ -19,6 +19,8 @@ PUBLIC_ROUTES = [
     "/api/hospitals/register",
     "/api/notification/stream",
     "/api/problem-statements",
+    "/api/emergency/ambulance/update",
+    "/api/trip/hardware-button",
 ]
 
 

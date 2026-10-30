@@ -10,6 +10,7 @@ from app.operations_routes import router as operations_router
 from app.mo_routes import router as mo_router
 from app.middleware.auth_middleware import JWTAuthMiddleware
 from app.database.mongodb import db
+from datetime import datetime
 import os
 import logging
 
@@ -118,3 +119,71 @@ async def get_devices(request: Request):
         return [doc_to_dict(d) for d in docs]
     except Exception:
         return []
+
+
+@app.post("/api/emergency/ambulance/update", tags=["Hardware"])
+async def ambulance_hardware_update(payload: dict):
+    """
+    Direct endpoint for ESP32 ambulance transmitter unit.
+    Accepts telemetry/emergency states from hardware and updates active trip and device inventory.
+    """
+    device_id = str(payload.get("id") or "ESP32-AMB-001")
+    is_emergency = bool(payload.get("emergency", False))
+    lat = payload.get("lat")
+    lon = payload.get("lon")
+    now_iso = datetime.utcnow().isoformat()
+
+    # 1. Update/Upsert device in db.devices so it shows in Admin Devices
+    await db.devices.update_one(
+        {"deviceId": device_id},
+        {
+            "$set": {
+                "deviceId": device_id,
+                "type": "Ambulance Transmitter (ESP32)",
+                "status": "online",
+                "emergencyMode": is_emergency,
+                "lastCommunication": now_iso,
+                "latitude": lat,
+                "longitude": lon,
+                "speed": payload.get("speed", 0.0),
+                "heading": payload.get("heading", 0),
+                "ip": payload.get("ip"),
+            }
+        },
+        upsert=True,
+    )
+
+    # 2. If an active trip exists, link and update it!
+    active_trip = await db.trips.find_one({"status": "ACTIVE"})
+    if active_trip:
+        update_fields = {
+            "lastLocationUpdate": now_iso,
+            "hardwareDeviceId": device_id,
+        }
+        if lat is not None and lon is not None:
+            update_fields["currentLocation"] = {"latitude": lat, "longitude": lon}
+            update_fields["latitude"] = lat
+            update_fields["longitude"] = lon
+
+            # Record location history
+            await db.trip_locations.insert_one({
+                "tripId": str(active_trip["_id"]),
+                "latitude": lat,
+                "longitude": lon,
+                "timestamp": int(datetime.utcnow().timestamp() * 1000),
+                "source": "esp32-hardware",
+            })
+
+        if is_emergency:
+            update_fields["emergencyActive"] = True
+            update_fields["emergencyLastAlertAt"] = now_iso
+            update_fields["emergencyLastReason"] = "ESP32 physical button / emergency mode"
+
+        await db.trips.update_one({"_id": active_trip["_id"]}, {"$set": update_fields})
+
+    return {
+        "status": "success",
+        "emergency": is_emergency,
+        "recordedAt": now_iso,
+        "activeTripLinked": active_trip is not None,
+    }
