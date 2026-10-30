@@ -312,7 +312,8 @@ async def start_trip(payload: TripStartPayload, request: Request):
             "switchEvents": [],
         },
         "ambulanceNumber": payload.ambulanceNumber or "UNKNOWN",
-        "driverId": payload.driverId,
+        "driverId": str(driver.get("_id", user_id)) if driver else str(user_id),
+        "driverCode": str(payload.driverId or (driver.get("driverId") if driver else "")),
         "driverName": payload.driverName or "Unknown Driver",
         "status": "ACTIVE",
         "startedAt": datetime.utcnow(),
@@ -324,6 +325,7 @@ async def start_trip(payload: TripStartPayload, request: Request):
 
 
 @router.post("/location-update", summary="Update Location")
+@router.post("/location", summary="Update Location (alias)")
 async def location_update(payload: LocationUpdatePayload, request: Request):
     user_id, role = _require_driver_or_admin(request)
     GEOFENCE_AUTO_END_KM = 0.12
@@ -335,7 +337,12 @@ async def location_update(payload: LocationUpdatePayload, request: Request):
         
     query = {"_id": trip_oid, "status": "ACTIVE"}
     if role == "driver":
-        query["driverId"] = str(user_id)
+        drv_doc = await db.drivers.find_one({"_id": ObjectId(user_id)}) if ObjectId.is_valid(str(user_id)) else None
+        d_code = drv_doc.get("driverId") if drv_doc else None
+        or_clauses = [{"driverId": str(user_id)}]
+        if d_code:
+            or_clauses.extend([{"driverId": d_code}, {"driverCode": d_code}])
+        query["$or"] = or_clauses
 
     active_trip = await db.trips.find_one(query)
 
@@ -421,7 +428,12 @@ async def end_trip(payload: TripEndPayload, request: Request):
 
     query = {"_id": oid, "status": "ACTIVE"}
     if role == "driver":
-        query["driverId"] = str(user_id)
+        drv_doc = await db.drivers.find_one({"_id": ObjectId(user_id)}) if ObjectId.is_valid(str(user_id)) else None
+        d_code = drv_doc.get("driverId") if drv_doc else None
+        or_clauses = [{"driverId": str(user_id)}]
+        if d_code:
+            or_clauses.extend([{"driverId": d_code}, {"driverCode": d_code}])
+        query["$or"] = or_clauses
 
     res = await db.trips.update_one(
         query,
