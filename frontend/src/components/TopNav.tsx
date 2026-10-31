@@ -1,32 +1,12 @@
 import React, { useState } from 'react';
 import { Link, useNavigate, useLocation } from 'react-router-dom';
 import { Button } from '@/components/ui/button';
-import { Ambulance, LogOut, LayoutDashboard, ArrowRight, Menu, PhoneCall, Sparkles, X, Info, Activity, HelpCircle, Mail } from 'lucide-react';
-import { useAuth } from '@/contexts/AuthContext';
-import { NotificationBell } from '@/lib/notificationBell';
-
-const dashboardPath: Record<string, string> = {
-  admin: '/admin',
-  driver: '/driver',
-  tmc: '/tmc',
-  'tmc-operator': '/tmc',
-  'tmc-supervisor': '/tmc',
-  'medical-officer': '/medical-officer',
-};
+import { Ambulance, ArrowRight, Menu, PhoneCall, Sparkles, X, Info, Activity, Mail } from 'lucide-react';
 
 const TopNav: React.FC = () => {
-  const { user, isAuthenticated, logout } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
-
-  const handleLogout = () => {
-    logout();
-    navigate('/');
-    setMobileMenuOpen(false);
-  };
-
-  const path = user ? (dashboardPath[user.role] ?? '/') : null;
 
   const handleNavClick = (e: React.MouseEvent<HTMLAnchorElement>, hash: string) => {
     e.preventDefault();
@@ -103,31 +83,11 @@ const TopNav: React.FC = () => {
             <span>Emergency 108</span>
           </a>
 
-          {isAuthenticated && path && (
-            <Link to={path}>
-              <Button variant="ghost" size="sm" className="gap-2 text-slate-700 dark:text-slate-200 hover:text-blue-600 dark:hover:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-900/20 transition-colors">
-                <LayoutDashboard className="h-4 w-4" />
-                <span className="hidden sm:inline font-medium">Dashboard</span>
-              </Button>
-            </Link>
-          )}
-
-          {!isAuthenticated ? (
-            <Link to="/login">
-              <Button size="sm" className="gap-2 font-semibold shadow-sm hover:shadow-md transition-all bg-blue-600 hover:bg-blue-700 text-white">
-                Sign In <ArrowRight className="h-4 w-4" />
-              </Button>
-            </Link>
-          ) : (
-            <div className="flex items-center gap-1 sm:gap-2 pl-2 border-l border-slate-200 dark:border-slate-800">
-              {user && <NotificationBell userRole={user.role} userId={user.id} />}
-              
-              <Button variant="ghost" size="sm" onClick={handleLogout} className="gap-2 text-slate-500 hover:text-red-600 dark:hover:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/30 transition-colors">
-                <LogOut className="h-4 w-4" />
-                <span className="hidden sm:inline font-medium">Logout</span>
-              </Button>
-            </div>
-          )}
+          <Link to="/login">
+            <Button size="sm" className="gap-2 font-semibold shadow-sm hover:shadow-md transition-all bg-blue-600 hover:bg-blue-700 text-white">
+              Sign In <ArrowRight className="h-4 w-4" />
+            </Button>
+          </Link>
 
           {/* Mobile Menu Toggle Button */}
           <Button
