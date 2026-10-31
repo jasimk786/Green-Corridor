@@ -4,7 +4,7 @@ import { AlertTriangle, Building2, CheckCircle2, Clock, History, Loader2, Naviga
 import { MapContainer, Marker, Polyline, Popup, TileLayer, useMap } from 'react-leaflet';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
-import { tripApi, tmcApi } from '@/services/api';
+import { tripApi, tmcApi, mapApi } from '@/services/api';
 import { junctionApi } from '@/services/junctionService';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -77,31 +77,59 @@ function getFallbackHospitals(lat: number, lng: number): NearbyHosp[] {
 }
 
 async function fetchHospitalsNear(lat: number, lng: number): Promise<NearbyHosp[]> {
-  const q = `[out:json][timeout:25];(node["amenity"="hospital"](around:10000,${lat},${lng});way["amenity"="hospital"](around:10000,${lat},${lng}););out center;`;
-  let d: any = null;
-  
+  // 1. FAST PATH: Instant query to internal database
   try {
-    const r = await fetch('https://overpass-api.de/api/interpreter', { method: 'POST', body: `data=${encodeURIComponent(q)}` });
-    if (!r.ok) throw new Error("Primary API failed");
-    d = await r.json();
-  } catch (e) {
-    try {
-      const r = await fetch('https://overpass.kumi.systems/api/interpreter', { method: 'POST', body: `data=${encodeURIComponent(q)}` });
-      if (!r.ok) throw new Error("Secondary API failed");
-      d = await r.json();
-    } catch (e2) {
-      return getFallbackHospitals(lat, lng);
+    const backendHospitals = await mapApi.getNearbyHospitals(lat, lng);
+    if (Array.isArray(backendHospitals) && backendHospitals.length > 0) {
+      return backendHospitals.map((h: any) => ({
+        id: String(h.id || h._id || `hosp-${Math.random()}`),
+        name: h.name || 'Hospital',
+        address: h.address || 'Address unavailable',
+        latitude: Number(h.latitude),
+        longitude: Number(h.longitude),
+        distance: typeof h.distance === 'number' ? h.distance : haversineKm(lat, lng, Number(h.latitude), Number(h.longitude)),
+      })).sort((a, b) => a.distance - b.distance);
     }
+  } catch (err) {
+    console.warn('Backend hospital fetch error in DriverPages:', err);
   }
 
-  const elements = d?.elements || [];
-  if (elements.length === 0) return getFallbackHospitals(lat, lng);
+  // 2. Fallback: Quick query with 2s strict timeout
+  try {
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 2000);
+    const q = `[out:json][timeout:2];(node["amenity"="hospital"](around:8000,${lat},${lng}););out center;`;
+    const r = await fetch('https://overpass-api.de/api/interpreter', {
+      method: 'POST',
+      body: `data=${encodeURIComponent(q)}`,
+      signal: controller.signal,
+    });
+    clearTimeout(timeoutId);
 
-  return elements.map((e: any) => {
-    const elat = e.lat ?? e.center?.lat; const elng = e.lon ?? e.center?.lon;
-    if (!elat || !elng) return null;
-    return { id: `h-${e.id}`, name: e.tags?.name || 'Hospital', address: e.tags?.['addr:street'] || 'Address unavailable', latitude: elat, longitude: elng, distance: haversineKm(lat, lng, elat, elng) };
-  }).filter((hospital: NearbyHosp | null): hospital is NearbyHosp => hospital !== null).sort((a: NearbyHosp, b: NearbyHosp) => a.distance - b.distance);
+    if (r.ok) {
+      const d = await r.json();
+      const elements = d?.elements || [];
+      if (elements.length > 0) {
+        return elements.map((e: any) => {
+          const elat = e.lat ?? e.center?.lat;
+          const elng = e.lon ?? e.center?.lon;
+          if (!elat || !elng) return null;
+          return {
+            id: `h-${e.id}`,
+            name: e.tags?.name || 'Hospital',
+            address: e.tags?.['addr:street'] || 'Address unavailable',
+            latitude: elat,
+            longitude: elng,
+            distance: haversineKm(lat, lng, elat, elng),
+          };
+        }).filter((hospital: NearbyHosp | null): hospital is NearbyHosp => hospital !== null).sort((a: NearbyHosp, b: NearbyHosp) => a.distance - b.distance);
+      }
+    }
+  } catch (_e) {
+    // Ignore timeout, use fallback hospitals
+  }
+
+  return getFallbackHospitals(lat, lng);
 }
 
 async function fetchSignalsNear(lat: number, lng: number): Promise<NearbySignal[]> {

@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useAuth } from '@/contexts/AuthContext';
-import { tripApi, driverApi } from '@/services/api';
+import { tripApi, driverApi, mapApi } from '@/services/api';
 import { junctionApi } from '@/services/junctionService';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
@@ -273,73 +273,63 @@ function getFallbackHospitals(lat: number, lng: number): NearbyHospital[] {
 }
 
 async function fetchNearbyHospitals(lat: number, lng: number): Promise<NearbyHospital[]> {
-	const query = `
-		[out:json][timeout:25];
-		(
-			node["amenity"="hospital"](around:10000,${lat},${lng});
-			way["amenity"="hospital"](around:10000,${lat},${lng});
-		);
-		out center;
-	`;
-
-	let data: any = null;
+	// 1. FAST PATH: Instant query to internal backend database (< 50ms)
 	try {
-		const response = await fetch('https://overpass-api.de/api/interpreter', {
-			method: 'POST',
-			headers: {
-				'Content-Type': 'application/x-www-form-urlencoded',
-			},
-			body: `data=${encodeURIComponent(query)}`,
-		});
-
-		if (!response.ok) {
-			throw new Error(`Overpass API error: ${response.status}`);
+		const backendHospitals = await mapApi.getNearbyHospitals(lat, lng);
+		if (Array.isArray(backendHospitals) && backendHospitals.length > 0) {
+			return backendHospitals.map((h: any) => ({
+				id: String(h.id || h._id || `hosp-${Math.random()}`),
+				name: h.name || 'Hospital',
+				address: h.address || 'Address not available',
+				latitude: Number(h.latitude),
+				longitude: Number(h.longitude),
+				distance: typeof h.distance === 'number' ? h.distance : calculateDistanceKm(lat, lng, Number(h.latitude), Number(h.longitude)),
+			})).sort((a, b) => a.distance - b.distance);
 		}
-		data = await response.json();
-	} catch (e) {
-		const response = await fetch('https://overpass.kumi.systems/api/interpreter', {
-			method: 'POST',
-			headers: {
-				'Content-Type': 'application/x-www-form-urlencoded',
-			},
-			body: `data=${encodeURIComponent(query)}`,
-		});
-
-		if (!response.ok) {
-			throw new Error(`Overpass secondary API error: ${response.status}`);
-		}
-		data = await response.json();
+	} catch (err) {
+		console.warn('Backend hospital fetch error, falling back:', err);
 	}
 
-	const elements: OverpassElement[] = Array.isArray(data?.elements) ? data.elements : [];
+	// 2. Fallback: Quick query with 2s strict timeout to prevent UI freezes
+	try {
+		const controller = new AbortController();
+		const timeoutId = setTimeout(() => controller.abort(), 2000);
+		const query = `[out:json][timeout:2];(node["amenity"="hospital"](around:8000,${lat},${lng}););out center;`;
+		const response = await fetch('https://overpass-api.de/api/interpreter', {
+			method: 'POST',
+			headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+			body: `data=${encodeURIComponent(query)}`,
+			signal: controller.signal,
+		});
+		clearTimeout(timeoutId);
 
-	const hospitals = elements
-		.map((element) => {
-			const latitude = element.lat ?? element.center?.lat;
-			const longitude = element.lon ?? element.center?.lon;
+		if (response.ok) {
+			const data = await response.json();
+			const elements: OverpassElement[] = Array.isArray(data?.elements) ? data.elements : [];
+			const hospitals = elements
+				.map((element) => {
+					const latitude = element.lat ?? element.center?.lat;
+					const longitude = element.lon ?? element.center?.lon;
+					if (latitude === undefined || longitude === undefined) return null;
+					return {
+						id: `hospital-${element.id}`,
+						name: element.tags?.name || 'Hospital',
+						address: element.tags?.['addr:street'] || 'Address not available',
+						latitude,
+						longitude,
+						distance: calculateDistanceKm(lat, lng, latitude, longitude),
+					} as NearbyHospital;
+				})
+				.filter((item): item is NearbyHospital => item !== null)
+				.sort((a, b) => a.distance - b.distance);
 
-			if (latitude === undefined || longitude === undefined) {
-				return null;
-			}
+			if (hospitals.length > 0) return hospitals;
+		}
+	} catch (_e) {
+		// Ignore timeout/abort, use fast local fallbacks immediately
+	}
 
-			const distance = calculateDistanceKm(lat, lng, latitude, longitude);
-			const street = element.tags?.['addr:street'] || 'Address not available';
-			const houseNumber = element.tags?.['addr:housenumber'] || '';
-			const address = `${street} ${houseNumber}`.trim();
-
-			return {
-				id: `hospital-${element.id}`,
-				name: element.tags?.name || 'Hospital',
-				address,
-				latitude,
-				longitude,
-				distance,
-			} as NearbyHospital;
-		})
-		.filter((item): item is NearbyHospital => item !== null)
-		.sort((a, b) => a.distance - b.distance);
-
-	return hospitals;
+	return getFallbackHospitals(lat, lng);
 }
 
 async function fetchNearbyTrafficSignals(lat: number, lng: number): Promise<TrafficSignal[]> {
@@ -1224,23 +1214,7 @@ const DriverDashboard: React.FC = () => {
 				}
 			`}</style>
 
-			<header className="flex h-16 items-center justify-between border-b border-slate-200 dark:border-slate-800 bg-white/80 dark:bg-slate-900/80 backdrop-blur-md px-6 shadow-sm sticky top-0 z-50">
-				<div className="flex items-center gap-3">
-					<div className="flex h-10 w-10 items-center justify-center rounded-lg bg-blue-600/10 text-blue-600 dark:text-blue-400">
-						<Ambulance className="h-5 w-5" />
-					</div>
-					<div>
-						<h1 className="text-lg font-bold text-slate-900 dark:text-slate-100 tracking-tight">Driver Dashboard</h1>
-						<p className="text-xs font-medium text-slate-500 dark:text-slate-400">{user?.name || 'Emergency Driver'}</p>
-					</div>
-				</div>
-
-				<Button variant="ghost" size="icon" className="text-slate-500 hover:text-red-500 hover:bg-red-50 dark:hover:bg-red-950/30 transition-colors" onClick={logout} aria-label="Logout">
-					<LogOut className="h-5 w-5" />
-				</Button>
-			</header>
-
-			<main className="mx-auto max-w-[1600px] p-4 sm:p-6 animate-in fade-in duration-500">
+			<div className="space-y-6 animate-in fade-in duration-300">
 				<Card className="overflow-hidden border-slate-200 dark:border-slate-800 shadow-lg">
 					<CardContent className="p-0 sm:p-6">
 						<div className="flex flex-col lg:flex-row gap-6">
@@ -1572,7 +1546,7 @@ const DriverDashboard: React.FC = () => {
 				</div>
 				</CardContent>
 			</Card>
-		</main>
+		</div>
 	</div>
 );
 };

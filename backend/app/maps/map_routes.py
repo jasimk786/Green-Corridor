@@ -18,7 +18,7 @@ def calculate_distance_km(lat1: float, lon1: float, lat2: float, lon2: float) ->
 @router.get("/nearby-hospitals")
 async def nearby_hospitals(latitude: float, longitude: float):
     """Return verified hospitals within proximity of the given location."""
-    docs = await db.hospitals.find({"status": "VERIFIED"}).to_list(length=50)
+    docs = await db.hospitals.find({"status": "VERIFIED"}).to_list(length=200)
     result = []
     for d in docs:
         item = doc_to_dict(d)
