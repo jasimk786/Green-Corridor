@@ -3,6 +3,7 @@ uvicorn[standard]
 motor
 pymongo
 dnspython
+certifi
 httpx
 python-jose[cryptography]
 passlib[bcrypt]
@@ -13,4 +14,3 @@ email-validator
 python-dotenv
 requests
 websockets
-

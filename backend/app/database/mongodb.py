@@ -6,5 +6,14 @@ load_dotenv()
 
 MONGO_URL = os.getenv("MONGO_URL") or os.getenv("MONGODB_URL", "mongodb://localhost:27017")
 
-client = AsyncIOMotorClient(MONGO_URL)
-db = client.green_corridor
+client_kwargs = {}
+if "mongodb+srv://" in MONGO_URL or "ssl=true" in MONGO_URL.lower():
+    try:
+        import certifi
+        client_kwargs["tlsCAFile"] = certifi.where()
+    except Exception:
+        pass
+
+client = AsyncIOMotorClient(MONGO_URL, **client_kwargs)
+db_name = os.getenv("DATABASE_NAME", "green_corridor")
+db = client.get_database(db_name)
