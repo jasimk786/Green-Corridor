@@ -50,7 +50,7 @@ app.add_middleware(JWTAuthMiddleware)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=origins,
-    allow_origin_regex=r"https?://([a-zA-Z0-9-]+\.)?(ngrok-free\.app|ngrok\.io)$",
+    allow_origin_regex=r"https?://([a-zA-Z0-9-]+\.)*(vercel\.app|onrender\.com|ngrok-free\.app|ngrok\.io|localhost)(:\d+)?$",
     allow_credentials=True,
     allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS", "PATCH"],
     allow_headers=["*"],

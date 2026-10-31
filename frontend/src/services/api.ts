@@ -18,7 +18,10 @@ import {
   ProblemStatementInput,
 } from '@/types';
 
-const configuredBaseUrl = (import.meta.env.VITE_API_BASE_URL || '').trim();
+let configuredBaseUrl = (import.meta.env.VITE_API_BASE_URL || '').trim();
+if (configuredBaseUrl && !configuredBaseUrl.endsWith('/api') && !configuredBaseUrl.endsWith('/api/')) {
+  configuredBaseUrl = `${configuredBaseUrl.replace(/\/+$/, '')}/api`;
+}
 const API_BASE_URL = configuredBaseUrl || '/api';
 
 const api: AxiosInstance = axios.create({
