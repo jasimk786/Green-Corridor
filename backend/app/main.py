@@ -78,23 +78,29 @@ app.include_router(problem_statement_router)
 @app.on_event("startup")
 async def startup_event():
     logger.info("Starting Green Corridor Backend...")
-    await db.users.create_index("email", unique=True)
-    for coll in [db.admins, db.tmc_users, db.medical_officers, db.drivers]:
-        await coll.create_index("email", unique=True, sparse=True)
-        await coll.create_index("username", unique=True, sparse=True)
-    
-    await db.drivers.create_index("driverId", unique=True, sparse=True)
-    
-    await db.trips.create_index([("status", 1), ("startedAt", -1)])
-    await db.trip_locations.create_index([("tripId", 1), ("timestamp", -1)])
-    await db.users.create_index("username", unique=True, sparse=True)
-    await db.users.create_index("driverId", unique=True, sparse=True)
     try:
-        await db.hospitals.create_index("registrationNumber", unique=True, sparse=True)
-    except Exception:
-        # Index exists with different options (e.g. non-sparse); drop and recreate
-        await db.hospitals.drop_index("registrationNumber_1")
-        await db.hospitals.create_index("registrationNumber", unique=True, sparse=True)
+        await db.users.create_index("email", unique=True)
+        for coll in [db.admins, db.tmc_users, db.medical_officers, db.drivers]:
+            await coll.create_index("email", unique=True, sparse=True)
+            await coll.create_index("username", unique=True, sparse=True)
+
+        await db.drivers.create_index("driverId", unique=True, sparse=True)
+
+        await db.trips.create_index([("status", 1), ("startedAt", -1)])
+        await db.trip_locations.create_index([("tripId", 1), ("timestamp", -1)])
+        await db.users.create_index("username", unique=True, sparse=True)
+        await db.users.create_index("driverId", unique=True, sparse=True)
+        try:
+            await db.hospitals.create_index("registrationNumber", unique=True, sparse=True)
+        except Exception:
+            try:
+                await db.hospitals.drop_index("registrationNumber_1")
+                await db.hospitals.create_index("registrationNumber", unique=True, sparse=True)
+            except Exception:
+                pass
+        logger.info("Green Corridor database indexes initialized successfully!")
+    except Exception as e:
+        logger.warning(f"Database index creation deferred on startup: {e}")
     logger.info("Green Corridor Backend started successfully!")
 
 

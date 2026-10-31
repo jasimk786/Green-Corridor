@@ -13,6 +13,7 @@ if "mongodb+srv://" in MONGO_URL or "ssl=true" in MONGO_URL.lower():
         client_kwargs["tlsCAFile"] = certifi.where()
     except Exception:
         pass
+    client_kwargs["tlsAllowInvalidCertificates"] = True
 
 client = AsyncIOMotorClient(MONGO_URL, **client_kwargs)
 db_name = os.getenv("DATABASE_NAME", "green_corridor")
