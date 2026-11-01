@@ -12,7 +12,7 @@ interface ProtectedRouteProps {
 const isTmcRole = (role: string) =>
   role === 'tmc' || role === 'tmc-operator' || role === 'tmc-supervisor';
 
-const getDashboardPath = (role: string): string => {
+export const getDashboardPath = (role: string): string => {
   if (role === 'admin') return '/admin';
   if (role === 'driver') return '/driver';
   if (role === 'medical-officer') return '/medical-officer';

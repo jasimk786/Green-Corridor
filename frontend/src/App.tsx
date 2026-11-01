@@ -3,8 +3,8 @@ import { Toaster as Sonner } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { BrowserRouter, Routes, Route, Navigate } from "react-router-dom";
-import { AuthProvider } from "@/contexts/AuthContext";
-import ProtectedRoute from "@/components/ProtectedRoute";
+import { AuthProvider, useAuth } from "@/contexts/AuthContext";
+import ProtectedRoute, { getDashboardPath } from "@/components/ProtectedRoute";
 
 // Pages
 import Index from "./pages/Index";
@@ -51,6 +51,30 @@ import AdminDevices from "./pages/AdminDevices";
 
 const queryClient = new QueryClient();
 
+const HomeRoute = () => {
+  const { isAuthenticated, isLoading, user } = useAuth();
+
+  if (isLoading) {
+    return (
+      <main className="flex min-h-screen items-center justify-center bg-background">
+        <div className="flex flex-col items-center gap-4" role="status">
+          <div aria-hidden="true" className="h-12 w-12 animate-spin rounded-full border-4 border-primary border-t-transparent" />
+          <p className="text-muted-foreground">Loading dashboard...</p>
+        </div>
+      </main>
+    );
+  }
+
+  if (isAuthenticated && user) {
+    const dashboardPath = getDashboardPath(user.role);
+    if (dashboardPath !== "/") {
+      return <Navigate to={dashboardPath} replace />;
+    }
+  }
+
+  return <><TopNav /><Index /></>;
+};
+
 const App = () => (
   <QueryClientProvider client={queryClient}>
     <AuthProvider>
@@ -60,7 +84,7 @@ const App = () => (
         <BrowserRouter>
           <Routes>
             {/* Public Routes */}
-            <Route path="/" element={<><TopNav /><Index /></>} />
+            <Route path="/" element={<HomeRoute />} />
             <Route path="/login" element={<><TopNav /><Login /></>} />
             <Route path="/signup" element={<><TopNav /><DriverSignup /></>} />
             
