@@ -164,7 +164,7 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ children, role
                 <Menu className="h-5 w-5" />
               </Button>
             </SheetTrigger>
-            <SheetContent side="left" className="w-72 p-0 bg-[#0F172A] border-r-slate-800 z-50 flex flex-col">
+            <SheetContent side="left" className="w-72 p-0 bg-[#0F172A] border-r-slate-800 z-[9999] flex flex-col">
               <SheetTitle className="sr-only">Navigation Menu</SheetTitle>
               <div className="flex h-16 items-center px-6 border-b border-slate-800/50 shrink-0">
                 <div className="flex items-center justify-center w-8 h-8 rounded bg-primary/10 mr-3">

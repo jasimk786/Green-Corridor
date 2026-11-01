@@ -529,7 +529,7 @@ const LiveTracking: React.FC = () => {
         </Card>
 
         {/* Live Map */}
-        <Card className="shadow-soft overflow-hidden relative">
+        <Card className="shadow-soft overflow-hidden relative z-0 isolate">
           <MapCompass />
           <MapContainer
             className="admin-live-tracking-map"

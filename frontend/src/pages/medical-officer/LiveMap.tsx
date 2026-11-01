@@ -204,7 +204,7 @@ export const LiveMap = () => {
       <div className="flex gap-4 flex-1 min-h-0">
         {/* MAP SECTION */}
         <Card className="flex-1 overflow-hidden shadow-soft flex flex-col">
-          <div className="flex-1 relative bg-muted z-0 min-h-[400px]">
+          <div className="flex-1 relative bg-muted z-0 isolate min-h-[400px]">
             <MapCompass />
             <MapContainer
               center={mapCenter}

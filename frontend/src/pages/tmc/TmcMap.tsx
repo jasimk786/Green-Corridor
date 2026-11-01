@@ -314,7 +314,7 @@ export const TmcMap: React.FC = () => {
           <span><i className="mr-1 inline-block h-3 w-6 rounded bg-red-600" />High</span>
           <span className="text-muted-foreground">Based on live route and signal data</span>
         </div>
-        <div className="relative">
+        <div className="relative z-0 isolate">
           <MapCompass />
           <MapContainer center={DEFAULT_CENTER} zoom={11} scrollWheelZoom style={{ height: 500, width: '100%' }}>
             <TileLayer attribution='&copy; OpenStreetMap contributors' url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png" />

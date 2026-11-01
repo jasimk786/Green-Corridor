@@ -346,7 +346,7 @@ export const DriverHospitals: React.FC = () => {
 
         {/* Map */}
         <Card className="overflow-hidden">
-          <CardContent className="p-0 relative">
+          <CardContent className="p-0 relative z-0 isolate">
             <style>{`.leaflet-container{height:70vh;width:100%}`}</style>
             <MapCompass />
             <MapContainer center={mapCenter} zoom={13} scrollWheelZoom>

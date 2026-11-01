@@ -1703,12 +1703,12 @@ const DriverDashboard: React.FC = () => {
 									</div>
 								</div>
 								
-								<div className="relative rounded-xl overflow-hidden border border-slate-200 dark:border-slate-800 shadow-inner">
+								<div className="relative rounded-xl overflow-hidden border border-slate-200 dark:border-slate-800 shadow-inner z-0 isolate">
 									<MapCompass />
 
 									{/* Google Maps Style Top Navigation HUD */}
 									{activeTripId && selectedHospital && (
-										<div className="absolute top-3 left-3 right-3 sm:left-4 sm:right-auto sm:max-w-md z-[400] pointer-events-auto animate-in fade-in slide-in-from-top-2 duration-300">
+										<div className="absolute top-3 left-3 right-3 sm:left-4 sm:right-auto sm:max-w-md z-30 pointer-events-auto animate-in fade-in slide-in-from-top-2 duration-300">
 											<div className="bg-slate-900/95 text-white backdrop-blur-md rounded-2xl p-4 shadow-2xl border border-slate-700/80">
 												<div className="flex items-center justify-between gap-3">
 													<div className="flex items-center gap-3 min-w-0">
@@ -1759,7 +1759,7 @@ const DriverDashboard: React.FC = () => {
 									)}
 
 									{/* Floating Map Navigation Controls (Google Maps Style) */}
-									<div className="absolute bottom-4 right-4 z-[400] flex flex-col gap-2 pointer-events-auto">
+									<div className="absolute bottom-4 right-4 z-30 flex flex-col gap-2 pointer-events-auto">
 										<Button
 											size="sm"
 											variant={followMode ? "default" : "secondary"}
