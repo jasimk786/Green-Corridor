@@ -1,61 +1,93 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '@/contexts/AuthContext';
 import { Button } from '@/components/ui/button';
-import { LogOut, Menu, Activity, Shield, Car, Stethoscope } from 'lucide-react';
+import {
+  LogOut,
+  Menu,
+  Activity,
+  Shield,
+  Car,
+  Stethoscope,
+  LayoutDashboard,
+  Building2,
+  Ambulance,
+  Users,
+  MapPin,
+  Bell,
+  Navigation,
+  FileText,
+  AlertTriangle,
+  History,
+  Radio,
+  Signal,
+  Route,
+  BarChart3,
+  ShieldCheck,
+  Cpu,
+  Settings,
+  ChevronLeft,
+  ChevronRight,
+  Clock,
+  Home,
+  CheckCircle2,
+} from 'lucide-react';
+import type { LucideIcon } from 'lucide-react';
 import { Sheet, SheetContent, SheetTrigger, SheetTitle } from '@/components/ui/sheet';
 
 interface SidebarItem {
   name: string;
   href: string;
+  icon: LucideIcon;
+  badge?: string;
 }
 
 const roleNav: Record<string, SidebarItem[]> = {
   'medical-officer': [
-    { name: 'Dashboard', href: '/medical-officer' },
-    { name: 'Hospital', href: '/medical-officer/hospital' },
-    { name: 'Ambulances', href: '/medical-officer/ambulances' },
-    { name: 'Drivers', href: '/medical-officer/drivers' },
-    { name: 'Live Map', href: '/medical-officer/map' },
-    { name: 'Alerts', href: '/medical-officer/alerts' },
-    { name: 'Trips', href: '/medical-officer/trips' },
-    { name: 'Audit', href: '/medical-officer/audit' },
+    { name: 'Dashboard', href: '/medical-officer', icon: LayoutDashboard },
+    { name: 'Hospital Details', href: '/medical-officer/hospital', icon: Building2 },
+    { name: 'Ambulances', href: '/medical-officer/ambulances', icon: Ambulance },
+    { name: 'Drivers', href: '/medical-officer/drivers', icon: Users },
+    { name: 'Live Map', href: '/medical-officer/map', icon: MapPin },
+    { name: 'Emergency Alerts', href: '/medical-officer/alerts', icon: AlertTriangle },
+    { name: 'Patient Trips', href: '/medical-officer/trips', icon: Navigation },
+    { name: 'Audit Logs', href: '/medical-officer/audit', icon: FileText },
   ],
   'driver': [
-    { name: 'Dashboard', href: '/driver' },
-    { name: 'Map', href: '/driver/map' },
-    { name: 'Hospitals', href: '/driver/hospitals' },
-    { name: 'Emergency', href: '/driver/emergency' },
-    { name: 'Current Trip', href: '/driver/trip' },
-    { name: 'History', href: '/driver/history' },
-    { name: 'Notifications', href: '/driver/notifications' },
+    { name: 'Dashboard', href: '/driver', icon: LayoutDashboard },
+    { name: 'Live Map', href: '/driver/map', icon: MapPin },
+    { name: 'Hospitals', href: '/driver/hospitals', icon: Building2 },
+    { name: 'Emergency Priority', href: '/driver/emergency', icon: AlertTriangle },
+    { name: 'Current Trip', href: '/driver/trip', icon: Navigation },
+    { name: 'Trip History', href: '/driver/history', icon: History },
+    { name: 'Notifications', href: '/driver/notifications', icon: Bell },
   ],
   'tmc': [
-    { name: 'Dashboard', href: '/tmc' },
-    { name: 'Map', href: '/tmc/map' },
-    { name: 'Ambulances', href: '/tmc/ambulances' },
-    { name: 'Hospitals', href: '/tmc/hospitals' },
-    { name: 'Junctions', href: '/tmc/junctions' },
-    { name: 'Signals', href: '/tmc/signals' },
-    { name: 'Corridors', href: '/tmc/corridors' },
-    { name: 'Alerts', href: '/tmc/alerts' },
-    { name: 'Reports', href: '/tmc/reports' },
-    { name: 'Activity Log', href: '/tmc/activity-log' },
+    { name: 'Dashboard', href: '/tmc', icon: LayoutDashboard },
+    { name: 'Traffic Map', href: '/tmc/map', icon: MapPin },
+    { name: 'Ambulances', href: '/tmc/ambulances', icon: Ambulance },
+    { name: 'Hospitals', href: '/tmc/hospitals', icon: Building2 },
+    { name: 'Junctions', href: '/tmc/junctions', icon: Radio },
+    { name: 'Signals', href: '/tmc/signals', icon: Signal },
+    { name: 'Corridors', href: '/tmc/corridors', icon: Route },
+    { name: 'Traffic Alerts', href: '/tmc/alerts', icon: AlertTriangle },
+    { name: 'Reports', href: '/tmc/reports', icon: BarChart3 },
+    { name: 'Activity Log', href: '/tmc/activity-log', icon: FileText },
   ],
   'admin': [
-    { name: 'Dashboard', href: '/admin' },
-    { name: 'Hospitals', href: '/admin/hospitals' },
-    { name: 'Medical Officers', href: '/admin/medical-officers' },
-    { name: 'Ambulances', href: '/admin/ambulances' },
-    { name: 'Drivers', href: '/admin/drivers' },
-    { name: 'TMC Users', href: '/admin/tmc-users' },
-    { name: 'Monitoring', href: '/admin/monitoring' },
-    { name: 'Emergencies', href: '/admin/emergencies' },
-    { name: 'Trips', href: '/admin/trips' },
-    { name: 'Reports', href: '/admin/reports' },
-    { name: 'Audit Logs', href: '/admin/audit-logs' },
-    { name: 'Devices', href: '/admin/devices' },
-    { name: 'Settings', href: '/admin/settings' },
+    { name: 'Dashboard', href: '/admin', icon: LayoutDashboard },
+    { name: 'Hospitals', href: '/admin/hospitals', icon: Building2 },
+    { name: 'Medical Officers', href: '/admin/medical-officers', icon: Stethoscope },
+    { name: 'Ambulances', href: '/admin/ambulances', icon: Ambulance },
+    { name: 'Drivers', href: '/admin/drivers', icon: Users },
+    { name: 'TMC Users', href: '/admin/tmc-users', icon: ShieldCheck },
+    { name: 'Live Monitoring', href: '/admin/monitoring', icon: Activity },
+    { name: 'Emergencies', href: '/admin/emergencies', icon: AlertTriangle },
+    { name: 'Trips', href: '/admin/trips', icon: Navigation },
+    { name: 'Reports', href: '/admin/reports', icon: BarChart3 },
+    { name: 'Audit Logs', href: '/admin/audit-logs', icon: FileText },
+    { name: 'Hardware Devices', href: '/admin/devices', icon: Cpu },
+    { name: 'Settings', href: '/admin/settings', icon: Settings },
   ],
 };
 
@@ -76,6 +108,23 @@ const RoleIcon = ({ role }: { role: string }) => {
   }
 };
 
+const formatRoleTitle = (role: string) => {
+  switch (role) {
+    case 'admin':
+      return 'System Administrator';
+    case 'tmc':
+    case 'tmc-operator':
+    case 'tmc-supervisor':
+      return 'Traffic Operations Center';
+    case 'driver':
+      return 'Ambulance Unit (Driver)';
+    case 'medical-officer':
+      return 'Trauma Medical Officer';
+    default:
+      return role.replace('-', ' ');
+  }
+};
+
 interface DashboardLayoutProps {
   children: React.ReactNode;
   role: string;
@@ -86,8 +135,42 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ children, role
   const location = useLocation();
   const navigate = useNavigate();
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [isCollapsed, setIsCollapsed] = useState(() => {
+    return localStorage.getItem('gc_sidebar_collapsed') === 'true';
+  });
+
+  const [currentTime, setCurrentTime] = useState<string>('');
+
+  useEffect(() => {
+    const updateTime = () => {
+      const now = new Date();
+      setCurrentTime(
+        now.toLocaleDateString(undefined, {
+          weekday: 'short',
+          month: 'short',
+          day: 'numeric',
+          hour: '2-digit',
+          minute: '2-digit',
+        })
+      );
+    };
+    updateTime();
+    const interval = setInterval(updateTime, 10000);
+    return () => clearInterval(interval);
+  }, []);
+
+  const toggleCollapse = () => {
+    const next = !isCollapsed;
+    setIsCollapsed(next);
+    localStorage.setItem('gc_sidebar_collapsed', String(next));
+  };
 
   const navigation = roleNav[role] || [];
+  const currentNavItem = navigation.find(
+    (n) =>
+      location.pathname === n.href ||
+      (n.href !== `/${role}` && location.pathname.startsWith(n.href))
+  );
 
   const handleLogout = () => {
     setMobileOpen(false);
@@ -96,54 +179,102 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ children, role
   };
 
   return (
-    <div className="flex h-screen bg-slate-50 dark:bg-background overflow-hidden">
+    <div className="flex h-screen bg-slate-50 dark:bg-background overflow-hidden text-slate-800 dark:text-slate-100 font-sans">
       {/* Desktop Sidebar */}
-      <aside className="hidden md:flex w-64 flex-col bg-[#0F172A] border-r border-slate-800 shadow-xl shrink-0 z-30">
-        <div className="flex h-16 items-center px-6 border-b border-slate-800/50 bg-[#0F172A] shrink-0">
-          <div className="flex items-center justify-center w-8 h-8 rounded bg-primary/10 mr-3">
-            <RoleIcon role={role} />
+      <aside
+        className={`hidden md:flex flex-col bg-[#0F172A] border-r border-slate-800/80 shadow-2xl shrink-0 z-30 transition-all duration-300 ease-in-out ${
+          isCollapsed ? 'w-20' : 'w-64'
+        }`}
+      >
+        {/* Brand Header */}
+        <div className="flex h-16 items-center px-4 border-b border-slate-800/80 bg-[#0F172A] shrink-0 justify-between">
+          <div className="flex items-center min-w-0">
+            <div className="flex items-center justify-center w-9 h-9 rounded-xl bg-blue-600/20 text-blue-400 border border-blue-500/30 shrink-0 shadow-inner">
+              <RoleIcon role={role} />
+            </div>
+            {!isCollapsed && (
+              <div className="ml-3 flex flex-col min-w-0">
+                <div className="flex items-center gap-1.5">
+                  <span className="font-extrabold text-slate-100 uppercase tracking-wider text-xs truncate">
+                    GREEN CORRIDOR
+                  </span>
+                  <span className="inline-block w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
+                </div>
+                <span className="font-medium text-slate-400 capitalize text-xs truncate">
+                  {role.replace('-', ' ')} Portal
+                </span>
+              </div>
+            )}
           </div>
-          <div className="flex flex-col min-w-0">
-            <span className="font-bold text-slate-100 uppercase tracking-wider text-xs truncate">Green Corridor</span>
-            <span className="font-medium text-slate-400 capitalize text-sm truncate">
-              {role.replace('-', ' ')} Panel
-            </span>
-          </div>
+          <button
+            onClick={toggleCollapse}
+            className="hidden lg:flex items-center justify-center h-7 w-7 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition-colors"
+            title={isCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+          >
+            {isCollapsed ? <ChevronRight className="h-4 w-4" /> : <ChevronLeft className="h-4 w-4" />}
+          </button>
         </div>
-        <div className="flex-1 overflow-y-auto py-6 px-3 space-y-1">
+
+        {/* Navigation Items */}
+        <div className="flex-1 overflow-y-auto py-5 px-3 space-y-1 scrollbar-thin">
           <nav className="space-y-1">
             {navigation.map((item) => {
-              const isActive = location.pathname === item.href || 
-                              (item.href !== `/${role}` && location.pathname.startsWith(item.href));
+              const Icon = item.icon;
+              const isActive =
+                location.pathname === item.href ||
+                (item.href !== `/${role}` && location.pathname.startsWith(item.href));
               return (
                 <Link
                   key={item.name}
                   to={item.href}
-                  className={`flex items-center px-3 py-2.5 text-sm font-medium rounded-md transition-all duration-200 ${
+                  title={isCollapsed ? item.name : undefined}
+                  className={`group flex items-center px-3 py-2.5 text-sm font-medium rounded-lg transition-all duration-150 ${
                     isActive
-                      ? 'bg-blue-600/10 text-blue-400 border border-blue-500/20 shadow-sm'
-                      : 'text-slate-400 hover:bg-slate-800 hover:text-slate-200'
+                      ? 'bg-blue-600/20 text-blue-400 border-l-4 border-blue-500 font-semibold shadow-sm pl-2.5'
+                      : 'text-slate-400 hover:bg-slate-800/70 hover:text-slate-100'
                   }`}
                 >
-                  {item.name}
+                  <Icon
+                    className={`h-4 w-4 shrink-0 transition-colors ${
+                      isActive ? 'text-blue-400' : 'text-slate-400 group-hover:text-slate-200'
+                    } ${!isCollapsed ? 'mr-3' : 'mx-auto'}`}
+                  />
+                  {!isCollapsed && <span className="truncate">{item.name}</span>}
+                  {!isCollapsed && item.badge && (
+                    <span className="ml-auto text-[10px] uppercase font-bold px-1.5 py-0.5 rounded bg-blue-500/20 text-blue-300">
+                      {item.badge}
+                    </span>
+                  )}
                 </Link>
               );
             })}
           </nav>
         </div>
-        <div className="p-4 border-t border-slate-800/50 bg-slate-900/50 shrink-0">
-          <div className="flex items-center mb-4 px-2">
-            <div className="w-9 h-9 rounded-full bg-slate-700 flex items-center justify-center text-slate-200 font-bold uppercase shadow-inner border border-slate-600 shrink-0">
+
+        {/* User Profile Card & Logout */}
+        <div className="p-3 border-t border-slate-800/80 bg-slate-900/60 shrink-0">
+          <div className="flex items-center mb-3 px-1">
+            <div className="w-9 h-9 rounded-xl bg-gradient-to-tr from-blue-600 to-indigo-600 flex items-center justify-center text-white font-bold text-sm uppercase shadow-md shrink-0 ring-2 ring-blue-500/30">
               {user?.name?.[0] || 'U'}
             </div>
-            <div className="ml-3 min-w-0 truncate">
-              <p className="text-sm font-semibold text-slate-200 truncate">{user?.name}</p>
-              <p className="text-xs text-slate-400 truncate">{user?.email}</p>
-            </div>
+            {!isCollapsed && (
+              <div className="ml-3 min-w-0 flex-1">
+                <p className="text-sm font-bold text-slate-100 truncate">{user?.name || 'Authorized User'}</p>
+                <p className="text-xs text-slate-400 truncate">{user?.email || formatRoleTitle(role)}</p>
+              </div>
+            )}
           </div>
-          <Button variant="ghost" className="w-full justify-start text-slate-400 hover:text-red-400 hover:bg-red-950/30 transition-colors" onClick={handleLogout}>
-            <LogOut className="mr-2 h-4 w-4" />
-            Logout Session
+          <Button
+            variant="ghost"
+            size="sm"
+            className={`w-full text-slate-400 hover:text-rose-400 hover:bg-rose-950/30 transition-colors ${
+              isCollapsed ? 'px-0 justify-center' : 'justify-start'
+            }`}
+            onClick={handleLogout}
+            title={isCollapsed ? 'Logout session' : undefined}
+          >
+            <LogOut className={`h-4 w-4 shrink-0 ${!isCollapsed ? 'mr-2' : ''}`} />
+            {!isCollapsed && <span>Logout Session</span>}
           </Button>
         </div>
       </aside>
@@ -151,93 +282,137 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ children, role
       {/* Main Content Area */}
       <div className="flex flex-1 flex-col min-w-0 overflow-hidden">
         {/* Mobile Header */}
-        <header className="flex h-16 items-center justify-between bg-white/90 dark:bg-slate-900/90 backdrop-blur-md px-4 border-b border-slate-200 dark:border-slate-800 shadow-sm z-20 md:hidden shrink-0">
+        <header className="flex h-16 items-center justify-between bg-white/95 dark:bg-slate-900/95 backdrop-blur-md px-4 border-b border-slate-200 dark:border-slate-800 shadow-sm z-20 md:hidden shrink-0">
           <div className="flex items-center min-w-0">
-            <RoleIcon role={role} />
-            <span className="ml-3 font-bold text-slate-800 dark:text-slate-100 capitalize tracking-tight truncate">
-              {role.replace('-', ' ')}
-            </span>
+            <div className="flex items-center justify-center w-8 h-8 rounded-lg bg-blue-600/10 text-blue-600 mr-2 shrink-0">
+              <RoleIcon role={role} />
+            </div>
+            <div className="flex flex-col min-w-0">
+              <span className="font-extrabold text-xs text-slate-900 dark:text-slate-100 uppercase tracking-wider truncate">
+                Green Corridor
+              </span>
+              <span className="font-medium text-xs text-slate-500 dark:text-slate-400 capitalize truncate">
+                {role.replace('-', ' ')}
+              </span>
+            </div>
           </div>
-          <Sheet open={mobileOpen} onOpenChange={setMobileOpen}>
-            <SheetTrigger asChild>
-              <Button variant="ghost" size="icon" className="text-slate-600 dark:text-slate-300" aria-label="Open Navigation Menu">
-                <Menu className="h-5 w-5" />
-              </Button>
-            </SheetTrigger>
-            <SheetContent side="left" className="w-72 p-0 bg-[#0F172A] border-r-slate-800 z-[9999] flex flex-col">
-              <SheetTitle className="sr-only">Navigation Menu</SheetTitle>
-              <div className="flex h-16 items-center px-6 border-b border-slate-800/50 shrink-0">
-                <div className="flex items-center justify-center w-8 h-8 rounded bg-primary/10 mr-3">
-                  <RoleIcon role={role} />
-                </div>
-                <div className="flex flex-col min-w-0">
-                  <span className="font-bold text-slate-100 uppercase tracking-wider text-xs truncate">Green Corridor</span>
-                  <span className="font-medium text-slate-400 capitalize text-sm truncate">
-                    {role.replace('-', ' ')}
-                  </span>
-                </div>
-              </div>
-              <div className="flex-1 overflow-y-auto py-6 px-3 space-y-1">
-                <nav className="space-y-1">
-                  {navigation.map((item) => {
-                    const isActive = location.pathname === item.href || 
-                                    (item.href !== `/${role}` && location.pathname.startsWith(item.href));
-                    return (
-                      <Link
-                        key={item.name}
-                        to={item.href}
-                        onClick={() => setMobileOpen(false)}
-                        className={`flex items-center px-3 py-2.5 text-sm font-medium rounded-md transition-all duration-200 ${
-                          isActive
-                            ? 'bg-blue-600/10 text-blue-400 border border-blue-500/20'
-                            : 'text-slate-400 hover:bg-slate-800 hover:text-slate-200'
-                        }`}
-                      >
-                        {item.name}
-                      </Link>
-                    );
-                  })}
-                </nav>
-              </div>
-              <div className="p-4 border-t border-slate-800/50 mt-auto bg-slate-900/50 shrink-0">
-                <div className="flex items-center mb-4 px-2">
-                  <div className="w-9 h-9 rounded-full bg-slate-700 flex items-center justify-center text-slate-200 font-bold uppercase shrink-0">
-                    {user?.name?.[0] || 'U'}
-                  </div>
-                  <div className="ml-3 min-w-0 truncate">
-                    <p className="text-sm font-semibold text-slate-200 truncate">{user?.name}</p>
-                    <p className="text-xs text-slate-400 truncate">{user?.email}</p>
-                  </div>
-                </div>
-                <Button variant="ghost" className="w-full justify-start text-slate-400 hover:text-red-400 hover:bg-red-950/30" onClick={handleLogout}>
-                  <LogOut className="mr-2 h-4 w-4" />
-                  Logout Session
+
+          <div className="flex items-center gap-2">
+            <div className="flex items-center text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">
+              <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 mr-1 animate-pulse"></span>
+              Live
+            </div>
+            <Sheet open={mobileOpen} onOpenChange={setMobileOpen}>
+              <SheetTrigger asChild>
+                <Button variant="ghost" size="icon" className="text-slate-700 dark:text-slate-200" aria-label="Open Navigation Menu">
+                  <Menu className="h-5 w-5" />
                 </Button>
-              </div>
-            </SheetContent>
-          </Sheet>
+              </SheetTrigger>
+              <SheetContent side="left" className="w-72 p-0 bg-[#0F172A] border-r-slate-800 z-[9999] flex flex-col">
+                <SheetTitle className="sr-only">Navigation Menu</SheetTitle>
+                <div className="flex h-16 items-center px-6 border-b border-slate-800/80 shrink-0">
+                  <div className="flex items-center justify-center w-8 h-8 rounded-lg bg-blue-600/20 text-blue-400 mr-3">
+                    <RoleIcon role={role} />
+                  </div>
+                  <div className="flex flex-col min-w-0">
+                    <span className="font-extrabold text-slate-100 uppercase tracking-wider text-xs truncate">
+                      GREEN CORRIDOR
+                    </span>
+                    <span className="font-medium text-slate-400 capitalize text-xs truncate">
+                      {role.replace('-', ' ')} Portal
+                    </span>
+                  </div>
+                </div>
+
+                <div className="flex-1 overflow-y-auto py-5 px-3 space-y-1">
+                  <nav className="space-y-1">
+                    {navigation.map((item) => {
+                      const Icon = item.icon;
+                      const isActive =
+                        location.pathname === item.href ||
+                        (item.href !== `/${role}` && location.pathname.startsWith(item.href));
+                      return (
+                        <Link
+                          key={item.name}
+                          to={item.href}
+                          onClick={() => setMobileOpen(false)}
+                          className={`flex items-center px-3.5 py-2.5 text-sm font-medium rounded-lg transition-all duration-150 ${
+                            isActive
+                              ? 'bg-blue-600/20 text-blue-400 border-l-4 border-blue-500 font-semibold'
+                              : 'text-slate-400 hover:bg-slate-800 hover:text-slate-100'
+                          }`}
+                        >
+                          <Icon className={`h-4 w-4 mr-3 shrink-0 ${isActive ? 'text-blue-400' : 'text-slate-400'}`} />
+                          <span className="truncate">{item.name}</span>
+                        </Link>
+                      );
+                    })}
+                  </nav>
+                </div>
+
+                <div className="p-4 border-t border-slate-800/80 bg-slate-900/60 shrink-0">
+                  <div className="flex items-center mb-3">
+                    <div className="w-9 h-9 rounded-xl bg-blue-600 text-white flex items-center justify-center font-bold text-sm uppercase shrink-0 shadow-md">
+                      {user?.name?.[0] || 'U'}
+                    </div>
+                    <div className="ml-3 min-w-0 truncate">
+                      <p className="text-sm font-bold text-slate-100 truncate">{user?.name || 'User'}</p>
+                      <p className="text-xs text-slate-400 truncate">{user?.email || formatRoleTitle(role)}</p>
+                    </div>
+                  </div>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    className="w-full justify-start text-slate-400 hover:text-rose-400 hover:bg-rose-950/30"
+                    onClick={handleLogout}
+                  >
+                    <LogOut className="mr-2 h-4 w-4" />
+                    Logout Session
+                  </Button>
+                </div>
+              </SheetContent>
+            </Sheet>
+          </div>
         </header>
 
         {/* Desktop Header */}
-        <header className="hidden md:flex h-16 items-center justify-between bg-white/80 dark:bg-slate-900/80 backdrop-blur-md px-6 lg:px-8 border-b border-slate-200 dark:border-slate-800 shadow-[0_1px_2px_0_rgba(0,0,0,0.03)] z-10 shrink-0">
-          <div className="flex items-center text-sm text-slate-500 font-medium min-w-0">
-            <span className="capitalize">{role.replace('-', ' ')}</span>
-            <span className="mx-2">/</span>
-            <span className="text-slate-900 dark:text-slate-100 font-semibold truncate">
-              {navigation.find(n => location.pathname === n.href || (n.href !== `/${role}` && location.pathname.startsWith(n.href)))?.name || 'Overview'}
+        <header className="hidden md:flex h-16 items-center justify-between bg-white/90 dark:bg-slate-900/90 backdrop-blur-md px-6 lg:px-8 border-b border-slate-200/80 dark:border-slate-800 shadow-[0_1px_2px_0_rgba(0,0,0,0.03)] z-10 shrink-0">
+          {/* Breadcrumb Trail */}
+          <div className="flex items-center text-sm font-medium text-slate-500 dark:text-slate-400 min-w-0">
+            <Home className="h-4 w-4 mr-2 text-slate-400" />
+            <span className="capitalize hover:text-slate-700 dark:hover:text-slate-200 transition-colors">
+              {role.replace('-', ' ')}
+            </span>
+            <span className="mx-2 text-slate-300 dark:text-slate-600">/</span>
+            <span className="text-slate-900 dark:text-slate-100 font-bold truncate">
+              {currentNavItem?.name || 'Overview'}
             </span>
           </div>
+
+          {/* Right Header Indicators */}
           <div className="flex items-center space-x-4 shrink-0">
-            <div className="flex items-center text-xs font-semibold px-2.5 py-1 rounded-full bg-green-100 text-green-700 dark:bg-green-900/30 dark:text-green-400 border border-green-200 dark:border-green-800/50">
-              <span className="w-2 h-2 rounded-full bg-green-500 mr-1.5 animate-pulse"></span>
-              System Active
+            {currentTime && (
+              <div className="hidden lg:flex items-center text-xs font-semibold text-slate-500 dark:text-slate-400 bg-slate-100 dark:bg-slate-800 px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700">
+                <Clock className="h-3.5 w-3.5 mr-1.5 text-blue-500" />
+                {currentTime}
+              </div>
+            )}
+
+            <div className="flex items-center text-xs font-bold px-3 py-1.5 rounded-full bg-emerald-50 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-800/60 shadow-xs">
+              <span className="w-2 h-2 rounded-full bg-emerald-500 mr-2 animate-pulse"></span>
+              Emergency Grid Active
+            </div>
+
+            <div className="flex items-center text-xs font-semibold px-2.5 py-1.5 rounded-lg bg-blue-50 text-blue-700 dark:bg-blue-950/40 dark:text-blue-300 border border-blue-200 dark:border-blue-800/50">
+              <Shield className="h-3.5 w-3.5 mr-1.5 text-blue-600" />
+              {formatRoleTitle(role)}
             </div>
           </div>
         </header>
 
-        {/* Main Content Body */}
-        <main className="flex-1 overflow-y-auto p-4 sm:p-6 lg:p-8 min-w-0 w-full">
-          <div className="mx-auto max-w-[1600px] min-w-0 w-full animate-in fade-in slide-in-from-bottom-2 duration-300">
+        {/* Main Content Body with Smooth Viewport Protection */}
+        <main className="flex-1 overflow-y-auto p-4 sm:p-6 lg:p-8 min-w-0 w-full scrollbar-thin">
+          <div className="mx-auto max-w-[1600px] min-w-0 w-full animate-in fade-in duration-300">
             {children}
           </div>
         </main>
