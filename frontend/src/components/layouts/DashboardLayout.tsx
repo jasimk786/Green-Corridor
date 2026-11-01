@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '@/contexts/AuthContext';
 import { Button } from '@/components/ui/button';
@@ -55,68 +55,57 @@ const roleNav: Record<string, SidebarItem[]> = {
     { name: 'Reports', href: '/admin/reports' },
     { name: 'Audit Logs', href: '/admin/audit-logs' },
     { name: 'Devices', href: '/admin/devices' },
-    { name: 'Problem Statements', href: '/admin/problem-statements' },
     { name: 'Settings', href: '/admin/settings' },
   ],
 };
 
 const RoleIcon = ({ role }: { role: string }) => {
   switch (role) {
-    case 'admin': return <Shield className="w-5 h-5 text-purple-600" />;
+    case 'admin':
+      return <Shield className="h-5 w-5 text-blue-500" />;
     case 'tmc':
     case 'tmc-operator':
-    case 'tmc-supervisor': return <Activity className="w-5 h-5 text-blue-600" />;
-    case 'medical-officer': return <Stethoscope className="w-5 h-5 text-teal-600" />;
-    case 'driver': return <Car className="w-5 h-5 text-green-600" />;
-    default: return <Activity className="w-5 h-5 text-gray-600" />;
+    case 'tmc-supervisor':
+      return <Activity className="h-5 w-5 text-emerald-500" />;
+    case 'driver':
+      return <Car className="h-5 w-5 text-amber-500" />;
+    case 'medical-officer':
+      return <Stethoscope className="h-5 w-5 text-rose-500" />;
+    default:
+      return <Activity className="h-5 w-5 text-blue-500" />;
   }
 };
 
-export const DashboardLayout = ({ children, role }: { children: React.ReactNode; role: string }) => {
-  const { logout, user } = useAuth();
-  const navigate = useNavigate();
+interface DashboardLayoutProps {
+  children: React.ReactNode;
+  role: string;
+}
+
+export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ children, role }) => {
+  const { user, logout } = useAuth();
   const location = useLocation();
-  const navKey = role.startsWith('tmc') ? 'tmc' : role;
-  const navigation = roleNav[navKey] || [];
+  const navigate = useNavigate();
+  const [mobileOpen, setMobileOpen] = useState(false);
+
+  const navigation = roleNav[role] || [];
 
   const handleLogout = () => {
+    setMobileOpen(false);
     logout();
-    navigate('/');
+    navigate('/login');
   };
 
-  const NavLinks = () => (
-    <nav className="space-y-1">
-      {navigation.map((item) => {
-        const isActive = location.pathname === item.href || 
-                         (item.href !== `/${role}` && location.pathname.startsWith(item.href));
-        return (
-          <Link
-            key={item.name}
-            to={item.href}
-            className={`flex items-center px-4 py-3 text-sm font-medium rounded-md transition-colors ${
-              isActive
-                ? 'bg-primary text-primary-foreground'
-                : 'text-gray-700 hover:bg-gray-100'
-            }`}
-          >
-            {item.name}
-          </Link>
-        );
-      })}
-    </nav>
-  );
-
   return (
-    <div className="flex h-screen bg-gray-50/50 dark:bg-background">
+    <div className="flex h-screen bg-slate-50 dark:bg-background overflow-hidden">
       {/* Desktop Sidebar */}
-      <aside className="hidden w-64 flex-col bg-[#0F172A] border-r border-slate-800 shadow-xl md:flex">
-        <div className="flex h-16 items-center px-6 border-b border-slate-800/50 bg-[#0F172A]">
+      <aside className="hidden md:flex w-64 flex-col bg-[#0F172A] border-r border-slate-800 shadow-xl shrink-0 z-30">
+        <div className="flex h-16 items-center px-6 border-b border-slate-800/50 bg-[#0F172A] shrink-0">
           <div className="flex items-center justify-center w-8 h-8 rounded bg-primary/10 mr-3">
             <RoleIcon role={role} />
           </div>
-          <div className="flex flex-col">
-            <span className="font-bold text-slate-100 uppercase tracking-wider text-xs">Green Corridor</span>
-            <span className="font-medium text-slate-400 capitalize text-sm">
+          <div className="flex flex-col min-w-0">
+            <span className="font-bold text-slate-100 uppercase tracking-wider text-xs truncate">Green Corridor</span>
+            <span className="font-medium text-slate-400 capitalize text-sm truncate">
               {role.replace('-', ' ')} Panel
             </span>
           </div>
@@ -142,12 +131,12 @@ export const DashboardLayout = ({ children, role }: { children: React.ReactNode;
             })}
           </nav>
         </div>
-        <div className="p-4 border-t border-slate-800/50 bg-slate-900/50">
+        <div className="p-4 border-t border-slate-800/50 bg-slate-900/50 shrink-0">
           <div className="flex items-center mb-4 px-2">
-            <div className="w-9 h-9 rounded-full bg-slate-700 flex items-center justify-center text-slate-200 font-bold uppercase shadow-inner border border-slate-600">
+            <div className="w-9 h-9 rounded-full bg-slate-700 flex items-center justify-center text-slate-200 font-bold uppercase shadow-inner border border-slate-600 shrink-0">
               {user?.name?.[0] || 'U'}
             </div>
-            <div className="ml-3 truncate">
+            <div className="ml-3 min-w-0 truncate">
               <p className="text-sm font-semibold text-slate-200 truncate">{user?.name}</p>
               <p className="text-xs text-slate-400 truncate">{user?.email}</p>
             </div>
@@ -159,30 +148,31 @@ export const DashboardLayout = ({ children, role }: { children: React.ReactNode;
         </div>
       </aside>
 
-      {/* Mobile Header & Sidebar */}
-      <div className="flex flex-1 flex-col overflow-hidden">
-        <header className="flex h-16 items-center justify-between bg-white/80 backdrop-blur-md px-4 border-b border-slate-200 shadow-sm z-10 md:hidden dark:bg-slate-900/80 dark:border-slate-800">
-          <div className="flex items-center">
+      {/* Main Content Area */}
+      <div className="flex flex-1 flex-col min-w-0 overflow-hidden">
+        {/* Mobile Header */}
+        <header className="flex h-16 items-center justify-between bg-white/90 dark:bg-slate-900/90 backdrop-blur-md px-4 border-b border-slate-200 dark:border-slate-800 shadow-sm z-20 md:hidden shrink-0">
+          <div className="flex items-center min-w-0">
             <RoleIcon role={role} />
-            <span className="ml-3 font-bold text-slate-800 dark:text-slate-100 capitalize tracking-tight">
+            <span className="ml-3 font-bold text-slate-800 dark:text-slate-100 capitalize tracking-tight truncate">
               {role.replace('-', ' ')}
             </span>
           </div>
-          <Sheet>
+          <Sheet open={mobileOpen} onOpenChange={setMobileOpen}>
             <SheetTrigger asChild>
-              <Button variant="ghost" size="icon" className="text-slate-600 dark:text-slate-300">
+              <Button variant="ghost" size="icon" className="text-slate-600 dark:text-slate-300" aria-label="Open Navigation Menu">
                 <Menu className="h-5 w-5" />
               </Button>
             </SheetTrigger>
-            <SheetContent side="left" className="w-72 p-0 bg-[#0F172A] border-r-slate-800">
+            <SheetContent side="left" className="w-72 p-0 bg-[#0F172A] border-r-slate-800 z-50 flex flex-col">
               <SheetTitle className="sr-only">Navigation Menu</SheetTitle>
-              <div className="flex h-16 items-center px-6 border-b border-slate-800/50">
+              <div className="flex h-16 items-center px-6 border-b border-slate-800/50 shrink-0">
                 <div className="flex items-center justify-center w-8 h-8 rounded bg-primary/10 mr-3">
                   <RoleIcon role={role} />
                 </div>
-                <div className="flex flex-col">
-                  <span className="font-bold text-slate-100 uppercase tracking-wider text-xs">Green Corridor</span>
-                  <span className="font-medium text-slate-400 capitalize text-sm">
+                <div className="flex flex-col min-w-0">
+                  <span className="font-bold text-slate-100 uppercase tracking-wider text-xs truncate">Green Corridor</span>
+                  <span className="font-medium text-slate-400 capitalize text-sm truncate">
                     {role.replace('-', ' ')}
                   </span>
                 </div>
@@ -196,6 +186,7 @@ export const DashboardLayout = ({ children, role }: { children: React.ReactNode;
                       <Link
                         key={item.name}
                         to={item.href}
+                        onClick={() => setMobileOpen(false)}
                         className={`flex items-center px-3 py-2.5 text-sm font-medium rounded-md transition-all duration-200 ${
                           isActive
                             ? 'bg-blue-600/10 text-blue-400 border border-blue-500/20'
@@ -208,12 +199,12 @@ export const DashboardLayout = ({ children, role }: { children: React.ReactNode;
                   })}
                 </nav>
               </div>
-              <div className="p-4 border-t border-slate-800/50 mt-auto bg-slate-900/50">
+              <div className="p-4 border-t border-slate-800/50 mt-auto bg-slate-900/50 shrink-0">
                 <div className="flex items-center mb-4 px-2">
-                  <div className="w-9 h-9 rounded-full bg-slate-700 flex items-center justify-center text-slate-200 font-bold uppercase">
+                  <div className="w-9 h-9 rounded-full bg-slate-700 flex items-center justify-center text-slate-200 font-bold uppercase shrink-0">
                     {user?.name?.[0] || 'U'}
                   </div>
-                  <div className="ml-3 truncate">
+                  <div className="ml-3 min-w-0 truncate">
                     <p className="text-sm font-semibold text-slate-200 truncate">{user?.name}</p>
                     <p className="text-xs text-slate-400 truncate">{user?.email}</p>
                   </div>
@@ -227,16 +218,16 @@ export const DashboardLayout = ({ children, role }: { children: React.ReactNode;
           </Sheet>
         </header>
 
-        {/* Main Content Header (Desktop only) */}
-        <header className="hidden md:flex h-16 items-center justify-between bg-white/80 backdrop-blur-md px-8 border-b border-slate-200 shadow-[0_1px_2px_0_rgba(0,0,0,0.03)] z-10 dark:bg-slate-900/80 dark:border-slate-800">
-          <div className="flex items-center text-sm text-slate-500 font-medium">
+        {/* Desktop Header */}
+        <header className="hidden md:flex h-16 items-center justify-between bg-white/80 dark:bg-slate-900/80 backdrop-blur-md px-6 lg:px-8 border-b border-slate-200 dark:border-slate-800 shadow-[0_1px_2px_0_rgba(0,0,0,0.03)] z-10 shrink-0">
+          <div className="flex items-center text-sm text-slate-500 font-medium min-w-0">
             <span className="capitalize">{role.replace('-', ' ')}</span>
             <span className="mx-2">/</span>
-            <span className="text-slate-900 dark:text-slate-100">
+            <span className="text-slate-900 dark:text-slate-100 font-semibold truncate">
               {navigation.find(n => location.pathname === n.href || (n.href !== `/${role}` && location.pathname.startsWith(n.href)))?.name || 'Overview'}
             </span>
           </div>
-          <div className="flex items-center space-x-4">
+          <div className="flex items-center space-x-4 shrink-0">
             <div className="flex items-center text-xs font-semibold px-2.5 py-1 rounded-full bg-green-100 text-green-700 dark:bg-green-900/30 dark:text-green-400 border border-green-200 dark:border-green-800/50">
               <span className="w-2 h-2 rounded-full bg-green-500 mr-1.5 animate-pulse"></span>
               System Active
@@ -244,9 +235,9 @@ export const DashboardLayout = ({ children, role }: { children: React.ReactNode;
           </div>
         </header>
 
-        {/* Main Content */}
-        <main className="flex-1 overflow-y-auto p-4 md:p-8">
-          <div className="mx-auto max-w-7xl animate-in fade-in slide-in-from-bottom-4 duration-500">
+        {/* Main Content Body */}
+        <main className="flex-1 overflow-y-auto p-4 sm:p-6 lg:p-8 min-w-0 w-full">
+          <div className="mx-auto max-w-[1600px] min-w-0 w-full animate-in fade-in slide-in-from-bottom-2 duration-300">
             {children}
           </div>
         </main>

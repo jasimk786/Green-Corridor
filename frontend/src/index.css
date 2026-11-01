@@ -253,5 +253,29 @@
   .transition-eoc {
     transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1);
   }
-}
 
+  /* Leaflet isolation: Keep map controls strictly below app navigation, modals, and toasts */
+  .leaflet-pane {
+    z-index: 1 !important;
+  }
+  .leaflet-top,
+  .leaflet-bottom {
+    z-index: 2 !important;
+  }
+  .leaflet-control {
+    z-index: 2 !important;
+  }
+
+  /* Responsive table & flex constraints to prevent viewport overflow */
+  .responsive-table-scroll {
+    width: 100%;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  /* Safe word wrapping across cards */
+  .break-word-safe {
+    overflow-wrap: break-word;
+    word-break: break-word;
+  }
+}
