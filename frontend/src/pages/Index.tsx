@@ -1,5 +1,6 @@
 import { Link } from 'react-router-dom';
 import { useEffect, useState } from 'react';
+import { AmbulanceIntro } from '@/components/AmbulanceIntro';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -76,6 +77,31 @@ const Index = () => {
   const [contactMessage, setContactMessage] = useState('');
   const [isSubmittingContact, setIsSubmittingContact] = useState(false);
 
+  const [showIntro, setShowIntro] = useState(() => {
+    try {
+      let isReload = false;
+      const navEntries = performance.getEntriesByType('navigation');
+      if (navEntries.length > 0) {
+        isReload = (navEntries[0] as PerformanceNavigationTiming).type === 'reload';
+      } else if ((performance as any).navigation) {
+        isReload = (performance as any).navigation.type === 1;
+      }
+      const alreadySeen = sessionStorage.getItem('gc_landing_intro_viewed');
+      return isReload || !alreadySeen;
+    } catch {
+      return !sessionStorage.getItem('gc_landing_intro_viewed');
+    }
+  });
+
+  const handleIntroComplete = () => {
+    try {
+      sessionStorage.setItem('gc_landing_intro_viewed', 'true');
+    } catch {
+      /* ignore */
+    }
+    setShowIntro(false);
+  };
+
   useEffect(() => {
     if (isAdmin) fetchPendingDrivers();
   }, [isAdmin]);
@@ -141,7 +167,9 @@ const Index = () => {
   const fmt = (d: string) => new Date(d).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
 
   return (
-    <div className="min-h-screen bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 scroll-smooth">
+    <>
+      {showIntro && <AmbulanceIntro onComplete={handleIntroComplete} />}
+      <div className={`min-h-screen bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 scroll-smooth transition-opacity duration-700 ${showIntro ? 'opacity-0 h-screen overflow-hidden' : 'opacity-100'}`}>
 
       {/* ── HERO SECTION ── */}
       <section className="relative overflow-hidden">
@@ -718,6 +746,7 @@ const Index = () => {
         </div>
       </footer>
     </div>
+    </>
   );
 };
 
