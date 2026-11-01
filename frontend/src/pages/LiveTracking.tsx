@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import { DashboardLayout } from '@/components/layouts/DashboardLayout';
 import { adminApi } from '@/services/api';
 import { Card, CardContent } from '@/components/ui/card';
@@ -11,50 +12,71 @@ import 'leaflet/dist/leaflet.css';
 import { MapCompass } from '@/components/MapCompass';
 
 const DEFAULT_CENTER: [number, number] = [28.6139, 77.2090];
+const GPS_STALE_THRESHOLD_SECONDS = 90;
+const MAX_FIX_GAP_MS = 2 * 60 * 1000;
+const MAX_SPEED_KMH = 160;
+const GPS_DISTANCE_TOLERANCE_KM = 0.2;
+const MIN_HEADING_DISTANCE_KM = 0.008;
+const MARKER_TRANSITION_MS = 900;
 
-const ambulanceMarkerIcon = new L.DivIcon({
-  className: 'admin-ambulance-icon',
-  html: `
-    <div style="
-      width: 42px;
-      height: 42px;
-      border-radius: 50%;
-      background: #2563eb;
-      color: white;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      border: 3px solid white;
-      box-shadow: 0 4px 14px rgba(37, 99, 235, 0.45);
-      font-size: 18px;
-      font-weight: 700;
-    ">A</div>
-  `,
-  iconSize: [42, 42],
-  iconAnchor: [21, 21],
-});
+const ambulanceGlyphMarkup = renderToStaticMarkup(
+  <Ambulance size={22} strokeWidth={2.2} aria-hidden="true" />
+);
 
-const emergencyAmbulanceMarkerIcon = new L.DivIcon({
-  className: 'admin-ambulance-emergency-icon',
-  html: `
-    <div style="
-      width: 42px;
-      height: 42px;
-      border-radius: 50%;
-      background: #dc2626;
-      color: white;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      border: 3px solid white;
-      box-shadow: 0 4px 14px rgba(220, 38, 38, 0.5);
-      font-size: 18px;
-      font-weight: 700;
-    ">!</div>
-  `,
-  iconSize: [42, 42],
-  iconAnchor: [21, 21],
-});
+const createAmbulanceMarkerIcon = (heading: number | undefined, isEmergency: boolean): L.DivIcon => {
+  const color = isEmergency ? '#b91c1c' : '#0f172a';
+  const shadow = isEmergency ? 'rgba(185, 28, 28, 0.4)' : 'rgba(15, 23, 42, 0.35)';
+  const rotation = heading ?? 0;
+  const directionArrow = heading === undefined ? '' : `
+    <span aria-hidden="true" style="
+      position: absolute;
+      z-index: 2;
+      top: 0;
+      left: 50%;
+      width: 0;
+      height: 0;
+      border-left: 6px solid transparent;
+      border-right: 6px solid transparent;
+      border-bottom: 12px solid ${color};
+      transform: translateX(-50%);
+    "></span>
+  `;
+
+  return new L.DivIcon({
+    className: isEmergency ? 'admin-ambulance-emergency-icon' : 'admin-ambulance-icon',
+    html: `
+      <div role="img" aria-label="${isEmergency ? 'Emergency ' : ''}ambulance direction marker" style="
+        position: relative;
+        width: 48px;
+        height: 48px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        transform: rotate(${rotation}deg);
+        transform-origin: center;
+      ">
+        ${directionArrow}
+        <span style="
+          position: absolute;
+          top: 7px;
+          left: 5px;
+          width: 38px;
+          height: 38px;
+          border: 3px solid white;
+          border-radius: 50%;
+          background: ${color};
+          color: white;
+          display: flex;
+          align-items: center;
+          justify-content: center;
+          box-shadow: 0 4px 14px ${shadow};
+        ">${ambulanceGlyphMarkup}</span>
+      </div>
+    `,
+    iconSize: [48, 48],
+    iconAnchor: [24, 24],
+  });
+};
 
 interface FitAmbulanceBoundsProps {
   points: [number, number][];
@@ -83,6 +105,8 @@ const FitAmbulanceBounds: React.FC<FitAmbulanceBoundsProps> = ({ points }) => {
 
   return null;
 };
+
+type GpsTimestamp = number | string;
 
 interface AmbulanceLocation {
   id: string;
@@ -123,7 +147,12 @@ interface AmbulanceLocation {
     signalScore?: number;
     isGpsStale?: boolean;
   };
-  lastUpdate?: number;
+  gpsTimestamp?: GpsTimestamp;
+  gpsAgeSeconds?: number;
+  isGpsStale?: boolean;
+  heading?: number;
+  animatePosition?: boolean;
+  lastUpdate?: GpsTimestamp;
   startedAt?: string;
 }
 
@@ -188,9 +217,9 @@ interface LiveAmbulanceApiItem {
   location: {
     latitude: number;
     longitude: number;
-    timestamp?: number;
+    timestamp?: GpsTimestamp;
   } | null;
-  lastUpdate?: number;
+  lastUpdate?: GpsTimestamp;
   emergency_active?: boolean;
   emergency_last_alert_at?: string;
   emergency_last_reason?: string;
@@ -203,6 +232,151 @@ interface NotificationItem {
   createdAt: number;
   level: 'info' | 'warning';
 }
+
+interface GpsFix {
+  latitude: number;
+  longitude: number;
+  timestampMs: number;
+  isGpsStale: boolean;
+  heading?: number;
+}
+
+interface AnimatedAmbulanceMarkerProps {
+  position: [number, number];
+  heading?: number;
+  isEmergency: boolean;
+  shouldAnimate: boolean;
+  transitionKey: string;
+  title: string;
+  children: React.ReactNode;
+}
+
+const toTimestampMs = (timestamp?: GpsTimestamp | null): number | undefined => {
+  if (timestamp === undefined || timestamp === null || (typeof timestamp === 'string' && timestamp.trim() === '')) return undefined;
+  if (typeof timestamp === 'number') {
+    if (!Number.isFinite(timestamp)) return undefined;
+    return timestamp < 1_000_000_000_000 ? timestamp * 1000 : timestamp;
+  }
+
+  const numericTimestamp = Number(timestamp);
+  if (Number.isFinite(numericTimestamp)) {
+    return numericTimestamp < 1_000_000_000_000 ? numericTimestamp * 1000 : numericTimestamp;
+  }
+
+  const parsedTimestamp = Date.parse(timestamp);
+  return Number.isFinite(parsedTimestamp) ? parsedTimestamp : undefined;
+};
+
+const getGpsAgeSeconds = (health: AmbulanceLocation['health'], timestamp: GpsTimestamp | undefined, now: number): number | undefined => {
+  if (typeof health?.gpsAgeSec === 'number' && Number.isFinite(health.gpsAgeSec)) {
+    return Math.max(0, health.gpsAgeSec);
+  }
+  const timestampMs = toTimestampMs(timestamp);
+  return timestampMs === undefined ? undefined : Math.max(0, (now - timestampMs) / 1000);
+};
+
+const getGpsFreshnessLabel = (ambulance: AmbulanceLocation): string => {
+  if (ambulance.isGpsStale) return 'Stale';
+  if (ambulance.gpsAgeSeconds !== undefined || ambulance.health?.isGpsStale === false) return 'Fresh';
+  return 'Age unknown';
+};
+
+const getGpsAgeLabel = (ageSeconds?: number): string => {
+  if (ageSeconds === undefined) return 'Age unavailable';
+  if (ageSeconds < 1) return 'Less than 1 sec ago';
+  if (ageSeconds < 60) return `${Math.floor(ageSeconds)} sec ago`;
+  const minutes = Math.floor(ageSeconds / 60);
+  const seconds = Math.floor(ageSeconds % 60);
+  return seconds === 0 ? `${minutes} min ago` : `${minutes} min ${seconds} sec ago`;
+};
+
+const formatLastUpdate = (timestamp?: GpsTimestamp): string => {
+  if (timestamp === undefined || timestamp === '') return 'Unknown';
+  const timestampMs = toTimestampMs(timestamp);
+  return timestampMs === undefined ? String(timestamp) : new Date(timestampMs).toLocaleString();
+};
+
+const getDistanceKm = (from: GpsFix, to: GpsFix): number => {
+  const earthRadiusKm = 6371;
+  const toRadians = (degrees: number) => degrees * (Math.PI / 180);
+  const latitudeDelta = toRadians(to.latitude - from.latitude);
+  const longitudeDelta = toRadians(to.longitude - from.longitude);
+  const fromLatitude = toRadians(from.latitude);
+  const toLatitude = toRadians(to.latitude);
+  const haversine = Math.sin(latitudeDelta / 2) ** 2
+    + Math.cos(fromLatitude) * Math.cos(toLatitude) * Math.sin(longitudeDelta / 2) ** 2;
+  const boundedHaversine = Math.min(1, Math.max(0, haversine));
+  return 2 * earthRadiusKm * Math.atan2(Math.sqrt(boundedHaversine), Math.sqrt(1 - boundedHaversine));
+};
+
+const getBearingDegrees = (from: GpsFix, to: GpsFix): number => {
+  const toRadians = (degrees: number) => degrees * (Math.PI / 180);
+  const fromLatitude = toRadians(from.latitude);
+  const toLatitude = toRadians(to.latitude);
+  const longitudeDelta = toRadians(to.longitude - from.longitude);
+  const y = Math.sin(longitudeDelta) * Math.cos(toLatitude);
+  const x = Math.cos(fromLatitude) * Math.sin(toLatitude)
+    - Math.sin(fromLatitude) * Math.cos(toLatitude) * Math.cos(longitudeDelta);
+  return (Math.atan2(y, x) * (180 / Math.PI) + 360) % 360;
+};
+
+const AnimatedAmbulanceMarker: React.FC<AnimatedAmbulanceMarkerProps> = ({
+  position,
+  heading,
+  isEmergency,
+  shouldAnimate,
+  transitionKey,
+  title,
+  children,
+}) => {
+  const [displayPosition, setDisplayPosition] = useState<[number, number]>(position);
+  const displayPositionRef = useRef<[number, number]>(position);
+  const latitude = position[0];
+  const longitude = position[1];
+  const icon = useMemo(() => createAmbulanceMarkerIcon(heading, isEmergency), [heading, isEmergency]);
+
+  useEffect(() => {
+    const target: [number, number] = [latitude, longitude];
+    const start = displayPositionRef.current;
+    const hasMovement = start[0] !== target[0] || start[1] !== target[1];
+    const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+    if (!shouldAnimate || !hasMovement || reduceMotion) {
+      displayPositionRef.current = target;
+      setDisplayPosition(target);
+      return;
+    }
+
+    let frameId = 0;
+    let startTime: number | undefined;
+    const animate = (time: number) => {
+      if (startTime === undefined) startTime = time;
+      const progress = Math.min((time - startTime) / MARKER_TRANSITION_MS, 1);
+      const easedProgress = 1 - Math.pow(1 - progress, 3);
+      const nextPosition: [number, number] = [
+        start[0] + (target[0] - start[0]) * easedProgress,
+        start[1] + (target[1] - start[1]) * easedProgress,
+      ];
+      displayPositionRef.current = nextPosition;
+      setDisplayPosition(nextPosition);
+
+      if (progress < 1) {
+        frameId = window.requestAnimationFrame(animate);
+      } else {
+        displayPositionRef.current = target;
+      }
+    };
+
+    frameId = window.requestAnimationFrame(animate);
+    return () => window.cancelAnimationFrame(frameId);
+  }, [latitude, longitude, shouldAnimate, transitionKey]);
+
+  return (
+    <Marker position={displayPosition} icon={icon} title={title}>
+      {children}
+    </Marker>
+  );
+};
 
 async function fetchRoutePath(
   originLat: number,
@@ -245,6 +419,7 @@ const LiveTracking: React.FC = () => {
   const [routePaths, setRoutePaths] = useState<Record<string, [number, number][]>>({});
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
   const previousTripsRef = useRef<Map<string, { routeNote?: string; isGpsStale?: boolean; routeSwitchCount?: number }>>(new Map());
+  const previousGpsFixesRef = useRef<Map<string, GpsFix>>(new Map());
 
   const mapBoundsPoints = useMemo<[number, number][]>(
     () =>
@@ -261,13 +436,6 @@ const LiveTracking: React.FC = () => {
     [ambulances]
   );
 
-  const formatLastUpdate = (timestamp?: number) => {
-    if (!timestamp || !Number.isFinite(timestamp)) {
-      return 'Unknown';
-    }
-    return new Date(timestamp).toLocaleTimeString();
-  };
-
   const loadLiveAmbulances = async (manual = false) => {
     if (manual) {
       setIsRefreshing(true);
@@ -275,9 +443,50 @@ const LiveTracking: React.FC = () => {
 
     try {
       const data = (await adminApi.getLiveAmbulances()) as LiveAmbulanceApiItem[];
+      const now = Date.now();
       const mapped = data
         .filter((item) => item.location && Number.isFinite(item.location.latitude) && Number.isFinite(item.location.longitude))
         .map((item, index) => {
+          const location = item.location!;
+          const tripId = item.tripId || `trip-live-${index}`;
+          const gpsTimestamp = location.timestamp;
+          const timestampMs = toTimestampMs(gpsTimestamp);
+          const gpsAgeSeconds = getGpsAgeSeconds(item.health, gpsTimestamp, now);
+          const isGpsStale = item.health?.isGpsStale === true
+            || (gpsAgeSeconds !== undefined && gpsAgeSeconds > GPS_STALE_THRESHOLD_SECONDS);
+          const previousFix = previousGpsFixesRef.current.get(tripId);
+          const currentFix: GpsFix | undefined = timestampMs === undefined ? undefined : {
+            latitude: location.latitude,
+            longitude: location.longitude,
+            timestampMs,
+            isGpsStale,
+            heading: previousFix?.heading,
+          };
+          let heading = previousFix?.heading;
+          let animatePosition = false;
+
+          if (
+            currentFix
+            && previousFix
+            && currentFix.timestampMs > previousFix.timestampMs
+            && !currentFix.isGpsStale
+            && !previousFix.isGpsStale
+          ) {
+            const elapsedMs = currentFix.timestampMs - previousFix.timestampMs;
+            const distanceKm = getDistanceKm(previousFix, currentFix);
+            const maximumPlausibleDistanceKm = MAX_SPEED_KMH * (elapsedMs / 3_600_000) + GPS_DISTANCE_TOLERANCE_KM;
+            const plausibleFix = elapsedMs <= MAX_FIX_GAP_MS && distanceKm <= maximumPlausibleDistanceKm;
+
+            if (plausibleFix && distanceKm >= MIN_HEADING_DISTANCE_KM) {
+              heading = getBearingDegrees(previousFix, currentFix);
+              animatePosition = true;
+            }
+          }
+
+          if (currentFix && (!previousFix || currentFix.timestampMs >= previousFix.timestampMs)) {
+            previousGpsFixesRef.current.set(tripId, { ...currentFix, heading });
+          }
+
           const routeDistance = Number(item.route?.distanceKm);
           const routeEta = Number(item.route?.etaMin);
           const destinationLatitude = Number(item.destination?.latitude);
@@ -285,11 +494,11 @@ const LiveTracking: React.FC = () => {
 
           return {
             id: item.tripId || item.driver?.id || `live-${index}`,
-            tripId: item.tripId || `trip-live-${index}`,
-            driverName: item.driver?.name || 'Unknown Driver',
-            ambulanceNumber: item.driver?.ambulanceNumber || `AMB-${100 + index}`,
-            latitude: item.location!.latitude,
-            longitude: item.location!.longitude,
+            tripId,
+            driverName: item.driver?.name || 'Driver not reported',
+            ambulanceNumber: item.driver?.ambulanceNumber || '',
+            latitude: location.latitude,
+            longitude: location.longitude,
             isEmergency: Boolean(item.emergency_active),
             emergencyLastAlertAt: item.emergency_last_alert_at || undefined,
             emergencyLastReason: item.emergency_last_reason || undefined,
@@ -315,7 +524,12 @@ const LiveTracking: React.FC = () => {
             predictionConfidence: Number.isFinite(Number(item.route?.predictionConfidence)) ? Number(item.route?.predictionConfidence) : undefined,
             predictionModel: item.route?.predictionModel,
             health: item.health,
-            lastUpdate: item.location?.timestamp || item.lastUpdate,
+            gpsTimestamp,
+            gpsAgeSeconds,
+            isGpsStale,
+            heading,
+            animatePosition,
+            lastUpdate: gpsTimestamp ?? item.lastUpdate,
             startedAt: item.startedAt,
           };
         });
@@ -325,9 +539,10 @@ const LiveTracking: React.FC = () => {
       const generated: NotificationItem[] = [];
 
       mapped.forEach((amb) => {
+        const unitLabel = amb.ambulanceNumber || 'Ambulance unit';
         current.set(amb.tripId, {
           routeNote: amb.routeNote,
-          isGpsStale: amb.health?.isGpsStale,
+          isGpsStale: amb.isGpsStale,
           routeSwitchCount: amb.routeSwitchCount,
         });
 
@@ -335,14 +550,14 @@ const LiveTracking: React.FC = () => {
         if (!old) {
           generated.push({
             id: `start-${amb.tripId}-${Date.now()}`,
-            message: `${amb.ambulanceNumber} trip started to ${amb.destination || 'hospital'}.`,
+            message: `${unitLabel} trip started to ${amb.destination || 'hospital'}.`,
             createdAt: Date.now(),
             level: 'info',
           });
         } else if (old.routeNote !== amb.routeNote && amb.routeNote) {
           generated.push({
             id: `route-${amb.tripId}-${Date.now()}`,
-            message: `${amb.ambulanceNumber} route changed: ${amb.routeNote}`,
+            message: `${unitLabel} route changed: ${amb.routeNote}`,
             createdAt: Date.now(),
             level: 'info',
           });
@@ -351,16 +566,16 @@ const LiveTracking: React.FC = () => {
         if ((amb.routeSwitchCount || 0) > (old?.routeSwitchCount || 0)) {
           generated.push({
             id: `reroute-${amb.tripId}-${Date.now()}`,
-            message: `${amb.ambulanceNumber} rerouted due to ${amb.routeLastSwitchReason || 'heavy traffic'}${amb.routeLastSwitchFrom || amb.routeLastSwitchTo ? ` (${amb.routeLastSwitchFrom || 'current'} -> ${amb.routeLastSwitchTo || 'next'})` : ''}.`,
+            message: `${unitLabel} rerouted due to ${amb.routeLastSwitchReason || 'heavy traffic'}${amb.routeLastSwitchFrom || amb.routeLastSwitchTo ? ` (${amb.routeLastSwitchFrom || 'current'} -> ${amb.routeLastSwitchTo || 'next'})` : ''}.`,
             createdAt: Date.now(),
             level: 'warning',
           });
         }
 
-        if (amb.health?.isGpsStale && !old?.isGpsStale) {
+        if (amb.isGpsStale && !old?.isGpsStale) {
           generated.push({
             id: `stale-${amb.tripId}-${Date.now()}`,
-            message: `${amb.ambulanceNumber} GPS update is stale.`,
+            message: `${unitLabel} GPS update is stale.`,
             createdAt: Date.now(),
             level: 'warning',
           });
@@ -417,7 +632,7 @@ const LiveTracking: React.FC = () => {
             amb.destinationLatitude === undefined ||
             amb.destinationLongitude === undefined
           ) {
-            return [amb.tripId, []] as const;
+            return [amb.tripId, [] as [number, number][]] as const;
           }
 
           const path = await fetchRoutePath(
@@ -562,18 +777,25 @@ const LiveTracking: React.FC = () => {
             })}
 
             {ambulances.map((amb) => (
-              <Marker
+              <AnimatedAmbulanceMarker
                 key={amb.id}
                 position={[amb.latitude, amb.longitude]}
-                icon={amb.isEmergency ? emergencyAmbulanceMarkerIcon : ambulanceMarkerIcon}
+                heading={amb.heading}
+                isEmergency={amb.isEmergency}
+                shouldAnimate={amb.animatePosition === true}
+                transitionKey={String(amb.gpsTimestamp ?? '')}
+                title={`${amb.ambulanceNumber || 'Unit not reported'} — ${amb.driverName}`}
               >
                 <Popup>
                   <div className="min-w-[220px] text-sm">
-                    <p className="font-semibold">{amb.ambulanceNumber}</p>
+                    <p className="font-semibold">{amb.ambulanceNumber || 'Unit not reported'}</p>
                     <p className="text-muted-foreground">Driver: {amb.driverName}</p>
                     <p className="text-muted-foreground">Trip: {amb.tripId}</p>
                     <p className="text-muted-foreground">
                       Last update: {formatLastUpdate(amb.lastUpdate)}
+                    </p>
+                    <p className="text-muted-foreground">
+                      GPS timestamp: {amb.gpsTimestamp === undefined ? 'Not provided' : String(amb.gpsTimestamp)}
                     </p>
                     {amb.destination && (
                       <p className="text-muted-foreground">Destination: {amb.destination}</p>
@@ -629,11 +851,11 @@ const LiveTracking: React.FC = () => {
                       </p>
                     )}
                     <p className="text-muted-foreground mt-1">
-                      {amb.latitude.toFixed(5)}, {amb.longitude.toFixed(5)}
+                      GPS coordinates: {amb.latitude}, {amb.longitude}
                     </p>
                   </div>
                 </Popup>
-              </Marker>
+              </AnimatedAmbulanceMarker>
             ))}
           </MapContainer>
         </Card>
@@ -666,7 +888,7 @@ const LiveTracking: React.FC = () => {
                         }`} />
                       </div>
                       <div>
-                        <p className="font-semibold">{ambulance.ambulanceNumber}</p>
+                        <p className="font-semibold">{ambulance.ambulanceNumber || 'Unit not reported'}</p>
                         <p className="text-sm text-muted-foreground">{ambulance.driverName}</p>
                       </div>
                     </div>
@@ -760,12 +982,26 @@ const LiveTracking: React.FC = () => {
                     Trip ID: {ambulance.tripId}
                   </div>
 
-                  <div className="mt-1 text-xs text-muted-foreground">
-                    Last update: {formatLastUpdate(ambulance.lastUpdate)}
+                  <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
+                    <Badge
+                      variant="outline"
+                      className={ambulance.isGpsStale
+                        ? 'border-destructive/40 bg-destructive/5 text-destructive'
+                        : getGpsFreshnessLabel(ambulance) === 'Fresh'
+                          ? 'border-emerald-600/30 bg-emerald-50 text-emerald-800 dark:border-emerald-900 dark:bg-emerald-950/30 dark:text-emerald-300'
+                          : 'border-amber-500/40 bg-amber-50 text-amber-800 dark:border-amber-900 dark:bg-amber-950/30 dark:text-amber-300'}
+                    >
+                      GPS {getGpsFreshnessLabel(ambulance)}
+                    </Badge>
+                    <span className="text-xs text-muted-foreground">{getGpsAgeLabel(ambulance.gpsAgeSeconds)}</span>
+                  </div>
+
+                  <div className="mt-2 text-xs text-muted-foreground">
+                    Last GPS update: {formatLastUpdate(ambulance.lastUpdate)}
                   </div>
 
                   <div className="mt-3 text-xs text-muted-foreground">
-                    Lat: {ambulance.latitude.toFixed(4)}, Lng: {ambulance.longitude.toFixed(4)}
+                    Coordinates: {ambulance.latitude}, {ambulance.longitude}
                   </div>
                 </CardContent>
               </Card>
