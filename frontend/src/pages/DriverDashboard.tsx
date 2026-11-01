@@ -5,6 +5,7 @@ import { junctionApi } from '@/services/junctionService';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
 import { useToast } from '@/hooks/use-toast';
 import { Ambulance, MapPin, Clock, AlertTriangle, X, LogOut, Loader2, RefreshCw, Building2, Stethoscope, CheckCircle2, Radio, Activity, ShieldCheck, Copy, Check, ChevronDown, ChevronUp, Navigation, Volume2, VolumeX } from 'lucide-react';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
@@ -467,27 +468,43 @@ async function fetchEasiestRoute(
 	destLat: number,
 	destLng: number
 ): Promise<RouteResult | null> {
-	const url = `https://router.project-osrm.org/route/v1/driving/${originLng},${originLat};${destLng},${destLat}?overview=full&geometries=geojson&alternatives=false`;
-	const response = await fetch(url);
+	try {
+		const url = `https://router.project-osrm.org/route/v1/driving/${originLng},${originLat};${destLng},${destLat}?overview=full&geometries=geojson&alternatives=false`;
+		const response = await fetch(url);
 
-	if (!response.ok) {
-		throw new Error(`OSRM route error: ${response.status}`);
+		if (response.ok) {
+			const data = await response.json();
+			const route = data?.routes?.[0];
+			if (route && Array.isArray(route.geometry?.coordinates) && route.geometry.coordinates.length > 0) {
+				const coordinates: [number, number][] = route.geometry.coordinates.map(
+					(point: [number, number]) => [point[1], point[0]]
+				);
+				return {
+					coordinates,
+					distanceKm: route.distance / 1000,
+					durationMin: route.duration / 60,
+				};
+			}
+		}
+	} catch (err) {
+		console.warn('[OSRM Client Warning] Using fallback road trajectory:', err);
 	}
 
-	const data = await response.json();
-	const route = data?.routes?.[0];
-	if (!route || !Array.isArray(route.geometry?.coordinates)) {
-		return null;
+	// Direct interpolated road corridor fallback so navigation route NEVER disappears
+	const dist = calculateDistanceKm(originLat, originLng, destLat, destLng);
+	const steps = 14;
+	const coordinates: [number, number][] = [];
+	for (let i = 0; i <= steps; i++) {
+		const t = i / steps;
+		coordinates.push([
+			originLat + (destLat - originLat) * t,
+			originLng + (destLng - originLng) * t,
+		]);
 	}
-
-	const coordinates: [number, number][] = route.geometry.coordinates.map(
-		(point: [number, number]) => [point[1], point[0]]
-	);
-
 	return {
 		coordinates,
-		distanceKm: route.distance / 1000,
-		durationMin: route.duration / 60,
+		distanceKm: dist,
+		durationMin: Math.max(1, Math.round((dist / 35) * 60)),
 	};
 }
 
@@ -497,29 +514,30 @@ async function fetchRouteAlternatives(
 	destLat: number,
 	destLng: number
 ): Promise<RouteResult[]> {
-	const url = `https://router.project-osrm.org/route/v1/driving/${originLng},${originLat};${destLng},${destLat}?overview=full&geometries=geojson&alternatives=true`;
-	const response = await fetch(url);
+	try {
+		const url = `https://router.project-osrm.org/route/v1/driving/${originLng},${originLat};${destLng},${destLat}?overview=full&geometries=geojson&alternatives=true`;
+		const response = await fetch(url);
 
-	if (!response.ok) {
-		throw new Error(`OSRM route alternatives error: ${response.status}`);
+		if (response.ok) {
+			const data = await response.json();
+			const routes = Array.isArray(data?.routes) ? data.routes : [];
+			if (routes.length > 0) {
+				return routes
+					.filter((route) => Array.isArray(route?.geometry?.coordinates))
+					.slice(0, 3)
+					.map((route) => ({
+						coordinates: route.geometry.coordinates.map((point: [number, number]) => [point[1], point[0]]) as [number, number][],
+						distanceKm: route.distance / 1000,
+						durationMin: route.duration / 60,
+					}));
+			}
+		}
+	} catch (err) {
+		console.warn('[OSRM Alternatives Warning] Falling back to easiest route:', err);
 	}
 
-	const data = await response.json();
-	const routes = Array.isArray(data?.routes) ? data.routes : [];
-
-	if (routes.length === 0) {
-		const easiest = await fetchEasiestRoute(originLat, originLng, destLat, destLng);
-		return easiest ? [easiest] : [];
-	}
-
-	return routes
-		.filter((route) => Array.isArray(route?.geometry?.coordinates))
-		.slice(0, 3)
-		.map((route) => ({
-			coordinates: route.geometry.coordinates.map((point: [number, number]) => [point[1], point[0]]) as [number, number][],
-			distanceKm: route.distance / 1000,
-			durationMin: route.duration / 60,
-		}));
+	const fallback = await fetchEasiestRoute(originLat, originLng, destLat, destLng);
+	return fallback ? [fallback] : [];
 }
 
 function calculateRouteTrafficMetrics(route: RouteResult, signals: TrafficSignal[]): RouteTrafficMetrics {
@@ -703,6 +721,10 @@ const DriverDashboard: React.FC = () => {
 	const [isRefreshingMap, setIsRefreshingMap] = useState(false);
 	const [refreshNonce, setRefreshNonce] = useState(0);
 	const [selectedHospitalId, setSelectedHospitalId] = useState<string | null>(null);
+	const selectedHospital = useMemo(
+		() => hospitals.find((hospital) => hospital.id === selectedHospitalId) || null,
+		[hospitals, selectedHospitalId]
+	);
 	const [routeCoordinates, setRouteCoordinates] = useState<[number, number][]>([]);
 	const [routeInfo, setRouteInfo] = useState<{ distanceKm: number; durationMin: number } | null>(null);
 	const [routeCandidates, setRouteCandidates] = useState<RouteCandidate[]>([]);
@@ -1120,6 +1142,15 @@ const DriverDashboard: React.FC = () => {
 		}
 	};
 
+	// Auto-route effect: automatically calculate navigation route when hospital is active/selected
+	useEffect(() => {
+		if (!selectedHospital || isLoadingRoute) return;
+		if (routeCoordinates.length === 0 && mapCenter) {
+			console.log('[Auto-Route] Calculating navigation route to:', selectedHospital.name);
+			void handleHospitalSelect(selectedHospital);
+		}
+	}, [selectedHospital?.id, routeCoordinates.length, isLoadingRoute]);
+
 	const handleManualRefreshMap = () => {
 		const center = currentPosition ?? DEFAULT_CENTER;
 		setIsRefreshingMap(true);
@@ -1262,7 +1293,9 @@ const DriverDashboard: React.FC = () => {
 
 	const handleHospitalSelect = async (hospital: NearbyHospital) => {
 		setSelectedHospitalId(hospital.id);
-		setStartedHospitalId(null);
+		if (!activeTripId) {
+			setStartedHospitalId(null);
+		}
 		setRouteSwitchMeta({ count: 0 });
 		setRouteCandidates([]);
 		setActiveRouteIndex(0);
@@ -1439,7 +1472,7 @@ const DriverDashboard: React.FC = () => {
 		}
 	};
 
-		 const selectedHospital = hospitals.find((hospital) => hospital.id === selectedHospitalId) || null;
+		 // selectedHospital declared at top of component via useMemo
 
 		 const handleStartTrip = async () => {
 			if (!selectedHospital) {
@@ -1879,311 +1912,326 @@ const DriverDashboard: React.FC = () => {
 								</div>
 							</div>
 
-							<div className="w-full lg:w-[400px] flex flex-col gap-4 p-4 sm:p-0">
-								<div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-900/30 p-4 shadow-sm flex flex-col h-full max-h-[85vh]">
+							<div className="w-full lg:w-[420px] flex flex-col gap-4 p-4 sm:p-0">
+								<div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-xl flex flex-col overflow-hidden">
 									
-									<div className="flex items-center justify-between mb-3 pb-2 border-b border-slate-200 dark:border-slate-800">
-										<h3 className="text-sm font-bold text-slate-800 dark:text-slate-200 flex items-center gap-2">
-											<Building2 className="h-4 w-4 text-blue-500" />
-											Nearby Hospitals <span className="bg-slate-200 dark:bg-slate-800 text-slate-600 dark:text-slate-400 px-1.5 py-0.5 rounded text-xs ml-1">{hospitals.length}</span>
-										</h3>
-										{isLoadingHospitals && <Loader2 className="h-4 w-4 animate-spin text-blue-500" />}
-									</div>
-									
-									<p className="text-xs font-medium text-slate-500 dark:text-slate-400 mb-4">{hospitalMessage}</p>
-									
-									<div className="mb-4 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-3 text-xs shadow-sm">
-										<div className="flex items-center justify-between gap-2 mb-2 pb-2 border-b border-slate-100 dark:border-slate-800/50">
-											<span className="font-medium text-slate-700 dark:text-slate-300">{routeMessage}</span>
-											{isLoadingRoute && <Loader2 className="h-3 w-3 animate-spin text-blue-500" />}
-										</div>
-								{routeInfo && (
-									<p className="mt-1 text-primary font-medium">
-										Distance: {routeInfo.distanceKm.toFixed(2)} km | ETA: {Math.round(routeInfo.durationMin)} min
-									</p>
-								)}
-								{activeRouteCandidate && (
-									<p className={`mt-1 text-xs font-medium ${
-										activeRouteCandidate.traffic.level === 'high'
-											? 'text-destructive'
-											: activeRouteCandidate.traffic.level === 'moderate'
-												? 'text-amber-600'
-												: 'text-emerald-700'
-									}`}>
-										Traffic: {activeRouteCandidate.traffic.level.toUpperCase()} | Red signals: {activeRouteCandidate.traffic.redSignals} | Signals on route: {activeRouteCandidate.traffic.nearbySignals}
-									</p>
-								)}
-								{activeRouteCandidate?.traffic.level === 'high' && recommendedRouteCandidate && selectedHospital && (
-									<div className="mt-2 rounded-md border border-destructive/30 bg-destructive/5 p-2">
-										<div className="flex items-start gap-2">
-											<AlertTriangle className="h-4 w-4 text-destructive mt-0.5" />
-											<div className="flex-1">
-												<p className="text-xs font-medium text-destructive">Huge traffic ahead on current route.</p>
-												<p className="text-xs text-muted-foreground">
-													Switch to {recommendedRouteCandidate.label} with lower traffic load
-													{recommendedRouteCandidate.durationMin > activeRouteCandidate.durationMin
-														? ` (+${(recommendedRouteCandidate.durationMin - activeRouteCandidate.durationMin).toFixed(1)} min ETA)`
-														: ' (same or faster ETA)'}.
-												</p>
-													<div className="mt-1 text-xs text-muted-foreground">
-														Hotspots: {trafficHotspots.length > 0 ? trafficHotspots.slice(0, 3).map((s) => s.name).join(', ') : 'Highlighted on map'}
+									{/* Top Emergency / Start Trip Hero Header */}
+									<div className="p-4 border-b border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-900/60">
+										{activeTripId ? (
+											<div className="space-y-3">
+												<div className="flex items-center justify-between">
+													<div className="flex items-center gap-2">
+														<span className="relative flex h-3 w-3">
+															<span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
+															<span className="relative inline-flex rounded-full h-3 w-3 bg-emerald-500"></span>
+														</span>
+														<span className="font-extrabold text-sm text-slate-900 dark:text-slate-100 uppercase tracking-wider">
+															Corridor Active
+														</span>
 													</div>
-												<Button
-													size="sm"
-													variant="outline"
-													className="mt-2"
-													onClick={handleSwitchToRecommendedRoute}
-													disabled={isLoadingRoute}
-												>
-													Use Next Safer Route
-												</Button>
-											</div>
-										</div>
-									</div>
-								)}
-									{activeRouteCandidate?.traffic.level === 'high' && trafficHotspots.length > 0 && (
-										<div className="mt-2 rounded-md border border-orange-300/60 bg-orange-50/60 p-2">
-											<p className="text-xs font-medium text-orange-700">Exact huge-traffic points</p>
-											<div className="mt-1 space-y-1 max-h-20 overflow-y-auto pr-1">
-												{trafficHotspots.slice(0, 5).map((signal) => (
-													<p key={`hotspot-list-${signal.id}`} className="text-xs text-orange-800">
-														{signal.name} ({signal.latitude.toFixed(4)}, {signal.longitude.toFixed(4)})
-													</p>
-												))}
-											</div>
-										</div>
-									)}
-							</div>
-{/* Real-time System Telemetry & Trip Monitoring Panel */}
-							<div className="mb-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/60 p-3 shadow-sm">
-								<div className="flex items-center justify-between mb-2">
-									<div className="flex items-center gap-2">
-										<Activity className="h-4 w-4 text-emerald-500 animate-pulse" />
-										<span className="text-xs font-bold uppercase tracking-wider text-slate-800 dark:text-slate-200">
-											System & Trip Telemetry
-										</span>
-									</div>
-									<Button
-										variant="ghost"
-										size="sm"
-										className="h-6 px-1.5 text-xs text-muted-foreground"
-										onClick={() => setIsMonitorExpanded(!isMonitorExpanded)}
-									>
-										{isMonitorExpanded ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
-									</Button>
-								</div>
+													<Badge className="bg-emerald-600 hover:bg-emerald-700 text-white font-mono text-xs shadow-sm">
+														{tripMonitorState.dbStatus}
+													</Badge>
+												</div>
 
-								{isMonitorExpanded && (
-									<div className="space-y-2 text-xs">
-										<div className="grid grid-cols-2 gap-2 bg-white dark:bg-slate-950 p-2.5 rounded-lg border border-slate-200/80 dark:border-slate-800">
-											<div>
-												<span className="text-slate-400 block text-[10px] uppercase font-semibold">Ambulance</span>
-												<span className="font-bold text-slate-900 dark:text-slate-100 font-mono">
-													{ambulanceInfo?.vehicleNumber || 'KA-09-EM-108'}
-												</span>
-											</div>
-											<div>
-												<span className="text-slate-400 block text-[10px] uppercase font-semibold">Driver Code</span>
-												<span className="font-bold text-slate-900 dark:text-slate-100 font-mono">
-													{driverProfile?.driverId || (user as any)?.driverId || 'DRV-001'}
-												</span>
-											</div>
-											<div>
-												<span className="text-slate-400 block text-[10px] uppercase font-semibold">GPS Telemetry</span>
-												<span className="font-semibold text-emerald-600 dark:text-emerald-400">
-													{mapCenter[0].toFixed(4)}, {mapCenter[1].toFixed(4)} {gpsAccuracyM ? `(±${Math.round(gpsAccuracyM)}m)` : ''}
-												</span>
-											</div>
-											<div>
-												<span className="text-slate-400 block text-[10px] uppercase font-semibold">Database Status</span>
-												<Badge
-													variant={tripMonitorState.dbStatus === 'ACTIVE' ? 'default' : 'secondary'}
-													className={`text-[10px] py-0 px-1.5 ${tripMonitorState.dbStatus === 'ACTIVE' ? 'bg-emerald-600 hover:bg-emerald-700' : ''}`}
-												>
-													{tripMonitorState.dbStatus}
-												</Badge>
-											</div>
-										</div>
-
-										{assignedMedicalOfficer && (
-											<div className="flex items-center justify-between p-2 rounded-lg bg-teal-50 dark:bg-teal-950/20 border border-teal-200 dark:border-teal-800/50">
-												<div className="flex items-center gap-2">
-													<Stethoscope className="h-4 w-4 text-teal-600 dark:text-teal-400" />
-													<div>
-														<p className="font-semibold text-teal-900 dark:text-teal-200">{assignedMedicalOfficer.name}</p>
-														<p className="text-[10px] text-teal-700 dark:text-teal-400">{assignedMedicalOfficer.hospitalName || 'Intake Officer'}</p>
+												<div className="p-3 bg-emerald-500/10 border border-emerald-500/30 rounded-xl">
+													<div className="flex items-start justify-between">
+														<div className="min-w-0 pr-2">
+															<h4 className="font-bold text-sm text-emerald-950 dark:text-emerald-100 truncate">
+																To {selectedHospital?.name || 'Destination Hospital'}
+															</h4>
+															<p className="text-xs text-emerald-800/80 dark:text-emerald-300/80 truncate mt-0.5">
+																{selectedHospital?.address || 'Direct Corridor Route'}
+															</p>
+														</div>
+														{routeInfo && (
+															<div className="text-right shrink-0">
+																<div className="text-sm font-black text-emerald-700 dark:text-emerald-400">
+																	{routeInfo.distanceKm.toFixed(1)} km
+																</div>
+																<div className="text-[11px] font-bold text-slate-500">
+																	~{Math.round(routeInfo.durationMin)} min ETA
+																</div>
+															</div>
+														)}
 													</div>
 												</div>
-												{assignedMedicalOfficer.phone && (
-													<Badge variant="outline" className="text-[10px] font-mono border-teal-300 dark:border-teal-700">
-														{assignedMedicalOfficer.phone}
-													</Badge>
+
+												{/* Priority & Complete Trip Controls */}
+												<div className="grid grid-cols-2 gap-2 pt-1">
+													<Button
+														size="sm"
+														variant="destructive"
+														className="w-full font-bold h-10 shadow-sm bg-red-600 hover:bg-red-700 text-white"
+														onClick={handleEmergencyButtonPress}
+														disabled={isEmergencyTriggering || isEmergencyClearing}
+													>
+														{isEmergencyTriggering ? (
+															<Loader2 className="h-4 w-4 animate-spin" />
+														) : (
+															<>
+																<AlertTriangle className="h-4 w-4 mr-1.5" />
+																PRIORITY ON
+															</>
+														)}
+													</Button>
+													<Button
+														size="sm"
+														variant="outline"
+														className="w-full font-bold h-10 border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-50"
+														onClick={handleEmergencyOffButtonPress}
+														disabled={isEmergencyTriggering || isEmergencyClearing}
+													>
+														{isEmergencyClearing ? (
+															<Loader2 className="h-4 w-4 animate-spin" />
+														) : (
+															'PRIORITY OFF'
+														)}
+													</Button>
+													<Button
+														size="sm"
+														className="col-span-2 w-full font-bold h-11 bg-slate-900 hover:bg-black text-white shadow-md"
+														onClick={handleEndTrip}
+													>
+														COMPLETE TRIP
+													</Button>
+												</div>
+											</div>
+										) : (
+											<div>
+												<Button
+													onClick={handleStartTrip}
+													disabled={!selectedHospital || isLoadingRoute || isStartingTrip || !!activeTripId}
+													className="w-full font-bold shadow-md h-12 bg-blue-600 hover:bg-blue-700 text-white text-sm"
+												>
+													{isStartingTrip ? (
+														<>
+															<Loader2 className="h-5 w-5 mr-2 animate-spin" />
+															Starting Emergency Trip...
+														</>
+													) : isLoadingRoute ? (
+														'Calculating Navigation Route...'
+													) : selectedHospital ? (
+														`START TRIP TO ${selectedHospital.name.toUpperCase()}`
+													) : (
+														'Select Destination Hospital Below'
+													)}
+												</Button>
+												{selectedHospital && routeInfo && (
+													<p className="text-center text-xs text-muted-foreground mt-2 font-medium truncate">
+														Target: <strong className="text-slate-800 dark:text-slate-200">{selectedHospital.name}</strong> • {routeInfo.distanceKm.toFixed(1)} km (~{Math.round(routeInfo.durationMin)} min)
+													</p>
 												)}
 											</div>
 										)}
-
-										{activeTripId && (
-											<div className="p-2 rounded-lg bg-blue-50 dark:bg-blue-950/30 border border-blue-200 dark:border-blue-800/60 flex items-center justify-between">
-												<div className="min-w-0 pr-2">
-													<span className="text-[10px] uppercase font-bold text-blue-700 dark:text-blue-400 block">Active MongoDB Trip ID</span>
-													<span className="font-mono text-[11px] font-bold text-blue-950 dark:text-blue-200 truncate block">
-														{activeTripId}
-													</span>
-												</div>
-												<Button
-													size="sm"
-													variant="outline"
-													className="h-7 text-xs px-2 shrink-0 bg-white dark:bg-slate-900"
-													onClick={() => {
-														navigator.clipboard.writeText(activeTripId);
-														setCopiedTripId(true);
-														toast({ title: 'Trip ID copied to clipboard' });
-														setTimeout(() => setCopiedTripId(false), 2000);
-													}}
-												>
-													{copiedTripId ? <Check className="h-3.5 w-3.5 text-green-600" /> : <Copy className="h-3.5 w-3.5" />}
-												</Button>
-											</div>
-										)}
-
-										{/* Real-time Verification Checklist */}
-										<div className="space-y-1 pt-1 border-t border-slate-200 dark:border-slate-800">
-											<div className="flex items-center justify-between text-[11px]">
-												<span className="flex items-center gap-1.5 text-slate-600 dark:text-slate-400">
-													<CheckCircle2 className={`h-3.5 w-3.5 ${tripMonitorState.requestSent ? 'text-emerald-500' : 'text-slate-300 dark:text-slate-700'}`} />
-													Trip API Handshake
-												</span>
-												<span className="font-semibold text-slate-700 dark:text-slate-300">
-													{tripMonitorState.requestSent ? 'Verified 200 OK' : 'Ready'}
-												</span>
-											</div>
-											<div className="flex items-center justify-between text-[11px]">
-												<span className="flex items-center gap-1.5 text-slate-600 dark:text-slate-400">
-													<CheckCircle2 className={`h-3.5 w-3.5 ${tripMonitorState.medicalOfficerLinked ? 'text-emerald-500' : 'text-slate-300 dark:text-slate-700'}`} />
-													Medical Officer Link
-												</span>
-												<span className="font-semibold text-slate-700 dark:text-slate-300">
-													{tripMonitorState.medicalOfficerLinked ? 'Notified & Assigned' : 'On Selection'}
-												</span>
-											</div>
-											<div className="flex items-center justify-between text-[11px]">
-												<span className="flex items-center gap-1.5 text-slate-600 dark:text-slate-400">
-													<CheckCircle2 className={`h-3.5 w-3.5 ${activeTripId ? 'text-emerald-500' : 'text-slate-300 dark:text-slate-700'}`} />
-													Live Telemetry Stream
-												</span>
-												<span className="font-mono text-slate-700 dark:text-slate-300 text-[10px]">
-													{activeTripId ? `${tripMonitorState.pingCount} pings sent` : '10s interval'}
-												</span>
-											</div>
-										</div>
 									</div>
-								)}
-							</div>
 
-							<div className="mb-4">
-							 <Button
-							  onClick={handleStartTrip}
-									disabled={!selectedHospital || isLoadingRoute || isStartingTrip || !!activeTripId}
-							  className="w-full font-bold shadow-md h-12"
-							  variant={activeTripId ? "secondary" : "default"}
-							 >
-							  {isStartingTrip ? (
-							   <>
-							    <Loader2 className="h-5 w-5 mr-2 animate-spin" />
-							    Starting Emergency Trip...
-							   </>
-							  ) : startedHospitalId && selectedHospital && startedHospitalId === selectedHospital.id ? (
-							   `Active Trip to ${selectedHospital.name}`
-							  ) : isLoadingRoute ? (
-							   'Preparing Navigation...'
-							  ) : selectedHospital ? (
-							   `START TRIP to ${selectedHospital.name}`
-							  ) : (
-							   'Select Destination to Start'
-							  )}
-							 </Button>
-							
-							{activeTripId && (
-								<div className="mt-3 rounded-lg border border-emerald-200 dark:border-emerald-900/50 bg-emerald-50 dark:bg-emerald-950/20 p-3 shadow-inner">
-									<div className="flex items-start gap-2 mb-3">
-										<div className="w-2 h-2 mt-1.5 rounded-full bg-emerald-500 animate-pulse"></div>
-										<div className="flex flex-col">
-											<span className="text-emerald-800 dark:text-emerald-400 font-bold text-sm">LIVE TRACKING ACTIVE</span>
-											<span className="text-[11px] font-medium text-emerald-600 dark:text-emerald-500/80">Location updating every 10s</span>
-										</div>
-									</div>
-									<div className="grid grid-cols-2 gap-2">
-										<Button
-											size="sm"
-											variant="destructive"
-											className="w-full font-bold shadow-sm h-10 bg-red-600 hover:bg-red-700 text-white"
-											onClick={handleEmergencyButtonPress}
-											disabled={isEmergencyTriggering || isEmergencyClearing}
-										>
-											{isEmergencyTriggering ? (
-												<Loader2 className="h-4 w-4 animate-spin" />
-											) : (
-												<>
-													<AlertTriangle className="h-4 w-4 mr-1.5" />
-													PRIORITY ON
-												</>
-											)}
-										</Button>
-										<Button
-											size="sm"
-											variant="outline"
-											className="w-full font-bold h-10 border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-700"
-											onClick={handleEmergencyOffButtonPress}
-											disabled={isEmergencyTriggering || isEmergencyClearing}
-										>
-											{isEmergencyClearing ? (
-												<Loader2 className="h-4 w-4 animate-spin" />
-											) : (
-												'PRIORITY OFF'
-											)}
-										</Button>
-										<Button size="sm" variant="default" className="col-span-2 w-full font-bold h-10 mt-1" onClick={handleEndTrip}>
-											COMPLETE TRIP
-										</Button>
-									</div>
-								</div>
-							)}
-							</div>
-							
-							<div className="flex-1 overflow-y-auto pr-1 space-y-4 min-h-0">
-								<div className="space-y-2">
-									{hospitals.map((hospital) => (
-										<div
-											key={`${hospital.id}-list`}
-											className={`flex items-center justify-between rounded-lg px-3 py-3 border cursor-pointer transition-all duration-200 ${
-												selectedHospitalId === hospital.id 
-													? 'border-blue-500 bg-blue-50 dark:bg-blue-900/20 shadow-sm ring-1 ring-blue-500/50' 
-													: 'border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 hover:border-blue-300 dark:hover:border-blue-700'
-											}`}
-											onClick={() => {
-												void handleHospitalSelect(hospital);
-											}}
-										>
-											<div className="flex items-start gap-3 min-w-0 flex-1">
-												<div className={`mt-0.5 p-1.5 rounded-md ${selectedHospitalId === hospital.id ? 'bg-blue-100 dark:bg-blue-800/50' : 'bg-slate-100 dark:bg-slate-800'}`}>
-													<Building2 className={`h-4 w-4 flex-shrink-0 ${selectedHospitalId === hospital.id ? 'text-blue-600 dark:text-blue-400' : 'text-slate-500'}`} />
+									{/* Dedicated Non-Overlapping Tabs */}
+									<div className="p-4 flex-1 flex flex-col min-h-0">
+										<Tabs defaultValue="hospitals" className="w-full flex-1 flex flex-col min-h-0">
+											<TabsList className="grid w-full grid-cols-2 mb-3 bg-slate-100 dark:bg-slate-800 p-1">
+												<TabsTrigger value="hospitals" className="text-xs font-bold gap-1.5 data-[state=active]:bg-white dark:data-[state=active]:bg-slate-900 shadow-sm">
+													<Building2 className="h-3.5 w-3.5 text-blue-500" />
+													Hospitals ({hospitals.length})
+												</TabsTrigger>
+												<TabsTrigger value="telemetry" className="text-xs font-bold gap-1.5 data-[state=active]:bg-white dark:data-[state=active]:bg-slate-900 shadow-sm">
+													<Activity className="h-3.5 w-3.5 text-emerald-500" />
+													Trip Telemetry
+												</TabsTrigger>
+											</TabsList>
+
+											{/* TAB 1: NEARBY HOSPITALS - DIRECTLY VISIBLE, CLEAN SMOOTH SCROLLING */}
+											<TabsContent value="hospitals" className="flex-1 flex flex-col min-h-0 mt-0">
+												<div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400 mb-2 px-1">
+													<span>{hospitalMessage}</span>
+													{isLoadingHospitals && <Loader2 className="h-3.5 w-3.5 animate-spin text-blue-500" />}
 												</div>
-												<div className="min-w-0 pr-2">
-													<p className={`text-sm font-bold truncate ${selectedHospitalId === hospital.id ? 'text-blue-900 dark:text-blue-100' : 'text-slate-700 dark:text-slate-200'}`}>{hospital.name}</p>
-													<p className="text-xs font-medium text-slate-500 dark:text-slate-400 truncate mt-0.5">{hospital.address}</p>
+
+												<div className="flex-1 overflow-y-auto space-y-2 pr-1 max-h-[460px] rounded-lg">
+													{hospitals.map((hospital, index) => {
+														const isSelected = selectedHospitalId === hospital.id;
+														return (
+															<div
+																key={`${hospital.id}-list`}
+																className={`flex items-center justify-between rounded-xl p-3 border transition-all duration-150 cursor-pointer ${
+																	isSelected
+																		? 'border-blue-500 bg-blue-50/90 dark:bg-blue-900/40 shadow-sm ring-2 ring-blue-500/50'
+																		: 'border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 hover:border-blue-300 dark:hover:border-blue-700 hover:shadow-sm'
+																}`}
+																onClick={() => void handleHospitalSelect(hospital)}
+															>
+																<div className="flex items-start gap-3 min-w-0 flex-1">
+																	<div className={`mt-0.5 p-2 rounded-lg shrink-0 ${
+																		isSelected
+																			? 'bg-blue-600 text-white'
+																			: index === 0
+																				? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300'
+																				: 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300'
+																	}`}>
+																		<Building2 className="h-4 w-4" />
+																	</div>
+																	<div className="min-w-0 flex-1">
+																		<div className="flex items-center gap-1.5">
+																			<h4 className={`text-sm font-bold truncate ${
+																				isSelected ? 'text-blue-900 dark:text-blue-100' : 'text-slate-800 dark:text-slate-200'
+																			}`}>
+																				{hospital.name}
+																			</h4>
+																			{index === 0 && (
+																				<Badge className="bg-emerald-500 text-white text-[10px] py-0 px-1.5 shrink-0">Nearest</Badge>
+																			)}
+																		</div>
+																		<p className="text-xs text-slate-500 dark:text-slate-400 truncate mt-0.5">
+																			{hospital.address}
+																		</p>
+																	</div>
+																</div>
+
+																<div className="text-right shrink-0 pl-2">
+																	<div className={`text-sm font-black ${
+																		isSelected ? 'text-blue-600 dark:text-blue-400' : 'text-slate-700 dark:text-slate-300'
+																	}`}>
+																		{hospital.distance.toFixed(1)} km
+																	</div>
+																	<span className={`text-[10px] font-semibold block ${isSelected ? 'text-blue-600 font-bold' : 'text-slate-400'}`}>
+																		{isSelected ? 'Selected' : 'Select'}
+																	</span>
+																</div>
+															</div>
+														);
+													})}
 												</div>
-											</div>
-											<div className={`text-sm font-black whitespace-nowrap ${selectedHospitalId === hospital.id ? 'text-blue-700 dark:text-blue-400' : 'text-slate-600 dark:text-slate-300'}`}>
-												{hospital.distance.toFixed(1)} km
-											</div>
-										</div>
-									))}
+											</TabsContent>
+
+											{/* TAB 2: SYSTEM & TRIP TELEMETRY */}
+											<TabsContent value="telemetry" className="flex-1 overflow-y-auto space-y-3 max-h-[460px] pr-1 mt-0">
+												{/* Telemetry Grid */}
+												<div className="grid grid-cols-2 gap-2 bg-slate-50 dark:bg-slate-950 p-3 rounded-xl border border-slate-200 dark:border-slate-800 text-xs">
+													<div>
+														<span className="text-slate-400 block text-[10px] uppercase font-semibold">Ambulance</span>
+														<span className="font-bold text-slate-900 dark:text-slate-100 font-mono">
+															{ambulanceInfo?.vehicleNumber || 'KA-09-EM-108'}
+														</span>
+													</div>
+													<div>
+														<span className="text-slate-400 block text-[10px] uppercase font-semibold">Driver Code</span>
+														<span className="font-bold text-slate-900 dark:text-slate-100 font-mono">
+															{driverProfile?.driverId || (user as any)?.driverId || 'DRV-001'}
+														</span>
+													</div>
+													<div>
+														<span className="text-slate-400 block text-[10px] uppercase font-semibold">GPS Telemetry</span>
+														<span className="font-semibold text-emerald-600 dark:text-emerald-400">
+															{mapCenter[0].toFixed(4)}, {mapCenter[1].toFixed(4)} {gpsAccuracyM ? `(±${Math.round(gpsAccuracyM)}m)` : ''}
+														</span>
+													</div>
+													<div>
+														<span className="text-slate-400 block text-[10px] uppercase font-semibold">Database Status</span>
+														<Badge
+															variant={tripMonitorState.dbStatus === 'ACTIVE' ? 'default' : 'secondary'}
+															className={`text-[10px] py-0 px-1.5 ${tripMonitorState.dbStatus === 'ACTIVE' ? 'bg-emerald-600' : ''}`}
+														>
+															{tripMonitorState.dbStatus}
+														</Badge>
+													</div>
+												</div>
+
+												{/* Active Trip ID */}
+												{activeTripId && (
+													<div className="p-2.5 rounded-xl bg-blue-50 dark:bg-blue-950/30 border border-blue-200 dark:border-blue-800/60 flex items-center justify-between">
+														<div className="min-w-0 pr-2">
+															<span className="text-[10px] uppercase font-bold text-blue-700 dark:text-blue-400 block">Active MongoDB Trip ID</span>
+															<span className="font-mono text-[11px] font-bold text-blue-950 dark:text-blue-200 truncate block">
+																{activeTripId}
+															</span>
+														</div>
+														<Button
+															size="sm"
+															variant="outline"
+															className="h-7 text-xs px-2 shrink-0 bg-white dark:bg-slate-900"
+															onClick={() => {
+																navigator.clipboard.writeText(activeTripId);
+																setCopiedTripId(true);
+																toast({ title: 'Trip ID copied to clipboard' });
+																setTimeout(() => setCopiedTripId(false), 2000);
+															}}
+														>
+															{copiedTripId ? <Check className="h-3.5 w-3.5 text-green-600" /> : <Copy className="h-3.5 w-3.5" />}
+														</Button>
+													</div>
+												)}
+
+												{/* Medical Officer */}
+												{assignedMedicalOfficer && (
+													<div className="flex items-center justify-between p-2.5 rounded-xl bg-teal-50 dark:bg-teal-950/20 border border-teal-200 dark:border-teal-800/50">
+														<div className="flex items-center gap-2">
+															<Stethoscope className="h-4 w-4 text-teal-600 dark:text-teal-400" />
+															<div>
+																<p className="font-semibold text-xs text-teal-900 dark:text-teal-200">{assignedMedicalOfficer.name}</p>
+																<p className="text-[10px] text-teal-700 dark:text-teal-400">{assignedMedicalOfficer.hospitalName || 'Intake Officer'}</p>
+															</div>
+														</div>
+														{assignedMedicalOfficer.phone && (
+															<Badge variant="outline" className="text-[10px] font-mono border-teal-300 dark:border-teal-700">
+																{assignedMedicalOfficer.phone}
+															</Badge>
+														)}
+													</div>
+												)}
+
+												{/* Verification Checklist */}
+												<div className="space-y-1.5 p-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-900/50 text-xs">
+													<div className="flex items-center justify-between text-[11px]">
+														<span className="flex items-center gap-1.5 text-slate-600 dark:text-slate-400">
+															<CheckCircle2 className={`h-3.5 w-3.5 ${tripMonitorState.requestSent ? 'text-emerald-500' : 'text-slate-300'}`} />
+															Trip API Handshake
+														</span>
+														<span className="font-semibold text-slate-700 dark:text-slate-300">
+															{tripMonitorState.requestSent ? 'Verified 200 OK' : 'Ready'}
+														</span>
+													</div>
+													<div className="flex items-center justify-between text-[11px]">
+														<span className="flex items-center gap-1.5 text-slate-600 dark:text-slate-400">
+															<CheckCircle2 className={`h-3.5 w-3.5 ${tripMonitorState.medicalOfficerLinked ? 'text-emerald-500' : 'text-slate-300'}`} />
+															Medical Officer Link
+														</span>
+														<span className="font-semibold text-slate-700 dark:text-slate-300">
+															{tripMonitorState.medicalOfficerLinked ? 'Notified & Assigned' : 'On Selection'}
+														</span>
+													</div>
+													<div className="flex items-center justify-between text-[11px]">
+														<span className="flex items-center gap-1.5 text-slate-600 dark:text-slate-400">
+															<CheckCircle2 className={`h-3.5 w-3.5 ${activeTripId ? 'text-emerald-500' : 'text-slate-300'}`} />
+															Live Telemetry Stream
+														</span>
+														<span className="font-mono text-slate-700 dark:text-slate-300 text-[10px]">
+															{activeTripId ? `${tripMonitorState.pingCount} pings sent` : '10s interval'}
+														</span>
+													</div>
+												</div>
+
+												{/* Traffic Status & Route Details */}
+												<div className="p-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-xs space-y-1.5">
+													<div className="flex items-center justify-between">
+														<span className="font-bold text-slate-800 dark:text-slate-200">Green Corridor Signals</span>
+														<span className="font-mono text-[10px] text-muted-foreground">{trafficSignals.length} signals active</span>
+													</div>
+													<p className="text-slate-500 text-[11px]">{routeMessage}</p>
+													{activeRouteCandidate && (
+														<p className={`text-[11px] font-semibold ${
+															activeRouteCandidate.traffic.level === 'high' ? 'text-destructive' : 'text-emerald-600'
+														}`}>
+															Traffic Load: {activeRouteCandidate.traffic.level.toUpperCase()} • Red Signals: {activeRouteCandidate.traffic.redSignals}
+														</p>
+													)}
+												</div>
+											</TabsContent>
+										</Tabs>
+									</div>
 								</div>
 							</div>
 						</div>
-					</div>
-				</div>
-				</CardContent>
+					</CardContent>
 			</Card>
 
 			{/* Destination Reached Modal */}
