@@ -61,6 +61,7 @@ class MedicalOfficerCreateSchema(BaseModel):
     name: str
     email: EmailStr
     username: str
+    phone: Optional[str] = None
     password: Optional[str] = None
     sendTo: Optional[EmailStr] = None
 

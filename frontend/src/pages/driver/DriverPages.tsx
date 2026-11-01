@@ -483,10 +483,11 @@ export const DriverTrip: React.FC = () => {
     if (!stored) return;
     setActiveTripId(stored);
     setIsLoading(true);
-    const base = (import.meta.env.VITE_API_BASE_URL || '').trim() || '/api';
-    fetch(`${base}/trip/status/${stored}`, {
-      headers: { Authorization: `Bearer ${localStorage.getItem('token') || ''}`, 'ngrok-skip-browser-warning': 'true' },
-    }).then((r) => r.json()).then((d) => setTripData(d)).catch(() => {}).finally(() => setIsLoading(false));
+    tripApi
+      .getStatus(stored)
+      .then((d) => setTripData(d))
+      .catch(() => {})
+      .finally(() => setIsLoading(false));
   }, []);
 
   return (
@@ -527,9 +528,28 @@ export const DriverTrip: React.FC = () => {
 // ── DriverHistory ─────────────────────────────────────────────────────────────
 export const DriverHistory: React.FC = () => {
   const [history, setHistory] = useState<any[]>([]);
+  const [isLoading, setIsLoading] = useState(true);
 
   useEffect(() => {
-    try { const raw = localStorage.getItem('driverTripHistory'); if (raw) setHistory(JSON.parse(raw)); } catch { /* ignore */ }
+    let localHistory: any[] = [];
+    try {
+      const raw = localStorage.getItem('driverTripHistory');
+      if (raw) localHistory = JSON.parse(raw);
+    } catch { /* ignore */ }
+
+    tripApi
+      .getHistory()
+      .then((serverHistory) => {
+        if (Array.isArray(serverHistory) && serverHistory.length > 0) {
+          setHistory(serverHistory);
+        } else {
+          setHistory(localHistory);
+        }
+      })
+      .catch(() => {
+        setHistory(localHistory);
+      })
+      .finally(() => setIsLoading(false));
   }, []);
 
   return (

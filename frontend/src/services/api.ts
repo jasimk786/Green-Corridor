@@ -167,8 +167,8 @@ export const onboardingApi = {
     return response.data as { id: string; status: string };
   },
 
-  createMedicalOfficer: async (data: { hospitalId?: string; hospitalName?: string; name: string; email: string; username: string; password?: string; sendTo?: string }): Promise<IssuedCredentials> => {
-    const response = await api.post<IssuedCredentials>('/tmc/medical-officers', data);
+  createMedicalOfficer: async (data: { hospitalId?: string; hospitalName?: string; name: string; email: string; username: string; phone?: string; password?: string; sendTo?: string }): Promise<IssuedCredentials> => {
+    const response = await api.post<IssuedCredentials>('/admin/medical-officers', data);
     return response.data;
   },
 
@@ -278,6 +278,16 @@ export const tripApi = {
 
   endTrip: async (tripId: string): Promise<ApiResponse<null>> => {
     const response = await api.post<ApiResponse<null>>('/trip/end', { tripId });
+    return response.data;
+  },
+
+  getStatus: async (tripId: string): Promise<any> => {
+    const response = await api.get('/trip/status/' + tripId);
+    return response.data;
+  },
+
+  getHistory: async (): Promise<any[]> => {
+    const response = await api.get('/trip/history');
     return response.data;
   },
 };

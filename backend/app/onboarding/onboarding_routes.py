@@ -217,90 +217,141 @@ async def verify_hospital(payload: HospitalVerifySchema, request: Request):
     return {"id": payload.hospitalId, "status": next_status}
 
 
+@router.post("/api/admin/medical-officers")
 @router.post("/api/tmc/medical-officers")
 async def create_medical_officer(payload: MedicalOfficerCreateSchema, request: Request):
-    _require(request, {"tmc-supervisor"})
+    _require(request, {"admin", "tmc-supervisor", "tmc-operator"})
     hospital = await _find_by_id(db.hospitals, payload.hospitalId) if payload.hospitalId else None
     manual_hospital_name = (payload.hospitalName or "").strip()
-    if payload.hospitalId and (not hospital or hospital.get("status") != "VERIFIED"):
-        raise HTTPException(status_code=409, detail="Hospital must be verified before creating medical-officer credentials")
-    if not hospital and len(manual_hospital_name) < 2:
-        raise HTTPException(status_code=422, detail="Select a verified hospital or enter a hospital name manually")
-    email = payload.email.strip()
+    if not hospital and manual_hospital_name:
+        hospital = await db.hospitals.find_one({"name": {"$regex": f"^{re.escape(manual_hospital_name)}$", "$options": "i"}})
+
+    resolved_hosp_name = hospital.get("name") if hospital else (manual_hospital_name or "General Emergency Hospital")
+    resolved_hosp_id = str(hospital.get("_id")) if hospital else (payload.hospitalId or None)
+
+    email = payload.email.strip().lower()
     username = payload.username.strip()
     identity_query = {
-        "role": "medical-officer",
         "$or": [
             {"email": {"$regex": f"^{re.escape(email)}$", "$options": "i"}},
             {"username": {"$regex": f"^{re.escape(username)}$", "$options": "i"}},
         ],
     }
-    existing_accounts = await db.users.find(identity_query).to_list(length=20)
-    existing_accounts = await db.medical_officers.find(identity_query).to_list(length=20)
-    active_account = next((account for account in existing_accounts if account.get("status") != "REMOVED"), None)
+    existing_user = await db.users.find_one(identity_query)
+    existing_mo = await db.medical_officers.find_one(identity_query)
+    active_account = None
+    if existing_user and existing_user.get("status") != "REMOVED":
+        active_account = existing_user
+    elif existing_mo and existing_mo.get("status") != "REMOVED":
+        active_account = existing_mo
+
     if active_account:
-        raise HTTPException(status_code=409, detail="Medical-officer email or username already exists")
+        field_conflict = "email" if active_account.get("email", "").lower() == email else "username"
+        raise HTTPException(status_code=409, detail=f"Medical officer {field_conflict} '{active_account.get(field_conflict)}' already exists")
+
     password = (payload.password.strip() if payload.password and payload.password.strip() else None) or _new_password()
-    document = {"name": payload.name, "email": email, "username": username, "hospitalId": str(hospital.get("_id")) if hospital else None, "hospitalName": hospital.get("name") if hospital else manual_hospital_name, "hospitalVerified": bool(hospital), "password_hash": hash_password(password), "role": "medical-officer", "status": "ACTIVE", "createdBy": getattr(request.state, "user_id", None), "createdAt": datetime.utcnow(), "updatedAt": datetime.utcnow()}
-    removed_account = existing_accounts[0] if existing_accounts else None
-    if removed_account:
-        await db.medical_officers.update_one(
-            {"_id": removed_account["_id"]},
-            {"$set": document, "$unset": {"removalReason": "", "removedAt": ""}},
-        )
-        account_id = str(removed_account["_id"])
-    else:
-        result = await db.medical_officers.insert_one(document)
-        account_id = str(result.inserted_id)
+    now = datetime.utcnow()
+    document = {
+        "name": payload.name.strip(),
+        "email": email,
+        "username": username,
+        "phone": getattr(payload, "phone", None),
+        "hospitalId": resolved_hosp_id,
+        "hospitalName": resolved_hosp_name,
+        "hospitalVerified": True if hospital else False,
+        "password_hash": hash_password(password),
+        "role": "medical-officer",
+        "status": "ACTIVE",
+        "mustChangePassword": False,
+        "createdBy": getattr(request.state, "user_id", None),
+        "createdAt": now,
+        "updatedAt": now,
+    }
+
+    result = await db.medical_officers.insert_one(document.copy())
+    account_id = str(result.inserted_id)
+    document["_id"] = result.inserted_id
+
+    # Sync to users collection so credentials work everywhere
+    user_doc = document.copy()
+    await db.users.update_one(
+        {"$or": [{"_id": result.inserted_id}, {"email": email}, {"username": username}]},
+        {"$set": user_doc},
+        upsert=True
+    )
+
     recipient = str(payload.sendTo or email)
-    email_sent = await send_credentials_email(recipient, payload.name, username, password, "medical-officer")
-    return {"id": account_id, "username": username, "role": "medical-officer", "hospitalId": str(hospital.get("_id")) if hospital else None, "hospitalName": document["hospitalName"], "temporaryPassword": password, "emailSent": email_sent, "emailSentTo": recipient}
+    email_sent = False
+    try:
+        email_sent = await send_credentials_email(recipient, payload.name, username, password, "medical-officer")
+    except Exception:
+        pass
+
+    return {
+        "id": account_id,
+        "name": payload.name,
+        "username": username,
+        "email": email,
+        "role": "medical-officer",
+        "hospitalId": resolved_hosp_id,
+        "hospitalName": resolved_hosp_name,
+        "temporaryPassword": password,
+        "emailSent": email_sent,
+        "emailSentTo": recipient,
+        "status": "ACTIVE"
+    }
 
 
 @router.get("/api/tmc/medical-officers")
-async def list_medical_officers(request: Request):
-    _require(request, {"tmc-supervisor"})
-    documents = await db.users.find({"role": "medical-officer"}).sort("createdAt", -1).to_list(length=200)
-    documents = await db.medical_officers.find().sort("createdAt", -1).to_list(length=200)
-    result = []
-    for document in documents:
-        item = doc_to_dict(document)
-        item.pop("password_hash", None)
-        item.pop("password", None)
-        result.append(item)
-    return result
-
-
 @router.get("/api/admin/medical-officers")
-async def admin_list_medical_officers(request: Request):
-    _require(request, {"admin"})
-    documents = await db.users.find({"role": "medical-officer"}).sort("createdAt", -1).to_list(length=500)
-    documents = await db.medical_officers.find().sort("createdAt", -1).to_list(length=500)
+async def list_medical_officers(request: Request):
+    _require(request, {"admin", "tmc-supervisor", "tmc-operator"})
+    mo_docs = await db.medical_officers.find().sort("createdAt", -1).to_list(length=300)
+    user_mo_docs = await db.users.find({"role": "medical-officer"}).sort("createdAt", -1).to_list(length=300)
+    
+    seen_ids = set()
     result = []
-    for document in documents:
-        item = doc_to_dict(document)
+    for doc in mo_docs + user_mo_docs:
+        doc_id = str(doc.get("_id"))
+        email = doc.get("email", "").lower()
+        if doc_id in seen_ids or (email and email in seen_ids):
+            continue
+        seen_ids.add(doc_id)
+        if email:
+            seen_ids.add(email)
+
+        item = doc_to_dict(doc)
         item.pop("password_hash", None)
         item.pop("password", None)
-        hospital = await _find_by_id(db.hospitals, str(document.get("hospitalId"))) if document.get("hospitalId") else None
-        item["hospitalName"] = hospital.get("name") if hospital else None
+        if not item.get("hospitalName") and item.get("hospitalId"):
+            hosp = await _find_by_id(db.hospitals, str(item.get("hospitalId")))
+            if hosp:
+                item["hospitalName"] = hosp.get("name")
         result.append(item)
     return result
 
 
+@router.post("/api/admin/medical-officers/{user_id}/reset-password")
 @router.post("/api/tmc/medical-officers/{user_id}/reset-password")
 async def reset_medical_officer_password(user_id: str, request: Request):
-    _require(request, {"tmc-supervisor"})
+    _require(request, {"admin", "tmc-supervisor"})
     user = await _find_by_id(db.users, user_id)
     if not user or user.get("role") != "medical-officer":
         user = await _find_by_id(db.medical_officers, user_id)
     if not user:
         raise HTTPException(status_code=404, detail="Medical officer not found")
-    return await _reset_user_password(user, "medical_officers")
+    res = await _reset_user_password(user, "medical_officers")
+    await db.users.update_one(
+        {"$or": [{"_id": user["_id"]}, {"email": user.get("email")}, {"username": user.get("username")}]},
+        {"$set": {"password_hash": hash_password(res["temporaryPassword"]), "updatedAt": datetime.utcnow()}}
+    )
+    return res
 
 
+@router.post("/api/admin/medical-officers/{user_id}/remove")
 @router.post("/api/tmc/medical-officers/{user_id}/remove")
 async def remove_medical_officer(user_id: str, payload: TmcRemovalSchema, request: Request):
-    _require(request, {"tmc-supervisor"})
+    _require(request, {"admin", "tmc-supervisor"})
     user = await _find_by_id(db.users, user_id)
     if not user or user.get("role") != "medical-officer":
         user = await _find_by_id(db.medical_officers, user_id)
@@ -348,3 +399,55 @@ async def approve_driver(payload: DriverApprovalSchema, request: Request):
     password = _new_password()
     await db.drivers.update_one({"_id": driver["_id"]}, {"$set": {"status": "ACTIVE", "driverId": driver_id, "ambulanceId": ambulance_id, "ambulanceNumber": ambulance_id, "password_hash": hash_password(password), "approvedBy": getattr(request.state, "user_id", None), "updatedAt": datetime.utcnow()}})
     return {"driverId": driver_id, "ambulanceId": ambulance_id, "temporaryPassword": password, "message": "Credentials issued once. Store them securely and provide them to the driver."}
+
+
+
+@router.get("/api/driver/profile")
+async def get_driver_profile(request: Request):
+    user_id = getattr(request.state, "user_id", None)
+    if not user_id:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Authentication required")
+        
+    driver = None
+    if ObjectId.is_valid(str(user_id)):
+        try:
+            driver = await db.drivers.find_one({"_id": ObjectId(user_id)})
+        except Exception:
+            pass
+    if not driver:
+        driver = await db.drivers.find_one({"$or": [{"_id": str(user_id)}, {"id": str(user_id)}, {"driverId": str(user_id)}]})
+    if not driver and ObjectId.is_valid(str(user_id)):
+        driver = await db.users.find_one({"_id": ObjectId(user_id)})
+    if not driver:
+        driver = await db.users.find_one({"$or": [{"_id": str(user_id)}, {"id": str(user_id)}]})
+
+    amb_number = driver.get("ambulanceNumber") if driver else None
+    amb_id = driver.get("ambulanceId") if driver else None
+    ambulance = None
+    if amb_number or amb_id:
+        ambulance = await db.ambulances.find_one({"$or": [{"vehicleNumber": amb_number}, {"ambulanceId": amb_id}, {"id": amb_id}]})
+
+    hospital = None
+    hosp_id = driver.get("hospitalId") if driver else None
+    if hosp_id:
+        hospital = await _find_by_id(db.hospitals, hosp_id)
+
+    clean_filters = []
+    if driver:
+        clean_filters.extend([{"driverId": str(driver.get("_id"))}, {"driverCode": str(driver.get("driverId", ""))}])
+    clean_filters.append({"driverId": str(user_id)})
+    if amb_number:
+        clean_filters.append({"ambulanceNumber": amb_number})
+
+    active_trip_doc = await db.trips.find_one({"$or": clean_filters, "status": "ACTIVE"})
+
+    return {
+        "driver": doc_to_dict(driver) if driver else {"id": str(user_id), "name": "Driver", "status": "ACTIVE", "role": "driver"},
+        "ambulance": doc_to_dict(ambulance) if ambulance else {
+            "vehicleNumber": amb_number or "KA-09-EM-108",
+            "vehicleType": "Advanced Life Support (ALS)",
+            "status": "Available"
+        },
+        "hospital": doc_to_dict(hospital) if hospital else None,
+        "activeTrip": doc_to_dict(active_trip_doc) if active_trip_doc else None
+    }

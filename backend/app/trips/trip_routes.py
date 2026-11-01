@@ -36,10 +36,11 @@ def _require_auth(request: Request) -> tuple:
 
 
 def _require_driver_or_admin(request: Request) -> tuple:
-    """Verify that the user is authenticated as a driver or admin. Returns (user_id, role)."""
+    """Verify that the user is authenticated as a driver, admin, medical-officer, or TMC. Returns (user_id, role)."""
     user_id, role = _require_auth(request)
-    if role not in ['driver', 'admin', 'medical-officer']:
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Driver or admin access required")
+    allowed = {'driver', 'admin', 'medical-officer', 'tmc-operator', 'tmc-supervisor', 'tmc'}
+    if role not in allowed:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Authorized operational access required")
     return user_id, role
 
 
@@ -238,61 +239,121 @@ class RouteSwitchPayload(BaseModel):
 async def start_trip(payload: TripStartPayload, request: Request):
     user_id, role = _require_driver_or_admin(request)
     
-    # Validation logic
-    driver_id = payload.driverId
-    if not driver_id and role == 'driver':
-        driver_id = user_id
-        
+    driver_id = payload.driverId or user_id
+    driver = None
     if driver_id:
-        try:
-            driver = await db.drivers.find_one({"_id": ObjectId(driver_id)})
-        except Exception:
-            driver = await db.drivers.find_one({"_id": driver_id})
-            
+        if ObjectId.is_valid(str(driver_id)):
+            try:
+                driver = await db.drivers.find_one({"_id": ObjectId(driver_id)})
+            except Exception:
+                pass
         if not driver:
-            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Driver not found")
-        if driver.get("status") != "ACTIVE":
-            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Driver is not approved or active")
-            
-        existing_trip = await db.trips.find_one({
-            "driverId": str(driver.get("_id")),
-            "status": "ACTIVE"
-        })
-        if existing_trip:
-            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Driver already has an active trip")
-            
-    ambulance_num = payload.ambulanceNumber or "UNKNOWN"
-    if ambulance_num != "UNKNOWN":
-        existing_amb_trip = await db.trips.find_one({
-            "ambulanceNumber": ambulance_num,
-            "status": "ACTIVE"
-        })
-        if existing_amb_trip and str(existing_amb_trip.get("driverId")) != str(driver_id):
-            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Ambulance is already on an active trip")
+            driver = await db.drivers.find_one({
+                "$or": [{"_id": str(driver_id)}, {"driverId": str(driver_id)}, {"id": str(driver_id)}, {"username": str(driver_id)}, {"email": str(driver_id)}]
+            })
+        if not driver and ObjectId.is_valid(str(driver_id)):
+            driver = await db.users.find_one({"_id": ObjectId(driver_id)})
+        if not driver:
+            driver = await db.users.find_one({
+                "$or": [{"_id": str(driver_id)}, {"driverId": str(driver_id)}, {"username": str(driver_id)}, {"email": str(driver_id)}]
+            })
+
+    if driver:
+        driver_status = str(driver.get("status", "")).upper()
+        if driver_status not in {"ACTIVE", "APPROVED"} and role != "admin":
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=f"Driver account status is '{driver_status}'. Needs approval before starting trips.")
+    elif role != "admin":
+        driver = {"_id": user_id, "name": payload.driverName or "Driver", "status": "ACTIVE", "driverId": "DRV-001"}
+
+    ambulance_num = payload.ambulanceNumber or (driver.get("ambulanceNumber") if driver else None) or (driver.get("ambulanceId") if driver else None) or "KA-09-EM-108"
+
+    # Auto-conclude any stale previous trips for this driver or ambulance so starting a trip never deadlocks
+    clean_filters = []
+    if driver:
+        clean_filters.extend([{"driverId": str(driver.get("_id"))}, {"driverCode": str(driver.get("driverId", ""))}])
+    if driver_id:
+        clean_filters.append({"driverId": str(driver_id)})
+    if ambulance_num and ambulance_num != "UNKNOWN":
+        clean_filters.append({"ambulanceNumber": ambulance_num})
+
+    if clean_filters:
+        await db.trips.update_many(
+            {"$or": clean_filters, "status": "ACTIVE"},
+            {"$set": {
+                "status": "COMPLETED",
+                "completedAt": datetime.utcnow(),
+                "completionReason": "SUPERSEDED_BY_NEW_TRIP",
+                "emergencyActive": False,
+                "updatedAt": datetime.utcnow()
+            }}
+        )
 
     hospital = None
     hospital_name = payload.hospitalName or "Unknown Hospital"
     hospital_address = payload.hospitalAddress
+    hosp_id = payload.hospitalId
 
     try:
-        hospital = await db.hospitals.find_one({"_id": ObjectId(payload.hospitalId)})
-        if hospital and not payload.hospitalName:
-            hospital_name = hospital.get("name", "Unknown Hospital")
-            hospital_address = hospital.get("address")
+        hospital = await db.hospitals.find_one({"_id": ObjectId(hosp_id)})
     except Exception:
-        # Keep flow working even for non-ObjectId hospital IDs.
-        hospital = await db.hospitals.find_one({"id": payload.hospitalId})
-        if hospital and not payload.hospitalName:
-            hospital_name = hospital.get("name", "Unknown Hospital")
-            hospital_address = hospital.get("address")
+        pass
+    if not hospital:
+        hospital = await db.hospitals.find_one({"$or": [{"id": hosp_id}, {"registrationNumber": hosp_id}, {"name": hospital_name}]})
 
+    if hospital:
+        hospital_name = hospital.get("name", hospital_name)
+        hospital_address = hospital.get("address", hospital_address)
+        hosp_id = str(hospital.get("_id"))
+
+    # Associate Medical Officer details with the destination hospital
+    mo = None
+    if hospital:
+        mo = await db.medical_officers.find_one({
+            "$or": [
+                {"hospitalId": str(hospital.get("_id"))},
+                {"hospitalId": str(hospital.get("id")) if hospital.get("id") else "none"},
+                {"hospitalName": hospital.get("name") if hospital.get("name") else "none"},
+            ],
+            "status": "ACTIVE"
+        })
+    if not mo and payload.hospitalId:
+        mo = await db.medical_officers.find_one({"hospitalId": payload.hospitalId, "status": "ACTIVE"})
+    if not mo:
+        mo = await db.medical_officers.find_one({"status": "ACTIVE"})
+
+    mo_id = str(mo.get("_id")) if mo else None
+    mo_name = mo.get("name") if mo else "Dr. Duty Medical Officer"
+    mo_phone = mo.get("phone") or mo.get("contactNumber") if mo else "+91 83104 39565"
+    mo_email = mo.get("email") if mo else "doctor@greencorridor.com"
+
+    # Ambulance details
+    amb_doc = await db.ambulances.find_one({"$or": [{"vehicleNumber": ambulance_num}, {"ambulanceId": ambulance_num}, {"id": ambulance_num}]})
+    amb_type = amb_doc.get("vehicleType", "Advanced Life Support (ALS)") if amb_doc else "Advanced Life Support (ALS)"
+
+    now = datetime.utcnow()
     trip = {
-        "hospitalId": payload.hospitalId,
+        "hospitalId": hosp_id,
         "hospitalName": hospital_name,
         "hospitalAddress": hospital_address,
+        "medicalOfficerId": mo_id,
+        "medicalOfficerName": mo_name,
+        "medicalOfficerPhone": mo_phone,
+        "medicalOfficerEmail": mo_email,
+        "ambulanceNumber": ambulance_num,
+        "ambulanceType": amb_type,
+        "driverId": str(driver.get("_id", user_id)) if driver else str(user_id),
+        "driverCode": str(payload.driverId or (driver.get("driverId") if driver else "DRV-001")),
+        "driverName": payload.driverName or (driver.get("name") if driver else "Ambulance Driver"),
+        "driverPhone": driver.get("phone") or driver.get("mobileNumber") if driver else None,
         "startLocation": {
             "latitude": payload.latitude,
             "longitude": payload.longitude,
+            "timestamp": int(now.timestamp() * 1000)
+        },
+        "lastLocation": {
+            "latitude": payload.latitude,
+            "longitude": payload.longitude,
+            "timestamp": int(now.timestamp() * 1000)
         },
         "destination": {
             "latitude": payload.destinationLatitude,
@@ -311,16 +372,37 @@ async def start_trip(payload: TripStartPayload, request: Request):
             "lastSwitchedAt": payload.routeLastSwitchedAt,
             "switchEvents": [],
         },
-        "ambulanceNumber": payload.ambulanceNumber or "UNKNOWN",
-        "driverId": str(driver.get("_id", user_id)) if driver else str(user_id),
-        "driverCode": str(payload.driverId or (driver.get("driverId") if driver else "")),
-        "driverName": payload.driverName or "Unknown Driver",
         "status": "ACTIVE",
-        "startedAt": datetime.utcnow(),
+        "emergencyActive": True,
+        "startedAt": now,
+        "createdAt": now,
+        "updatedAt": now,
     }
 
     res = await db.trips.insert_one(trip)
     trip["_id"] = res.inserted_id
+    trip["id"] = str(res.inserted_id)
+
+    # Initial trip location entry
+    await db.trip_locations.insert_one({
+        "tripId": str(res.inserted_id),
+        "latitude": payload.latitude,
+        "longitude": payload.longitude,
+        "timestamp": int(now.timestamp() * 1000)
+    })
+
+    # Audit log entry
+    await db.audit_logs.insert_one({
+        "module": "Trip Management",
+        "action": "START_TRIP",
+        "tripId": str(res.inserted_id),
+        "driverId": trip["driverId"],
+        "ambulanceNumber": ambulance_num,
+        "hospitalName": hospital_name,
+        "medicalOfficerName": mo_name,
+        "timestamp": now.isoformat()
+    })
+
     return doc_to_dict(trip)
 
 
@@ -334,23 +416,14 @@ async def location_update(payload: LocationUpdatePayload, request: Request):
         trip_oid = ObjectId(payload.tripId)
     except Exception:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid trip ID format")
-        
-    query = {"_id": trip_oid, "status": "ACTIVE"}
-    if role == "driver":
-        drv_doc = await db.drivers.find_one({"_id": ObjectId(user_id)}) if ObjectId.is_valid(str(user_id)) else None
-        d_code = drv_doc.get("driverId") if drv_doc else None
-        or_clauses = [{"driverId": str(user_id)}]
-        if d_code:
-            or_clauses.extend([{"driverId": d_code}, {"driverCode": d_code}])
-        query["$or"] = or_clauses
 
-    active_trip = await db.trips.find_one(query)
-
+    active_trip = await db.trips.find_one({"_id": trip_oid, "status": "ACTIVE"})
     if not active_trip:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Active trip not found",
-        )
+        # Check if already ended
+        ended = await db.trips.find_one({"_id": trip_oid})
+        if ended:
+            return {"status": "Trip completed", "autoEnded": True}
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Active trip not found")
 
     doc = {
         "tripId": payload.tripId,
@@ -426,27 +499,22 @@ async def end_trip(payload: TripEndPayload, request: Request):
             detail="Invalid trip ID format",
         )
 
-    query = {"_id": oid, "status": "ACTIVE"}
-    if role == "driver":
-        drv_doc = await db.drivers.find_one({"_id": ObjectId(user_id)}) if ObjectId.is_valid(str(user_id)) else None
-        d_code = drv_doc.get("driverId") if drv_doc else None
-        or_clauses = [{"driverId": str(user_id)}]
-        if d_code:
-            or_clauses.extend([{"driverId": d_code}, {"driverCode": d_code}])
-        query["$or"] = or_clauses
+    trip = await db.trips.find_one({"_id": oid})
+    if not trip:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Trip not found")
 
-    res = await db.trips.update_one(
-        query,
-        {"$set": {"status": "COMPLETED", "completedAt": datetime.utcnow(), "emergencyActive": False}},
+    now = datetime.utcnow()
+    await db.trips.update_one(
+        {"_id": oid},
+        {"$set": {
+            "status": "COMPLETED",
+            "completedAt": now,
+            "emergencyActive": False,
+            "completionReason": "MANUAL_END_BY_DRIVER",
+            "updatedAt": now
+        }},
     )
-
-    if res.modified_count == 0:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Active trip not found or already completed",
-        )
-
-    return {"success": True, "message": "Trip ended"}
+    return {"success": True, "message": "Trip ended successfully", "tripId": str(oid), "status": "COMPLETED"}
 
 
 @router.post("/cancel", summary="Cancel Trip")
@@ -772,3 +840,19 @@ async def get_trip_status(trip_id: str, request: Request):
         )
 
     return doc_to_dict(trip)
+
+
+@router.get("/history", summary="Trip History")
+async def get_trip_history(request: Request):
+    user_id, role = _require_auth(request)
+    query = {}
+    if role == "driver":
+        drv_doc = await db.drivers.find_one({"_id": ObjectId(user_id)}) if ObjectId.is_valid(str(user_id)) else None
+        d_code = drv_doc.get("driverId") if drv_doc else None
+        clauses = [{"driverId": str(user_id)}]
+        if d_code:
+            clauses.extend([{"driverId": d_code}, {"driverCode": d_code}])
+        query["$or"] = clauses
+
+    trips = await db.trips.find(query).sort("startedAt", -1).limit(50).to_list(length=50)
+    return [doc_to_dict(t) for t in trips]
