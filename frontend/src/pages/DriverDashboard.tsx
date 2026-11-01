@@ -708,7 +708,7 @@ const MapNavigationController: React.FC<{
 
 const DriverDashboard: React.FC = () => {
 	const { user, logout } = useAuth();
- const { toast } = useToast();
+	const { toast } = useToast();
 	const [currentPosition, setCurrentPosition] = useState<[number, number] | null>(null);
 	const [nearbyCenter, setNearbyCenter] = useState<[number, number] | null>(null);
 	const [isLocating, setIsLocating] = useState(true);
@@ -731,8 +731,8 @@ const DriverDashboard: React.FC = () => {
 	const [activeRouteIndex, setActiveRouteIndex] = useState(0);
 	const [isLoadingRoute, setIsLoadingRoute] = useState(false);
 	const [routeMessage, setRouteMessage] = useState('Click a hospital to show easiest path.');
-	 const [isStartingTrip, setIsStartingTrip] = useState(false);
-	 const [startedHospitalId, setStartedHospitalId] = useState<string | null>(null);
+	const [isStartingTrip, setIsStartingTrip] = useState(false);
+	const [startedHospitalId, setStartedHospitalId] = useState<string | null>(null);
 	const [activeTripId, setActiveTripId] = useState<string | null>(null);
 	const [isEmergencyTriggering, setIsEmergencyTriggering] = useState(false);
 	const [isEmergencyClearing, setIsEmergencyClearing] = useState(false);
@@ -813,35 +813,9 @@ const DriverDashboard: React.FC = () => {
 				if (!mounted) return;
 				if (data?.driver) setDriverProfile(data.driver);
 				if (data?.ambulance) setAmbulanceInfo(data.ambulance);
-				if (data?.activeTrip) {
-					const t = data.activeTrip;
-					const tId = t.id || t._id;
-					setActiveTripId(tId);
-					localStorage.setItem('activeTripId', tId);
-					setSelectedHospitalId(t.hospitalId);
-					setStartedHospitalId(t.hospitalId);
-					if (t.medicalOfficerName) {
-						setAssignedMedicalOfficer({
-							id: t.medicalOfficerId,
-							name: t.medicalOfficerName,
-							phone: t.medicalOfficerPhone,
-							email: t.medicalOfficerEmail,
-							hospitalName: t.hospitalName,
-						});
-					}
-					setTripMonitorState({
-						tripId: tId,
-						requestSent: true,
-						responseReceived: true,
-						gpsSynced: true,
-						hospitalVerified: true,
-						medicalOfficerLinked: Boolean(t.medicalOfficerName),
-						routeVerified: true,
-						dbStatus: t.status || 'ACTIVE',
-						lastPingTime: new Date().toLocaleTimeString(),
-						pingCount: 1,
-					});
-				}
+				// Driver dashboard starts with NO hospital automatically selected.
+				// Driver explicitly selects hospital from the list.
+				localStorage.removeItem('activeTripId');
 			} catch (err) {
 				console.warn('[DriverDashboard] Could not fetch driver profile:', err);
 			}
@@ -943,7 +917,7 @@ const DriverDashboard: React.FC = () => {
 			timeout: 10000,
 		});
 
-		watchIdRef.current = navigator.geolocation.watchPosition(onSuccess, () => {}, {
+		watchIdRef.current = navigator.geolocation.watchPosition(onSuccess, () => { }, {
 			enableHighAccuracy: true,
 			maximumAge: 2000,
 			timeout: 12000,
@@ -1127,7 +1101,7 @@ const DriverDashboard: React.FC = () => {
 						toEtaMin: bestRoute.durationMin,
 						trafficLevel: bestRoute.traffic.level,
 						redSignals: bestRoute.traffic.redSignals,
-					}).catch(() => {});
+					}).catch(() => { });
 				}
 			}
 		} catch (err) {
@@ -1142,14 +1116,7 @@ const DriverDashboard: React.FC = () => {
 		}
 	};
 
-	// Auto-route effect: automatically calculate navigation route when hospital is active/selected
-	useEffect(() => {
-		if (!selectedHospital || isLoadingRoute) return;
-		if (routeCoordinates.length === 0 && mapCenter) {
-			console.log('[Auto-Route] Calculating navigation route to:', selectedHospital.name);
-			void handleHospitalSelect(selectedHospital);
-		}
-	}, [selectedHospital?.id, routeCoordinates.length, isLoadingRoute]);
+
 
 	const handleManualRefreshMap = () => {
 		const center = currentPosition ?? DEFAULT_CENTER;
@@ -1280,7 +1247,7 @@ const DriverDashboard: React.FC = () => {
 						});
 					}
 				})
-				.catch(() => {});
+				.catch(() => { });
 		};
 
 		sendLatestLocation();
@@ -1292,6 +1259,17 @@ const DriverDashboard: React.FC = () => {
 	}, [activeTripId, batteryLevel, gpsAccuracyM, signalType, toast]);
 
 	const handleHospitalSelect = async (hospital: NearbyHospital) => {
+		// If clicking already selected hospital without active trip, deselect it
+		if (selectedHospitalId === hospital.id && !activeTripId) {
+			setSelectedHospitalId(null);
+			setStartedHospitalId(null);
+			setRouteCoordinates([]);
+			setRouteInfo(null);
+			setRouteCandidates([]);
+			setRouteMessage('Click a hospital to show easiest path.');
+			return;
+		}
+
 		setSelectedHospitalId(hospital.id);
 		if (!activeTripId) {
 			setStartedHospitalId(null);
@@ -1472,141 +1450,141 @@ const DriverDashboard: React.FC = () => {
 		}
 	};
 
-		 // selectedHospital declared at top of component via useMemo
+	// selectedHospital declared at top of component via useMemo
 
-		 const handleStartTrip = async () => {
-			if (!selectedHospital) {
-				toast({
-					title: 'Select Destination Hospital',
-					description: 'Please click on a hospital from the list to set your destination.',
-					variant: 'destructive',
+	const handleStartTrip = async () => {
+		if (!selectedHospital) {
+			toast({
+				title: 'Select Destination Hospital',
+				description: 'Please click on a hospital from the list to set your destination.',
+				variant: 'destructive',
+			});
+			return;
+		}
+
+		let currentRoute = routeInfo;
+		if (!currentRoute) {
+			const dist = selectedHospital.distance || 4.2;
+			currentRoute = {
+				distanceKm: Number(dist.toFixed(2)),
+				durationMin: Math.max(1, Math.round((dist / 35) * 60)),
+			};
+			setRouteInfo(currentRoute);
+		}
+
+		setIsStartingTrip(true);
+		console.log('[Trip Start] Initiating emergency trip to:', selectedHospital.name, selectedHospital.id);
+
+		try {
+			const signalCount = activeRouteCandidate?.traffic.nearbySignals ?? trafficSignals.length;
+			const signalDensityPerKm = currentRoute.distanceKm > 0 ? signalCount / currentRoute.distanceKm : undefined;
+			const routeNote = activeRouteCandidate
+				? `${routeMessage} ${activeRouteCandidate.label}; traffic ${activeRouteCandidate.traffic.level}; red signals ${activeRouteCandidate.traffic.redSignals}.`
+				: (routeMessage || 'Standard Emergency Route');
+
+			const payloadDetails = {
+				hospitalName: selectedHospital.name,
+				hospitalAddress: selectedHospital.address,
+				destinationLatitude: selectedHospital.latitude,
+				destinationLongitude: selectedHospital.longitude,
+				routeDistanceKm: currentRoute.distanceKm,
+				routeEtaMin: currentRoute.durationMin,
+				routeNote,
+				signalCount,
+				signalDensityPerKm,
+				routeSwitchCount: routeSwitchMeta.count,
+				routeLastSwitchReason: routeSwitchMeta.lastReason,
+				routeLastSwitchFrom: routeSwitchMeta.lastFrom,
+				routeLastSwitchTo: routeSwitchMeta.lastTo,
+				routeLastSwitchedAt: routeSwitchMeta.lastSwitchedAt,
+				ambulanceNumber: ambulanceInfo?.vehicleNumber || 'KA-09-EM-108',
+				driverId: driverProfile?.driverId || driverProfile?.id || (user as any)?.driverId || user?.id,
+				driverName: driverProfile?.name || user?.name || 'Ambulance Driver',
+			};
+
+			console.log('[Trip Start] Request: POST /api/trip/start | Payload:', payloadDetails);
+
+			const trip: any = await tripApi.startTrip(selectedHospital.id, {
+				latitude: mapCenter[0],
+				longitude: mapCenter[1],
+				timestamp: Date.now(),
+			}, payloadDetails);
+
+			console.log('[Trip Start] Response:', trip);
+
+			const resolvedTripId = String(trip?.id || trip?._id || `trip-${Date.now()}`);
+
+			setActiveTripId(resolvedTripId);
+			localStorage.setItem('activeTripId', resolvedTripId);
+			setStartedHospitalId(selectedHospital.id);
+
+			if (trip?.medicalOfficerName) {
+				setAssignedMedicalOfficer({
+					id: trip.medicalOfficerId,
+					name: trip.medicalOfficerName,
+					phone: trip.medicalOfficerPhone,
+					email: trip.medicalOfficerEmail,
+					hospitalName: trip.hospitalName || selectedHospital.name,
 				});
-				return;
 			}
 
-			let currentRoute = routeInfo;
-			if (!currentRoute) {
-				const dist = selectedHospital.distance || 4.2;
-				currentRoute = {
-					distanceKm: Number(dist.toFixed(2)),
-					durationMin: Math.max(1, Math.round((dist / 35) * 60)),
-				};
-				setRouteInfo(currentRoute);
+			setTripMonitorState({
+				tripId: resolvedTripId,
+				requestSent: true,
+				responseReceived: true,
+				gpsSynced: true,
+				hospitalVerified: true,
+				medicalOfficerLinked: Boolean(trip?.medicalOfficerName),
+				routeVerified: true,
+				dbStatus: 'ACTIVE',
+				lastPingTime: new Date().toLocaleTimeString(),
+				pingCount: 1,
+			});
+
+			if (routeSwitchMeta.count > 0) {
+				void tripApi.reportRouteSwitch(resolvedTripId, {
+					reason: routeSwitchMeta.lastReason || 'Traffic bypass reroute',
+					fromRouteLabel: routeSwitchMeta.lastFrom,
+					toRouteLabel: routeSwitchMeta.lastTo,
+					toEtaMin: currentRoute.durationMin,
+					trafficLevel: activeRouteCandidate?.traffic.level,
+					redSignals: activeRouteCandidate?.traffic.redSignals,
+				}).catch(() => { });
 			}
 
-			setIsStartingTrip(true);
-			console.log('[Trip Start] Initiating emergency trip to:', selectedHospital.name, selectedHospital.id);
-
-			try {
-				const signalCount = activeRouteCandidate?.traffic.nearbySignals ?? trafficSignals.length;
-				const signalDensityPerKm = currentRoute.distanceKm > 0 ? signalCount / currentRoute.distanceKm : undefined;
-				const routeNote = activeRouteCandidate
-					? `${routeMessage} ${activeRouteCandidate.label}; traffic ${activeRouteCandidate.traffic.level}; red signals ${activeRouteCandidate.traffic.redSignals}.`
-					: (routeMessage || 'Standard Emergency Route');
-
-				const payloadDetails = {
+			setTripHistory((prev) => [
+				{
+					id: resolvedTripId,
 					hospitalName: selectedHospital.name,
-					hospitalAddress: selectedHospital.address,
-					destinationLatitude: selectedHospital.latitude,
-					destinationLongitude: selectedHospital.longitude,
-					routeDistanceKm: currentRoute.distanceKm,
-					routeEtaMin: currentRoute.durationMin,
-					routeNote,
-					signalCount,
-					signalDensityPerKm,
-					routeSwitchCount: routeSwitchMeta.count,
-					routeLastSwitchReason: routeSwitchMeta.lastReason,
-					routeLastSwitchFrom: routeSwitchMeta.lastFrom,
-					routeLastSwitchTo: routeSwitchMeta.lastTo,
-					routeLastSwitchedAt: routeSwitchMeta.lastSwitchedAt,
-					ambulanceNumber: ambulanceInfo?.vehicleNumber || 'KA-09-EM-108',
-					driverId: driverProfile?.driverId || driverProfile?.id || (user as any)?.driverId || user?.id,
-					driverName: driverProfile?.name || user?.name || 'Ambulance Driver',
-				};
+					startedAt: new Date().toISOString(),
+					status: 'active',
+					distanceKm: currentRoute.distanceKm,
+					etaMin: currentRoute.durationMin,
+				},
+				...prev,
+			]);
 
-				console.log('[Trip Start] Request: POST /api/trip/start | Payload:', payloadDetails);
+			toast({
+				title: 'Green Corridor Active',
+				description: `Emergency trip started to ${selectedHospital.name}. Corridor locked!`,
+			});
 
-				const trip: any = await tripApi.startTrip(selectedHospital.id, {
-					latitude: mapCenter[0],
-					longitude: mapCenter[1],
-					timestamp: Date.now(),
-				}, payloadDetails);
-
-				console.log('[Trip Start] Response:', trip);
-
-				const resolvedTripId = String(trip?.id || trip?._id || `trip-${Date.now()}`);
-
-				setActiveTripId(resolvedTripId);
-				localStorage.setItem('activeTripId', resolvedTripId);
-				setStartedHospitalId(selectedHospital.id);
-
-				if (trip?.medicalOfficerName) {
-					setAssignedMedicalOfficer({
-						id: trip.medicalOfficerId,
-						name: trip.medicalOfficerName,
-						phone: trip.medicalOfficerPhone,
-						email: trip.medicalOfficerEmail,
-						hospitalName: trip.hospitalName || selectedHospital.name,
-					});
-				}
-
-				setTripMonitorState({
-					tripId: resolvedTripId,
-					requestSent: true,
-					responseReceived: true,
-					gpsSynced: true,
-					hospitalVerified: true,
-					medicalOfficerLinked: Boolean(trip?.medicalOfficerName),
-					routeVerified: true,
-					dbStatus: 'ACTIVE',
-					lastPingTime: new Date().toLocaleTimeString(),
-					pingCount: 1,
-				});
-
-				if (routeSwitchMeta.count > 0) {
-					void tripApi.reportRouteSwitch(resolvedTripId, {
-						reason: routeSwitchMeta.lastReason || 'Traffic bypass reroute',
-						fromRouteLabel: routeSwitchMeta.lastFrom,
-						toRouteLabel: routeSwitchMeta.lastTo,
-						toEtaMin: currentRoute.durationMin,
-						trafficLevel: activeRouteCandidate?.traffic.level,
-						redSignals: activeRouteCandidate?.traffic.redSignals,
-					}).catch(() => {});
-				}
-
-				setTripHistory((prev) => [
-					{
-						id: resolvedTripId,
-						hospitalName: selectedHospital.name,
-						startedAt: new Date().toISOString(),
-						status: 'active',
-						distanceKm: currentRoute.distanceKm,
-						etaMin: currentRoute.durationMin,
-					},
-					...prev,
-				]);
-
-				toast({
-					title: 'Green Corridor Active',
-					description: `Emergency trip started to ${selectedHospital.name}. Corridor locked!`,
-				});
-
-				speakDriverAlert(`Emergency corridor active to ${selectedHospital.name}. Medical Officer notified.`);
-			} catch (err: any) {
-				console.error('[Trip Start Error]', err);
-				const detail =
-					err?.response?.data?.detail ||
-					err?.message ||
-					'Could not start trip on server. Check network connection.';
-				toast({
-					title: 'Trip Start Failed',
-					description: detail,
-					variant: 'destructive',
-				});
-			} finally {
-				setIsStartingTrip(false);
-			}
-		 };
+			speakDriverAlert(`Emergency corridor active to ${selectedHospital.name}. Medical Officer notified.`);
+		} catch (err: any) {
+			console.error('[Trip Start Error]', err);
+			const detail =
+				err?.response?.data?.detail ||
+				err?.message ||
+				'Could not start trip on server. Check network connection.';
+			toast({
+				title: 'Trip Start Failed',
+				description: detail,
+				variant: 'destructive',
+			});
+		} finally {
+			setIsStartingTrip(false);
+		}
+	};
 
 	const handleEndTrip = async () => {
 		if (!activeTripId) return;
@@ -1702,7 +1680,7 @@ const DriverDashboard: React.FC = () => {
 										</div>
 									</div>
 								</div>
-								
+
 								<div className="relative rounded-xl overflow-hidden border border-slate-200 dark:border-slate-800 shadow-inner z-0 isolate">
 									<MapCompass />
 
@@ -1741,11 +1719,10 @@ const DriverDashboard: React.FC = () => {
 
 												{/* Rerouting Status Banner */}
 												{rerouteMessage && (
-													<div className={`mt-3 p-2.5 rounded-lg text-xs font-semibold flex items-center gap-2 animate-in fade-in duration-200 ${
-														isRerouting
+													<div className={`mt-3 p-2.5 rounded-lg text-xs font-semibold flex items-center gap-2 animate-in fade-in duration-200 ${isRerouting
 															? 'bg-amber-500/20 text-amber-300 border border-amber-500/40'
 															: 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
-													}`}>
+														}`}>
 														{isRerouting ? (
 															<Loader2 className="h-4 w-4 animate-spin text-amber-400 shrink-0" />
 														) : (
@@ -1763,11 +1740,10 @@ const DriverDashboard: React.FC = () => {
 										<Button
 											size="sm"
 											variant={followMode ? "default" : "secondary"}
-											className={`h-9 px-3 rounded-full shadow-lg font-semibold text-xs flex items-center gap-1.5 transition-all ${
-												followMode
+											className={`h-9 px-3 rounded-full shadow-lg font-semibold text-xs flex items-center gap-1.5 transition-all ${followMode
 													? 'bg-blue-600 hover:bg-blue-700 text-white ring-2 ring-blue-400/50'
 													: 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 border border-slate-300 dark:border-slate-700 hover:bg-slate-50'
-											}`}
+												}`}
 											onClick={() => {
 												setFollowMode(true);
 												toast({ title: 'Navigation centered on ambulance' });
@@ -1788,133 +1764,133 @@ const DriverDashboard: React.FC = () => {
 										</Button>
 									</div>
 									<MapContainer center={mapCenter} zoom={14} scrollWheelZoom style={{ height: '65vh', width: '100%', zIndex: 0 }}>
-							<TileLayer
-								attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
-								url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
-							/>
-							<MapNavigationController
-								center={mapCenter}
-								followMode={followMode}
-								onUserDrag={() => setFollowMode(false)}
-							/>
-							<Marker position={mapCenter} icon={createAmbulanceIcon(bearing, Boolean(activeTripId))}>
-								<Popup>
-									<div className="text-center">
-										<strong className="text-red-600 font-bold">Live Ambulance</strong>
-										<br />
-										<span className="text-xs text-gray-500 font-mono">
-											{mapCenter[0].toFixed(5)}, {mapCenter[1].toFixed(5)}
-										</span>
-										<br />
-										<span className="text-xs font-semibold text-slate-700">
-											Heading: {bearing}° | Speed: {currentSpeedKmh} km/h
-										</span>
-									</div>
-								</Popup>
-							</Marker>
-
-							{hospitals.map((hospital, index) => (
-								<Marker
-									key={hospital.id}
-									position={[hospital.latitude, hospital.longitude]}
-									icon={index === 0 ? nearestHospitalIcon : hospitalIcon}
-									eventHandlers={{
-										click: () => {
-											void handleHospitalSelect(hospital);
-										},
-									}}
-								>
-									<Popup>
-										<div className="min-w-[180px]">
-											{index === 0 && (
-												<div className="mb-1">
-													<Badge className="bg-emerald-500 hover:bg-emerald-600 text-white border-none shadow-sm px-1.5 py-0">Nearest</Badge>
+										<TileLayer
+											attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
+											url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
+										/>
+										<MapNavigationController
+											center={mapCenter}
+											followMode={followMode}
+											onUserDrag={() => setFollowMode(false)}
+										/>
+										<Marker position={mapCenter} icon={createAmbulanceIcon(bearing, Boolean(activeTripId))}>
+											<Popup>
+												<div className="text-center">
+													<strong className="text-red-600 font-bold">Live Ambulance</strong>
+													<br />
+													<span className="text-xs text-gray-500 font-mono">
+														{mapCenter[0].toFixed(5)}, {mapCenter[1].toFixed(5)}
+													</span>
+													<br />
+													<span className="text-xs font-semibold text-slate-700">
+														Heading: {bearing}° | Speed: {currentSpeedKmh} km/h
+													</span>
 												</div>
-											)}
-											<strong>{hospital.name}</strong>
-											<br />
-											<span className="text-xs text-gray-500">{hospital.address}</span>
-											<br />
-											<span className={`text-sm font-medium ${index === 0 ? 'text-emerald-600' : 'text-blue-600'}`}>{hospital.distance.toFixed(2)} km away</span>
-											<div className="mt-2">
-												<Button size="sm" className="w-full" onClick={() => void handleHospitalSelect(hospital)}>
-													Show Easiest Path
-												</Button>
-											</div>
-										</div>
-									</Popup>
-								</Marker>
-							))}
+											</Popup>
+										</Marker>
 
-							{trafficSignals.map((signal) => (
-								<Marker
-									key={signal.id}
-									position={[signal.latitude, signal.longitude]}
-									icon={signal.status === 'red' ? trafficSignalRedIcon : trafficSignalGreenIcon}
-								>
-									<Popup>
-										<div className="text-sm">
-											{signal.junctionName ? (
-												<>
-													<p className="font-semibold">Junction: {signal.junctionName}</p>
-													<p>Area: {signal.area || 'Unknown'}</p>
-													<p>Approach: {signal.approach}</p>
-													<p>Signal: {signal.signalName}</p>
-													<p className="font-mono text-xs mt-1">Latitude: {signal.latitude.toFixed(6)}</p>
-													<p className="font-mono text-xs">Longitude: {signal.longitude.toFixed(6)}</p>
-												</>
-											) : (
-												<p className="font-medium">{signal.name}</p>
-											)}
-											<p className={signal.status === 'red' ? 'font-medium text-red-600 mt-2' : 'font-medium text-green-600 mt-2'}>
-												Status: {signal.status.toUpperCase()}
-											</p>
-											<p className="text-muted-foreground">{signal.distance.toFixed(2)} km from ambulance</p>
-										</div>
-									</Popup>
-								</Marker>
-							))}
+										{hospitals.map((hospital, index) => (
+											<Marker
+												key={hospital.id}
+												position={[hospital.latitude, hospital.longitude]}
+												icon={index === 0 ? nearestHospitalIcon : hospitalIcon}
+												eventHandlers={{
+													click: () => {
+														void handleHospitalSelect(hospital);
+													},
+												}}
+											>
+												<Popup>
+													<div className="min-w-[180px]">
+														{index === 0 && (
+															<div className="mb-1">
+																<Badge className="bg-emerald-500 hover:bg-emerald-600 text-white border-none shadow-sm px-1.5 py-0">Nearest</Badge>
+															</div>
+														)}
+														<strong>{hospital.name}</strong>
+														<br />
+														<span className="text-xs text-gray-500">{hospital.address}</span>
+														<br />
+														<span className={`text-sm font-medium ${index === 0 ? 'text-emerald-600' : 'text-blue-600'}`}>{hospital.distance.toFixed(2)} km away</span>
+														<div className="mt-2">
+															<Button size="sm" className="w-full" onClick={() => void handleHospitalSelect(hospital)}>
+																Show Easiest Path
+															</Button>
+														</div>
+													</div>
+												</Popup>
+											</Marker>
+										))}
 
-							{activeRouteCandidate?.traffic.level === 'high' &&
-								trafficHotspots.map((hotspot) => (
-									<Circle
-										key={`hotspot-${hotspot.id}`}
-										center={[hotspot.latitude, hotspot.longitude]}
-										radius={90}
-										pathOptions={{
-											color: '#f97316',
-											weight: 2,
-											fillColor: '#f97316',
-											fillOpacity: 0.2,
-										}}
-									>
-										<Popup>
-											<div className="text-sm">
-												<p className="font-semibold text-orange-600">Huge Traffic Hotspot</p>
-												<p>{hotspot.name}</p>
-												<p className="text-muted-foreground">Red signal congestion zone</p>
-											</div>
-										</Popup>
-									</Circle>
-								))}
+										{trafficSignals.map((signal) => (
+											<Marker
+												key={signal.id}
+												position={[signal.latitude, signal.longitude]}
+												icon={signal.status === 'red' ? trafficSignalRedIcon : trafficSignalGreenIcon}
+											>
+												<Popup>
+													<div className="text-sm">
+														{signal.junctionName ? (
+															<>
+																<p className="font-semibold">Junction: {signal.junctionName}</p>
+																<p>Area: {signal.area || 'Unknown'}</p>
+																<p>Approach: {signal.approach}</p>
+																<p>Signal: {signal.signalName}</p>
+																<p className="font-mono text-xs mt-1">Latitude: {signal.latitude.toFixed(6)}</p>
+																<p className="font-mono text-xs">Longitude: {signal.longitude.toFixed(6)}</p>
+															</>
+														) : (
+															<p className="font-medium">{signal.name}</p>
+														)}
+														<p className={signal.status === 'red' ? 'font-medium text-red-600 mt-2' : 'font-medium text-green-600 mt-2'}>
+															Status: {signal.status.toUpperCase()}
+														</p>
+														<p className="text-muted-foreground">{signal.distance.toFixed(2)} km from ambulance</p>
+													</div>
+												</Popup>
+											</Marker>
+										))}
 
-							{routeCoordinates.length > 1 && (
-								<>
-									{/* Outer Road Casing */}
-									<Polyline positions={routeCoordinates} color="#1e3a8a" weight={8} opacity={0.45} />
-									{/* Inner Glowing Corridor Line */}
-									<Polyline positions={routeCoordinates} color="#2563eb" weight={5} opacity={0.95} />
-								</>
-							)}
+										{activeRouteCandidate?.traffic.level === 'high' &&
+											trafficHotspots.map((hotspot) => (
+												<Circle
+													key={`hotspot-${hotspot.id}`}
+													center={[hotspot.latitude, hotspot.longitude]}
+													radius={90}
+													pathOptions={{
+														color: '#f97316',
+														weight: 2,
+														fillColor: '#f97316',
+														fillOpacity: 0.2,
+													}}
+												>
+													<Popup>
+														<div className="text-sm">
+															<p className="font-semibold text-orange-600">Huge Traffic Hotspot</p>
+															<p>{hotspot.name}</p>
+															<p className="text-muted-foreground">Red signal congestion zone</p>
+														</div>
+													</Popup>
+												</Circle>
+											))}
 
-							<FitRouteBounds routeCoordinates={routeCoordinates} />
+										{routeCoordinates.length > 1 && (
+											<>
+												{/* Outer Road Casing */}
+												<Polyline positions={routeCoordinates} color="#1e3a8a" weight={8} opacity={0.45} />
+												{/* Inner Glowing Corridor Line */}
+												<Polyline positions={routeCoordinates} color="#2563eb" weight={5} opacity={0.95} />
+											</>
+										)}
+
+										<FitRouteBounds routeCoordinates={routeCoordinates} />
 									</MapContainer>
 								</div>
 							</div>
 
 							<div className="w-full lg:w-[420px] flex flex-col gap-4 p-4 sm:p-0">
 								<div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-xl flex flex-col overflow-hidden">
-									
+
 									{/* Top Emergency / Start Trip Hero Header */}
 									<div className="p-4 border-b border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-900/60">
 										{activeTripId ? (
@@ -1971,7 +1947,7 @@ const DriverDashboard: React.FC = () => {
 														) : (
 															<>
 																<AlertTriangle className="h-4 w-4 mr-1.5" />
-																PRIORITY ON
+																EMERGENCY ON
 															</>
 														)}
 													</Button>
@@ -1985,7 +1961,7 @@ const DriverDashboard: React.FC = () => {
 														{isEmergencyClearing ? (
 															<Loader2 className="h-4 w-4 animate-spin" />
 														) : (
-															'PRIORITY OFF'
+															'EMERGENCY OFF'
 														)}
 													</Button>
 													<Button
@@ -2053,28 +2029,25 @@ const DriverDashboard: React.FC = () => {
 														return (
 															<div
 																key={`${hospital.id}-list`}
-																className={`flex items-center justify-between rounded-xl p-3 border transition-all duration-150 cursor-pointer ${
-																	isSelected
+																className={`flex items-center justify-between rounded-xl p-3 border transition-all duration-150 cursor-pointer ${isSelected
 																		? 'border-blue-500 bg-blue-50/90 dark:bg-blue-900/40 shadow-sm ring-2 ring-blue-500/50'
 																		: 'border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 hover:border-blue-300 dark:hover:border-blue-700 hover:shadow-sm'
-																}`}
+																	}`}
 																onClick={() => void handleHospitalSelect(hospital)}
 															>
 																<div className="flex items-start gap-3 min-w-0 flex-1">
-																	<div className={`mt-0.5 p-2 rounded-lg shrink-0 ${
-																		isSelected
+																	<div className={`mt-0.5 p-2 rounded-lg shrink-0 ${isSelected
 																			? 'bg-blue-600 text-white'
 																			: index === 0
 																				? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300'
 																				: 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300'
-																	}`}>
+																		}`}>
 																		<Building2 className="h-4 w-4" />
 																	</div>
 																	<div className="min-w-0 flex-1">
 																		<div className="flex items-center gap-1.5">
-																			<h4 className={`text-sm font-bold truncate ${
-																				isSelected ? 'text-blue-900 dark:text-blue-100' : 'text-slate-800 dark:text-slate-200'
-																			}`}>
+																			<h4 className={`text-sm font-bold truncate ${isSelected ? 'text-blue-900 dark:text-blue-100' : 'text-slate-800 dark:text-slate-200'
+																				}`}>
 																				{hospital.name}
 																			</h4>
 																			{index === 0 && (
@@ -2088,9 +2061,8 @@ const DriverDashboard: React.FC = () => {
 																</div>
 
 																<div className="text-right shrink-0 pl-2">
-																	<div className={`text-sm font-black ${
-																		isSelected ? 'text-blue-600 dark:text-blue-400' : 'text-slate-700 dark:text-slate-300'
-																	}`}>
+																	<div className={`text-sm font-black ${isSelected ? 'text-blue-600 dark:text-blue-400' : 'text-slate-700 dark:text-slate-300'
+																		}`}>
 																		{hospital.distance.toFixed(1)} km
 																	</div>
 																	<span className={`text-[10px] font-semibold block ${isSelected ? 'text-blue-600 font-bold' : 'text-slate-400'}`}>
@@ -2218,9 +2190,8 @@ const DriverDashboard: React.FC = () => {
 													</div>
 													<p className="text-slate-500 text-[11px]">{routeMessage}</p>
 													{activeRouteCandidate && (
-														<p className={`text-[11px] font-semibold ${
-															activeRouteCandidate.traffic.level === 'high' ? 'text-destructive' : 'text-emerald-600'
-														}`}>
+														<p className={`text-[11px] font-semibold ${activeRouteCandidate.traffic.level === 'high' ? 'text-destructive' : 'text-emerald-600'
+															}`}>
 															Traffic Load: {activeRouteCandidate.traffic.level.toUpperCase()} • Red Signals: {activeRouteCandidate.traffic.redSignals}
 														</p>
 													)}
@@ -2232,47 +2203,47 @@ const DriverDashboard: React.FC = () => {
 							</div>
 						</div>
 					</CardContent>
-			</Card>
+				</Card>
 
-			{/* Destination Reached Modal */}
-			<Dialog open={hasArrived} onOpenChange={setHasArrived}>
-				<DialogContent className="sm:max-w-md text-center p-6">
-					<div className="w-16 h-16 rounded-full bg-emerald-100 dark:bg-emerald-950/50 text-emerald-600 dark:text-emerald-400 mx-auto flex items-center justify-center mb-4 ring-8 ring-emerald-50 dark:ring-emerald-950/20">
-						<CheckCircle2 className="h-10 w-10" />
-					</div>
-					<DialogTitle className="text-xl font-bold text-slate-900 dark:text-slate-100">
-						Destination Reached
-					</DialogTitle>
-					<DialogDescription className="text-sm text-slate-600 dark:text-slate-300 mt-1">
-						Ambulance has arrived at <strong className="text-slate-900 dark:text-slate-100">{arrivalModalData?.hospitalName || 'Destination Hospital'}</strong>.
-					</DialogDescription>
+				{/* Destination Reached Modal */}
+				<Dialog open={hasArrived} onOpenChange={setHasArrived}>
+					<DialogContent className="sm:max-w-md text-center p-6">
+						<div className="w-16 h-16 rounded-full bg-emerald-100 dark:bg-emerald-950/50 text-emerald-600 dark:text-emerald-400 mx-auto flex items-center justify-center mb-4 ring-8 ring-emerald-50 dark:ring-emerald-950/20">
+							<CheckCircle2 className="h-10 w-10" />
+						</div>
+						<DialogTitle className="text-xl font-bold text-slate-900 dark:text-slate-100">
+							Destination Reached
+						</DialogTitle>
+						<DialogDescription className="text-sm text-slate-600 dark:text-slate-300 mt-1">
+							Ambulance has arrived at <strong className="text-slate-900 dark:text-slate-100">{arrivalModalData?.hospitalName || 'Destination Hospital'}</strong>.
+						</DialogDescription>
 
-					<div className="my-4 bg-slate-50 dark:bg-slate-900 p-4 rounded-xl border border-slate-200 dark:border-slate-800 text-left space-y-2 text-sm">
-						<div className="flex justify-between">
-							<span className="text-muted-foreground text-xs">Arrival Time</span>
-							<span className="font-semibold">{arrivalModalData?.completedAt || 'Now'}</span>
+						<div className="my-4 bg-slate-50 dark:bg-slate-900 p-4 rounded-xl border border-slate-200 dark:border-slate-800 text-left space-y-2 text-sm">
+							<div className="flex justify-between">
+								<span className="text-muted-foreground text-xs">Arrival Time</span>
+								<span className="font-semibold">{arrivalModalData?.completedAt || 'Now'}</span>
+							</div>
+							<div className="flex justify-between">
+								<span className="text-muted-foreground text-xs">Total Distance</span>
+								<span className="font-semibold">{arrivalModalData?.distanceKm ? `${arrivalModalData.distanceKm} km` : 'Completed'}</span>
+							</div>
+							<div className="flex justify-between">
+								<span className="text-muted-foreground text-xs">Emergency Intake</span>
+								<span className="text-emerald-600 font-semibold text-xs">Trauma Bay Ready</span>
+							</div>
 						</div>
-						<div className="flex justify-between">
-							<span className="text-muted-foreground text-xs">Total Distance</span>
-							<span className="font-semibold">{arrivalModalData?.distanceKm ? `${arrivalModalData.distanceKm} km` : 'Completed'}</span>
-						</div>
-						<div className="flex justify-between">
-							<span className="text-muted-foreground text-xs">Emergency Intake</span>
-							<span className="text-emerald-600 font-semibold text-xs">Trauma Bay Ready</span>
-						</div>
-					</div>
 
-					<Button
-						className="w-full bg-emerald-600 hover:bg-emerald-700 text-white font-bold h-11"
-						onClick={() => setHasArrived(false)}
-					>
-						Acknowledge & Close
-					</Button>
-				</DialogContent>
-			</Dialog>
+						<Button
+							className="w-full bg-emerald-600 hover:bg-emerald-700 text-white font-bold h-11"
+							onClick={() => setHasArrived(false)}
+						>
+							Acknowledge & Close
+						</Button>
+					</DialogContent>
+				</Dialog>
+			</div>
 		</div>
-	</div>
-);
+	);
 };
 
 export default DriverDashboard;
