@@ -6,7 +6,8 @@ import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { useToast } from '@/hooks/use-toast';
-import { Ambulance, MapPin, Clock, AlertTriangle, X, LogOut, Loader2, RefreshCw, Building2, Stethoscope, CheckCircle2, Radio, Activity, ShieldCheck, Copy, Check, ChevronDown, ChevronUp } from 'lucide-react';
+import { Ambulance, MapPin, Clock, AlertTriangle, X, LogOut, Loader2, RefreshCw, Building2, Stethoscope, CheckCircle2, Radio, Activity, ShieldCheck, Copy, Check, ChevronDown, ChevronUp, Navigation, Volume2, VolumeX } from 'lucide-react';
+import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
 import { MapContainer, Marker, Polyline, Popup, TileLayer, useMap, Circle } from 'react-leaflet';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
@@ -110,8 +111,103 @@ interface BatteryManagerLike {
 	removeEventListener: (event: 'levelchange', listener: () => void) => void;
 }
 
-const ambulanceIcon = new L.DivIcon({
-	className: 'driver-ambulance-icon',
+function calculateBearing(lat1: number, lon1: number, lat2: number, lon2: number): number {
+	const toRad = (d: number) => (d * Math.PI) / 180;
+	const toDeg = (r: number) => (r * 180) / Math.PI;
+	const dLon = toRad(lon2 - lon1);
+	const y = Math.sin(dLon) * Math.cos(toRad(lat2));
+	const x =
+		Math.cos(toRad(lat1)) * Math.sin(toRad(lat2)) -
+		Math.sin(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.cos(dLon);
+	const brng = toDeg(Math.atan2(y, x));
+	return (brng + 360) % 360;
+}
+
+function pointToSegmentDistanceMeters(p: [number, number], a: [number, number], b: [number, number]): number {
+	const latRad = ((a[0] + b[0]) / 2) * (Math.PI / 180);
+	const dx = (b[1] - a[1]) * Math.cos(latRad) * 111320;
+	const dy = (b[0] - a[0]) * 110540;
+	const px = (p[1] - a[1]) * Math.cos(latRad) * 111320;
+	const py = (p[0] - a[0]) * 110540;
+
+	const l2 = dx * dx + dy * dy;
+	if (l2 === 0) return Math.hypot(px, py);
+	const t = Math.max(0, Math.min(1, (px * dx + py * dy) / l2));
+	const projX = t * dx;
+	const projY = t * dy;
+	return Math.hypot(px - projX, py - projY);
+}
+
+function calculateCrossTrackDistanceMeters(p: [number, number], route: [number, number][]): number {
+	if (!route || route.length < 2) return 0;
+	let minDist = Infinity;
+	for (let i = 0; i < route.length - 1; i++) {
+		const dist = pointToSegmentDistanceMeters(p, route[i], route[i + 1]);
+		if (dist < minDist) minDist = dist;
+	}
+	return minDist;
+}
+
+function createAmbulanceIcon(bearing: number = 0, isNavigating: boolean = false) {
+	return new L.DivIcon({
+		className: 'driver-ambulance-icon',
+		html: `
+			<div style="
+				position: relative;
+				width: 50px;
+				height: 50px;
+				display: flex;
+				align-items: center;
+				justify-content: center;
+			">
+				${isNavigating ? `
+				<div style="
+					position: absolute;
+					top: -16px;
+					width: 0;
+					height: 0;
+					border-left: 10px solid transparent;
+					border-right: 10px solid transparent;
+					border-bottom: 20px solid #2563eb;
+					transform-origin: center 41px;
+					transform: rotate(${bearing}deg);
+					filter: drop-shadow(0 2px 5px rgba(37,99,235,0.6));
+					z-index: 1;
+				"></div>
+				` : ''}
+
+				<div style="
+					width: 44px;
+					height: 44px;
+					border-radius: 50%;
+					background: linear-gradient(135deg, #ef4444 0%, #b91c1c 100%);
+					display: flex;
+					align-items: center;
+					justify-content: center;
+					border: 3px solid #ffffff;
+					box-shadow: 0 4px 14px rgba(220, 38, 38, 0.6), 0 0 0 4px rgba(239, 68, 68, 0.25);
+					transform: rotate(${bearing}deg);
+					transition: transform 0.4s ease-out;
+					z-index: 2;
+				">
+					<svg xmlns="http://www.w3.org/2000/svg" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+						<path d="M10 10H6"/>
+						<path d="M14 18V6a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v11a1 1 0 0 0 1 1h2"/>
+						<path d="M19 18h2a1 1 0 0 0 1-1v-3.65a1 1 0 0 0-.22-.624l-3.48-4.35A1 1 0 0 0 17.52 8H14"/>
+						<path d="M8 8v4"/>
+						<circle cx="17" cy="18" r="2"/>
+						<circle cx="7" cy="18" r="2"/>
+					</svg>
+				</div>
+			</div>
+		`,
+		iconSize: [50, 50],
+		iconAnchor: [25, 25],
+	});
+}
+
+const ambulanceIcon = createAmbulanceIcon(0, false);
+/*
 	html: `
 		<div style="
 			width: 42px;
@@ -135,7 +231,7 @@ const ambulanceIcon = new L.DivIcon({
 		</div>
 	`,
 	iconSize: [42, 42],
-	iconAnchor: [21, 21],
+	iconAnchor: [21, 21], */ const _deadCode = ({
 });
 
 const hospitalIcon = new L.DivIcon({
@@ -566,12 +662,28 @@ const FitRouteBounds: React.FC<FitRouteBoundsProps> = ({ routeCoordinates }) => 
 	return null;
 };
 
-const FollowCurrentLocation: React.FC<FollowCurrentLocationProps> = ({ position }) => {
+const MapNavigationController: React.FC<{
+	center: [number, number];
+	followMode: boolean;
+	onUserDrag: () => void;
+}> = ({ center, followMode, onUserDrag }) => {
 	const map = useMap();
 
 	useEffect(() => {
-		map.setView(position, map.getZoom(), { animate: true });
-	}, [map, position]);
+		const handleDrag = () => {
+			onUserDrag();
+		};
+		map.on('dragstart', handleDrag);
+		return () => {
+			map.off('dragstart', handleDrag);
+		};
+	}, [map, onUserDrag]);
+
+	useEffect(() => {
+		if (followMode && center) {
+			map.panTo(center, { animate: true, duration: 0.8 });
+		}
+	}, [map, center, followMode]);
 
 	return null;
 };
@@ -633,6 +745,18 @@ const DriverDashboard: React.FC = () => {
 		pingCount: 0,
 	});
 	const [batteryLevel, setBatteryLevel] = useState<number | null>(null);
+	const [bearing, setBearing] = useState<number>(0);
+	const [currentSpeedKmh, setCurrentSpeedKmh] = useState<number>(0);
+	const [followMode, setFollowMode] = useState<boolean>(true);
+	const [voiceMuted, setVoiceMuted] = useState<boolean>(false);
+	const [isRerouting, setIsRerouting] = useState<boolean>(false);
+	const [rerouteMessage, setRerouteMessage] = useState<string | null>(null);
+	const [hasArrived, setHasArrived] = useState<boolean>(false);
+	const [arrivalModalData, setArrivalModalData] = useState<any | null>(null);
+	const consecutiveDeviationsRef = useRef<number>(0);
+	const arrivalChecksRef = useRef<number>(0);
+	const lastRerouteTimeRef = useRef<number>(0);
+	const isReroutingRef = useRef<boolean>(false);
 	const [signalType, setSignalType] = useState<string>('unknown');
 	const [gpsAccuracyM, setGpsAccuracyM] = useState<number | null>(null);
 	const [lastGpsUpdateMs, setLastGpsUpdateMs] = useState<number | null>(null);
@@ -641,7 +765,7 @@ const DriverDashboard: React.FC = () => {
 	const lastSpokenAlertRef = useRef<{ text: string; at: number } | null>(null);
 
 	const speakDriverAlert = (text: string) => {
-		if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
+		if (voiceMuted || typeof window === 'undefined' || !('speechSynthesis' in window)) {
 			return;
 		}
 
@@ -714,11 +838,76 @@ const DriverDashboard: React.FC = () => {
 
 		const onSuccess = (position: GeolocationPosition) => {
 			const nextPosition: [number, number] = [position.coords.latitude, position.coords.longitude];
+			const prevPos = latestPositionRef.current;
+
+			// Calculate bearing and speed
+			if (prevPos) {
+				const distMeters = calculateDistanceKm(prevPos[0], prevPos[1], nextPosition[0], nextPosition[1]) * 1000;
+				if (distMeters > 1.8) {
+					const newBearing = calculateBearing(prevPos[0], prevPos[1], nextPosition[0], nextPosition[1]);
+					setBearing(Math.round(newBearing));
+				}
+
+				if (typeof position.coords.speed === 'number' && position.coords.speed > 0) {
+					setCurrentSpeedKmh(Math.round(position.coords.speed * 3.6));
+				} else if (lastGpsUpdateMs) {
+					const deltaHours = (Date.now() - lastGpsUpdateMs) / 3600000;
+					if (deltaHours > 0) {
+						const distKm = distMeters / 1000;
+						const calcSpeed = Math.round(distKm / deltaHours);
+						if (calcSpeed < 140) setCurrentSpeedKmh(calcSpeed);
+					}
+				}
+			}
+
 			setCurrentPosition(nextPosition);
 			setGpsAccuracyM(position.coords.accuracy);
 			setLastGpsUpdateMs(Date.now());
 			setLocationMessage('Live GPS location connected.');
 			setIsLocating(false);
+
+			// Active Navigation Logic: Arrival Detection & Automatic Rerouting
+			if (activeTripId && selectedHospital) {
+				// 1. Destination Arrival Check
+				const distToHospitalM = calculateDistanceKm(nextPosition[0], nextPosition[1], selectedHospital.latitude, selectedHospital.longitude) * 1000;
+				const arrivalThresholdM = Math.max(50, (position.coords.accuracy || 15) + 25);
+
+				if (distToHospitalM <= arrivalThresholdM) {
+					arrivalChecksRef.current += 1;
+					if (arrivalChecksRef.current >= 2) {
+						arrivalChecksRef.current = 0;
+						void triggerDestinationArrival(selectedHospital);
+						return;
+					}
+				} else {
+					arrivalChecksRef.current = 0;
+				}
+
+				// 2. Real-time ETA / Distance refinement
+				const updatedDistKm = Number((distToHospitalM / 1000).toFixed(2));
+				const updatedEtaMin = Math.max(1, Math.round((updatedDistKm / 35) * 60));
+				setRouteInfo({ distanceKm: updatedDistKm, durationMin: updatedEtaMin });
+
+				// 3. Automatic Rerouting when ambulance deviates from planned road route
+				if (routeCoordinates && routeCoordinates.length > 1) {
+					const crossTrackM = calculateCrossTrackDistanceMeters(nextPosition, routeCoordinates);
+					const deviationThresholdM = Math.max(70, (position.coords.accuracy || 20) + 35);
+
+					if (crossTrackM > deviationThresholdM) {
+						consecutiveDeviationsRef.current += 1;
+						console.log(`[Navigation Monitor] Deviation fix #${consecutiveDeviationsRef.current}: ${Math.round(crossTrackM)}m from route (threshold: ${Math.round(deviationThresholdM)}m)`);
+						if (consecutiveDeviationsRef.current >= 2) {
+							consecutiveDeviationsRef.current = 0;
+							const now = Date.now();
+							if (!isReroutingRef.current && (now - lastRerouteTimeRef.current > 8000)) {
+								void triggerAutomaticReroute(nextPosition, selectedHospital);
+							}
+						}
+					} else {
+						consecutiveDeviationsRef.current = 0;
+					}
+				}
+			}
 		};
 
 		const onError = () => {
@@ -826,6 +1015,110 @@ const DriverDashboard: React.FC = () => {
 	);
 	const recommendedRouteCandidate = recommendedRouteIndex !== null ? routeCandidates[recommendedRouteIndex] : null;
 	const trafficHotspots = activeRouteCandidate?.traffic.hotspots || [];
+
+	const triggerDestinationArrival = async (hospital: NearbyHospital) => {
+		if (!activeTripId) return;
+		const tId = activeTripId;
+		console.log('[Destination Reached] Ambulance arrived at hospital:', hospital.name);
+
+		setHasArrived(true);
+		setArrivalModalData({
+			hospitalName: hospital.name,
+			hospitalAddress: hospital.address,
+			completedAt: new Date().toLocaleTimeString(),
+			distanceKm: routeInfo?.distanceKm,
+			durationMin: routeInfo?.durationMin,
+		});
+
+		speakDriverAlert(`Destination reached. Ambulance has arrived at ${hospital.name}. Trauma intake ready.`);
+
+		try {
+			await tripApi.endTrip(tId);
+		} catch (err) {
+			console.warn('[Arrival End Trip]', err);
+		} finally {
+			const endedAt = new Date().toISOString();
+			setTripHistory((prev) =>
+				prev.map((item) =>
+					item.id === tId ? { ...item, status: 'completed' as const, endedAt } : item
+				)
+			);
+			setActiveTripId(null);
+			setStartedHospitalId(null);
+			localStorage.removeItem('activeTripId');
+			setTripMonitorState((prev) => ({
+				...prev,
+				dbStatus: 'COMPLETED',
+			}));
+			toast({
+				title: 'Destination Reached',
+				description: `Ambulance has arrived at ${hospital.name}. Emergency team alerted.`,
+			});
+		}
+	};
+
+	const triggerAutomaticReroute = async (currPos: [number, number], hospital: NearbyHospital) => {
+		isReroutingRef.current = true;
+		lastRerouteTimeRef.current = Date.now();
+		setIsRerouting(true);
+		setRerouteMessage('Route changed. Finding a new route...');
+		toast({
+			title: 'Route Changed',
+			description: 'Ambulance deviated from corridor. Calculating new road route...',
+		});
+		speakDriverAlert('Route changed. Recalculating easiest path to hospital.');
+
+		try {
+			const routes = await fetchRouteAlternatives(
+				currPos[0],
+				currPos[1],
+				hospital.latitude,
+				hospital.longitude
+			);
+			const candidates = buildRouteCandidates(routes, trafficSignals);
+			const bestRoute = candidates[0];
+
+			if (bestRoute && bestRoute.coordinates.length > 1) {
+				setRouteCandidates(candidates);
+				setActiveRouteIndex(0);
+				setRouteCoordinates(bestRoute.coordinates);
+				setRouteInfo({
+					distanceKm: bestRoute.distanceKm,
+					durationMin: bestRoute.durationMin,
+				});
+
+				setRerouteMessage('New route calculated successfully.');
+				setRouteMessage(`${bestRoute.label} ready to ${hospital.name} (${bestRoute.distanceKm.toFixed(1)} km, ${Math.round(bestRoute.durationMin)} min).`);
+
+				toast({
+					title: 'Route Updated',
+					description: 'New route calculated successfully.',
+				});
+				speakDriverAlert('New route calculated successfully.');
+
+				if (activeTripId) {
+					setRouteSwitchMeta((prev) => ({ count: prev.count + 1, lastReason: 'Automatic GPS route recalculation' }));
+					void tripApi.reportRouteSwitch(activeTripId, {
+						reason: 'Automatic GPS route deviation recalculation',
+						fromRouteLabel: 'Previous Route',
+						toRouteLabel: bestRoute.label,
+						toEtaMin: bestRoute.durationMin,
+						trafficLevel: bestRoute.traffic.level,
+						redSignals: bestRoute.traffic.redSignals,
+					}).catch(() => {});
+				}
+			}
+		} catch (err) {
+			console.warn('[Automatic Reroute Warning]', err);
+			setRerouteMessage('Unable to calculate new road path. Continuing direct.');
+		} finally {
+			setIsRerouting(false);
+			isReroutingRef.current = false;
+			setTimeout(() => {
+				setRerouteMessage(null);
+			}, 4000);
+		}
+	};
 
 	const handleManualRefreshMap = () => {
 		const center = currentPosition ?? DEFAULT_CENTER;
@@ -1379,19 +1672,109 @@ const DriverDashboard: React.FC = () => {
 								
 								<div className="relative rounded-xl overflow-hidden border border-slate-200 dark:border-slate-800 shadow-inner">
 									<MapCompass />
+
+									{/* Google Maps Style Top Navigation HUD */}
+									{activeTripId && selectedHospital && (
+										<div className="absolute top-3 left-3 right-3 sm:left-4 sm:right-auto sm:max-w-md z-[400] pointer-events-auto animate-in fade-in slide-in-from-top-2 duration-300">
+											<div className="bg-slate-900/95 text-white backdrop-blur-md rounded-2xl p-4 shadow-2xl border border-slate-700/80">
+												<div className="flex items-center justify-between gap-3">
+													<div className="flex items-center gap-3 min-w-0">
+														<div
+															className="w-11 h-11 rounded-xl bg-emerald-500 flex items-center justify-center text-white shadow-md shadow-emerald-500/30 shrink-0"
+															style={{ transform: `rotate(${bearing}deg)`, transition: 'transform 0.4s ease-out' }}
+														>
+															<Navigation className="h-6 w-6 fill-white" />
+														</div>
+														<div className="min-w-0 flex-1">
+															<div className="flex items-center gap-2">
+																<span className="text-[10px] font-extrabold uppercase tracking-wider bg-emerald-500/20 text-emerald-400 px-2 py-0.5 rounded-full border border-emerald-500/30">
+																	Corridor Active
+																</span>
+																{currentSpeedKmh > 0 && (
+																	<span className="text-[10px] font-mono text-slate-300 bg-slate-800 px-1.5 py-0.5 rounded">
+																		{currentSpeedKmh} km/h
+																	</span>
+																)}
+															</div>
+															<h4 className="font-bold text-sm text-white truncate mt-1">
+																To {selectedHospital.name}
+															</h4>
+															<p className="text-xs text-slate-300 font-medium">
+																{routeInfo ? `${routeInfo.distanceKm.toFixed(1)} km • ${Math.round(routeInfo.durationMin)} min ETA` : 'Navigating corridor...'}
+															</p>
+														</div>
+													</div>
+												</div>
+
+												{/* Rerouting Status Banner */}
+												{rerouteMessage && (
+													<div className={`mt-3 p-2.5 rounded-lg text-xs font-semibold flex items-center gap-2 animate-in fade-in duration-200 ${
+														isRerouting
+															? 'bg-amber-500/20 text-amber-300 border border-amber-500/40'
+															: 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
+													}`}>
+														{isRerouting ? (
+															<Loader2 className="h-4 w-4 animate-spin text-amber-400 shrink-0" />
+														) : (
+															<CheckCircle2 className="h-4 w-4 text-emerald-400 shrink-0" />
+														)}
+														<span>{rerouteMessage}</span>
+													</div>
+												)}
+											</div>
+										</div>
+									)}
+
+									{/* Floating Map Navigation Controls (Google Maps Style) */}
+									<div className="absolute bottom-4 right-4 z-[400] flex flex-col gap-2 pointer-events-auto">
+										<Button
+											size="sm"
+											variant={followMode ? "default" : "secondary"}
+											className={`h-9 px-3 rounded-full shadow-lg font-semibold text-xs flex items-center gap-1.5 transition-all ${
+												followMode
+													? 'bg-blue-600 hover:bg-blue-700 text-white ring-2 ring-blue-400/50'
+													: 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 border border-slate-300 dark:border-slate-700 hover:bg-slate-50'
+											}`}
+											onClick={() => {
+												setFollowMode(true);
+												toast({ title: 'Navigation centered on ambulance' });
+											}}
+										>
+											<Navigation className={`h-3.5 w-3.5 ${followMode ? 'text-white' : 'text-blue-600 dark:text-blue-400'}`} />
+											{followMode ? 'Following' : 'Recenter'}
+										</Button>
+
+										<Button
+											size="sm"
+											variant="outline"
+											className="h-9 w-9 p-0 rounded-full bg-white/95 dark:bg-slate-900/95 shadow-md border-slate-300 dark:border-slate-700"
+											onClick={() => setVoiceMuted(!voiceMuted)}
+											title={voiceMuted ? "Unmute voice alerts" : "Mute voice alerts"}
+										>
+											{voiceMuted ? <VolumeX className="h-4 w-4 text-slate-500" /> : <Volume2 className="h-4 w-4 text-blue-600" />}
+										</Button>
+									</div>
 									<MapContainer center={mapCenter} zoom={14} scrollWheelZoom style={{ height: '65vh', width: '100%', zIndex: 0 }}>
 							<TileLayer
 								attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
 								url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
 							/>
-							<FollowCurrentLocation position={mapCenter} />
-							<Marker position={mapCenter} icon={ambulanceIcon}>
+							<MapNavigationController
+								center={mapCenter}
+								followMode={followMode}
+								onUserDrag={() => setFollowMode(false)}
+							/>
+							<Marker position={mapCenter} icon={createAmbulanceIcon(bearing, Boolean(activeTripId))}>
 								<Popup>
 									<div className="text-center">
-										<strong>Ambulance Location</strong>
+										<strong className="text-red-600 font-bold">Live Ambulance</strong>
 										<br />
-										<span className="text-xs text-gray-500">
+										<span className="text-xs text-gray-500 font-mono">
 											{mapCenter[0].toFixed(5)}, {mapCenter[1].toFixed(5)}
+										</span>
+										<br />
+										<span className="text-xs font-semibold text-slate-700">
+											Heading: {bearing}° | Speed: {currentSpeedKmh} km/h
 										</span>
 									</div>
 								</Popup>
@@ -1483,7 +1866,12 @@ const DriverDashboard: React.FC = () => {
 								))}
 
 							{routeCoordinates.length > 1 && (
-								<Polyline positions={routeCoordinates} color="#dc2626" weight={5} opacity={0.85} />
+								<>
+									{/* Outer Road Casing */}
+									<Polyline positions={routeCoordinates} color="#1e3a8a" weight={8} opacity={0.45} />
+									{/* Inner Glowing Corridor Line */}
+									<Polyline positions={routeCoordinates} color="#2563eb" weight={5} opacity={0.95} />
+								</>
 							)}
 
 							<FitRouteBounds routeCoordinates={routeCoordinates} />
@@ -1797,6 +2185,43 @@ const DriverDashboard: React.FC = () => {
 				</div>
 				</CardContent>
 			</Card>
+
+			{/* Destination Reached Modal */}
+			<Dialog open={hasArrived} onOpenChange={setHasArrived}>
+				<DialogContent className="sm:max-w-md text-center p-6">
+					<div className="w-16 h-16 rounded-full bg-emerald-100 dark:bg-emerald-950/50 text-emerald-600 dark:text-emerald-400 mx-auto flex items-center justify-center mb-4 ring-8 ring-emerald-50 dark:ring-emerald-950/20">
+						<CheckCircle2 className="h-10 w-10" />
+					</div>
+					<DialogTitle className="text-xl font-bold text-slate-900 dark:text-slate-100">
+						Destination Reached
+					</DialogTitle>
+					<DialogDescription className="text-sm text-slate-600 dark:text-slate-300 mt-1">
+						Ambulance has arrived at <strong className="text-slate-900 dark:text-slate-100">{arrivalModalData?.hospitalName || 'Destination Hospital'}</strong>.
+					</DialogDescription>
+
+					<div className="my-4 bg-slate-50 dark:bg-slate-900 p-4 rounded-xl border border-slate-200 dark:border-slate-800 text-left space-y-2 text-sm">
+						<div className="flex justify-between">
+							<span className="text-muted-foreground text-xs">Arrival Time</span>
+							<span className="font-semibold">{arrivalModalData?.completedAt || 'Now'}</span>
+						</div>
+						<div className="flex justify-between">
+							<span className="text-muted-foreground text-xs">Total Distance</span>
+							<span className="font-semibold">{arrivalModalData?.distanceKm ? `${arrivalModalData.distanceKm} km` : 'Completed'}</span>
+						</div>
+						<div className="flex justify-between">
+							<span className="text-muted-foreground text-xs">Emergency Intake</span>
+							<span className="text-emerald-600 font-semibold text-xs">Trauma Bay Ready</span>
+						</div>
+					</div>
+
+					<Button
+						className="w-full bg-emerald-600 hover:bg-emerald-700 text-white font-bold h-11"
+						onClick={() => setHasArrived(false)}
+					>
+						Acknowledge & Close
+					</Button>
+				</DialogContent>
+			</Dialog>
 		</div>
 	</div>
 );

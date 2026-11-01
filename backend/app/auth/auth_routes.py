@@ -7,9 +7,11 @@ from pydantic import BaseModel
 from bson import ObjectId
 
 router = APIRouter(prefix="/api/auth")
+legacy_router = APIRouter(prefix="/auth")
 
 
 @router.post("/signup-driver")
+@legacy_router.post("/signup-driver")
 async def signup_driver_endpoint(payload: DriverSignup):
     try:
         res = await signup_driver(payload)
@@ -19,6 +21,7 @@ async def signup_driver_endpoint(payload: DriverSignup):
 
 
 @router.post("/login")
+@legacy_router.post("/login")
 async def login_endpoint(payload: LoginSchema, response: Response):
     res = await login(payload.dict())
     if res is None:
@@ -30,6 +33,7 @@ async def login_endpoint(payload: LoginSchema, response: Response):
 
 
 @router.get("/me")
+@legacy_router.get("/me")
 async def current_user_endpoint(request: Request):
     user_id = getattr(request.state, "user_id", None)
 
@@ -59,6 +63,7 @@ async def current_user_endpoint(request: Request):
 
 
 @router.post("/logout")
+@legacy_router.post("/logout")
 async def logout_endpoint(response: Response):
     response.delete_cookie(key="token", httponly=True, secure=False, samesite="lax")
     return {"message": "Logged out successfully"}
@@ -67,6 +72,7 @@ class ChangePasswordSchema(BaseModel):
     newPassword: str
 
 @router.post("/change-password")
+@legacy_router.post("/change-password")
 async def change_password_endpoint(payload: ChangePasswordSchema, request: Request):
     user_id = getattr(request.state, "user_id", None)
     if not user_id:

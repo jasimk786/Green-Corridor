@@ -1,6 +1,6 @@
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
-from app.auth.auth_routes import router as auth_router
+from app.auth.auth_routes import router as auth_router, legacy_router as auth_legacy_router
 from app.junction_routes import router as junction_router
 from app.users.user_routes import router as admin_router
 from app.trips.trip_routes import router as trip_router
@@ -32,6 +32,7 @@ origins = [
     "http://127.0.0.1:3000",
     "http://127.0.0.1:5173",
     "http://127.0.0.1:5174",
+    "https://green-corridor-henna.vercel.app",
 ]
 
 frontend_url = os.getenv("FRONTEND_URL", "")
@@ -60,6 +61,7 @@ app.add_middleware(
 
 
 app.include_router(auth_router)
+app.include_router(auth_legacy_router)
 app.include_router(junction_router)
 app.include_router(admin_router)
 app.include_router(trip_router)
