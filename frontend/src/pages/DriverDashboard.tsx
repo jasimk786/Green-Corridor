@@ -7,14 +7,15 @@ import { Badge } from '@/components/ui/badge';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
 import { useToast } from '@/hooks/use-toast';
-import { Ambulance, MapPin, Clock, AlertTriangle, X, LogOut, Loader2, RefreshCw, Building2, Stethoscope, CheckCircle2, Radio, Activity, ShieldCheck, Copy, Check, ChevronDown, ChevronUp, Navigation, Volume2, VolumeX } from 'lucide-react';
+import { Ambulance, MapPin, Clock, AlertTriangle, X, LogOut, Loader2, RefreshCw, Building2, Stethoscope, CheckCircle2, Radio, Activity, ShieldCheck, Copy, Check, ChevronDown, ChevronUp, Navigation, Volume2, VolumeX, Search } from 'lucide-react';
+import { Input } from '@/components/ui/input';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
 import { MapContainer, Marker, Polyline, Popup, TileLayer, useMap, Circle } from 'react-leaflet';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 import { MapCompass } from '@/components/MapCompass';
 
-const DEFAULT_CENTER: [number, number] = [28.6139, 77.2090];
+const DEFAULT_CENTER: [number, number] = [12.2958, 76.6394];
 
 interface NearbyHospital {
 	id: string;
@@ -23,6 +24,7 @@ interface NearbyHospital {
 	latitude: number;
 	longitude: number;
 	distance: number;
+	isVerified?: boolean;
 }
 
 interface DriverProfile {
@@ -293,6 +295,32 @@ const nearestHospitalIcon = new L.DivIcon({
 	iconAnchor: [22, 22],
 });
 
+const selectedHospitalIcon = new L.DivIcon({
+	className: 'driver-selected-hospital-icon',
+	html: `
+		<div style="
+			width: 48px;
+			height: 48px;
+			border-radius: 50%;
+			background: #059669;
+			display: flex;
+			align-items: center;
+			justify-content: center;
+			border: 3px solid white;
+			box-shadow: 0 0 0 4px rgba(16, 185, 129, 0.45), 0 4px 14px rgba(5, 150, 105, 0.65);
+			animation: pulse-ring 1.8s infinite;
+		">
+			<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+				<path d="M12 6v12"/>
+				<path d="M6 12h12"/>
+				<rect x="3" y="3" width="18" height="18" rx="2"/>
+			</svg>
+		</div>
+	`,
+	iconSize: [48, 48],
+	iconAnchor: [24, 24],
+});
+
 const trafficSignalRedIcon = new L.DivIcon({
 	className: 'driver-traffic-signal-icon',
 	html: `
@@ -370,63 +398,85 @@ function getFallbackHospitals(lat: number, lng: number): NearbyHospital[] {
 }
 
 async function fetchNearbyHospitals(lat: number, lng: number): Promise<NearbyHospital[]> {
-	// 1. FAST PATH: Instant query to internal backend database (< 50ms)
+	const allHospitals: Map<string, NearbyHospital> = new Map();
+
+	// 1. FAST PATH: Instant query to internal Green Corridor backend database
 	try {
 		const backendHospitals = await mapApi.getNearbyHospitals(lat, lng);
-		if (Array.isArray(backendHospitals) && backendHospitals.length > 0) {
-			return backendHospitals.map((h: any) => ({
-				id: String(h.id || h._id || `hosp-${Math.random()}`),
-				name: h.name || 'Hospital',
-				address: h.address || 'Address not available',
-				latitude: Number(h.latitude),
-				longitude: Number(h.longitude),
-				distance: typeof h.distance === 'number' ? h.distance : calculateDistanceKm(lat, lng, Number(h.latitude), Number(h.longitude)),
-			})).sort((a, b) => a.distance - b.distance);
+		if (Array.isArray(backendHospitals)) {
+			backendHospitals.forEach((h: any) => {
+				const hLat = Number(h.latitude);
+				const hLng = Number(h.longitude);
+				if (Number.isFinite(hLat) && Number.isFinite(hLng) && !(hLat === 0 && hLng === 0)) {
+					const id = String(h.id || h._id || h.name);
+					allHospitals.set(id, {
+						id,
+						name: h.name || 'Hospital',
+						address: h.address || 'Trauma & Healthcare Center',
+						latitude: hLat,
+						longitude: hLng,
+						distance: typeof h.distance === 'number' ? h.distance : calculateDistanceKm(lat, lng, hLat, hLng),
+						isVerified: Boolean(h.isVerified !== false),
+					});
+				}
+			});
 		}
 	} catch (err) {
-		console.warn('Backend hospital fetch error, falling back:', err);
+		console.warn('Backend hospital fetch error:', err);
 	}
 
-	// 2. Fallback: Quick query with 2s strict timeout to prevent UI freezes
-	try {
-		const controller = new AbortController();
-		const timeoutId = setTimeout(() => controller.abort(), 2000);
-		const query = `[out:json][timeout:2];(node["amenity"="hospital"](around:8000,${lat},${lng}););out center;`;
-		const response = await fetch('https://overpass-api.de/api/interpreter', {
-			method: 'POST',
-			headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-			body: `data=${encodeURIComponent(query)}`,
-			signal: controller.signal,
-		});
-		clearTimeout(timeoutId);
+	// 2. CONCURRENT/FALLBACK: Direct Nominatim OpenStreetMap query if fewer results
+	if (allHospitals.size < 20) {
+		try {
+			const controller = new AbortController();
+			const timeoutId = setTimeout(() => controller.abort(), 4000);
+			const delta = 0.22;
+			const nomUrl = `https://nominatim.openstreetmap.org/search?q=hospital&format=json&limit=50&viewbox=${lng - delta},${lat + delta},${lng + delta},${lat - delta}&bounded=1&addressdetails=1`;
+			const resp = await fetch(nomUrl, {
+				headers: { 'Accept': 'application/json' },
+				signal: controller.signal,
+			});
+			clearTimeout(timeoutId);
 
-		if (response.ok) {
-			const data = await response.json();
-			const elements: OverpassElement[] = Array.isArray(data?.elements) ? data.elements : [];
-			const hospitals = elements
-				.map((element) => {
-					const latitude = element.lat ?? element.center?.lat;
-					const longitude = element.lon ?? element.center?.lon;
-					if (latitude === undefined || longitude === undefined) return null;
-					return {
-						id: `hospital-${element.id}`,
-						name: element.tags?.name || 'Hospital',
-						address: element.tags?.['addr:street'] || 'Address not available',
-						latitude,
-						longitude,
-						distance: calculateDistanceKm(lat, lng, latitude, longitude),
-					} as NearbyHospital;
-				})
-				.filter((item): item is NearbyHospital => item !== null)
-				.sort((a, b) => a.distance - b.distance);
-
-			if (hospitals.length > 0) return hospitals;
+			if (resp.ok) {
+				const data = await resp.json();
+				if (Array.isArray(data)) {
+					data.forEach((item: any) => {
+						const iLat = parseFloat(item.lat);
+						const iLng = parseFloat(item.lon);
+						if (!Number.isNaN(iLat) && !Number.isNaN(iLng) && !(iLat === 0 && iLng === 0)) {
+							const rawName = item.name || (item.display_name ? item.display_name.split(',')[0] : 'Hospital');
+							const id = `osm-${item.place_id || item.osm_id || Math.random()}`;
+							const clean = rawName.toLowerCase().replace(/[^a-z0-9]/g, '');
+							const alreadyExists = Array.from(allHospitals.values()).some((existing) => {
+								const existClean = existing.name.toLowerCase().replace(/[^a-z0-9]/g, '');
+								return existClean === clean || (clean.length > 5 && existClean.includes(clean)) || (existClean.length > 5 && clean.includes(existClean));
+							});
+							if (!alreadyExists) {
+								allHospitals.set(id, {
+									id,
+									name: rawName,
+									address: item.display_name || 'Local Healthcare Center',
+									latitude: iLat,
+									longitude: iLng,
+									distance: calculateDistanceKm(lat, lng, iLat, iLng),
+									isVerified: false,
+								});
+							}
+						}
+					});
+				}
+			}
+		} catch (_err) {
+			// Ignore network/timeout
 		}
-	} catch (_e) {
-		// Ignore timeout/abort, use fast local fallbacks immediately
 	}
 
-	return getFallbackHospitals(lat, lng);
+	if (allHospitals.size === 0) {
+		return getFallbackHospitals(lat, lng);
+	}
+
+	return Array.from(allHospitals.values()).sort((a, b) => a.distance - b.distance);
 }
 
 async function fetchNearbyTrafficSignals(lat: number, lng: number): Promise<TrafficSignal[]> {
@@ -716,6 +766,14 @@ const DriverDashboard: React.FC = () => {
 	const [hospitals, setHospitals] = useState<NearbyHospital[]>([]);
 	const [isLoadingHospitals, setIsLoadingHospitals] = useState(false);
 	const [hospitalMessage, setHospitalMessage] = useState<string>('Loading nearest hospitals...');
+	const [hospitalSearch, setHospitalSearch] = useState<string>('');
+	const filteredHospitals = useMemo(() => {
+		if (!hospitalSearch.trim()) return hospitals;
+		const q = hospitalSearch.toLowerCase();
+		return hospitals.filter(
+			(h) => h.name.toLowerCase().includes(q) || h.address.toLowerCase().includes(q)
+		);
+	}, [hospitals, hospitalSearch]);
 	const [trafficSignals, setTrafficSignals] = useState<TrafficSignal[]>([]);
 	const [isLoadingSignals, setIsLoadingSignals] = useState(false);
 	const [isRefreshingMap, setIsRefreshingMap] = useState(false);
@@ -908,7 +966,7 @@ const DriverDashboard: React.FC = () => {
 
 		const onError = () => {
 			setCurrentPosition(DEFAULT_CENTER);
-			setLocationMessage('GPS unavailable. Showing default location (Delhi).');
+			setLocationMessage('GPS unavailable. Showing default location (Mysuru).');
 			setIsLocating(false);
 		};
 
@@ -1793,7 +1851,7 @@ const DriverDashboard: React.FC = () => {
 											<Marker
 												key={hospital.id}
 												position={[hospital.latitude, hospital.longitude]}
-												icon={index === 0 ? nearestHospitalIcon : hospitalIcon}
+												icon={hospital.id === selectedHospitalId ? selectedHospitalIcon : index === 0 ? nearestHospitalIcon : hospitalIcon}
 												eventHandlers={{
 													click: () => {
 														void handleHospitalSelect(hospital);
@@ -2008,7 +2066,7 @@ const DriverDashboard: React.FC = () => {
 											<TabsList className="grid w-full grid-cols-2 mb-3 bg-slate-100 dark:bg-slate-800 p-1">
 												<TabsTrigger value="hospitals" className="text-xs font-bold gap-1.5 data-[state=active]:bg-white dark:data-[state=active]:bg-slate-900 shadow-sm">
 													<Building2 className="h-3.5 w-3.5 text-blue-500" />
-													Hospitals ({hospitals.length})
+													Hospitals ({filteredHospitals.length}{hospitalSearch ? `/${hospitals.length}` : ''})
 												</TabsTrigger>
 												<TabsTrigger value="telemetry" className="text-xs font-bold gap-1.5 data-[state=active]:bg-white dark:data-[state=active]:bg-slate-900 shadow-sm">
 													<Activity className="h-3.5 w-3.5 text-emerald-500" />
@@ -2023,8 +2081,24 @@ const DriverDashboard: React.FC = () => {
 													{isLoadingHospitals && <Loader2 className="h-3.5 w-3.5 animate-spin text-blue-500" />}
 												</div>
 
+												{/* Real-time Hospital Search Filter */}
+												<div className="relative mb-2.5">
+													<Search className="absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-slate-400 pointer-events-none" />
+													<Input
+														type="text"
+														placeholder="Search all hospitals, clinics, or trauma centers..."
+														value={hospitalSearch}
+														onChange={(e) => setHospitalSearch(e.target.value)}
+														className="pl-8 h-8 text-xs bg-slate-50 dark:bg-slate-800 border-slate-200 dark:border-slate-700"
+													/>
+												</div>
+
 												<div className="flex-1 overflow-y-auto space-y-2 pr-1 max-h-[460px] rounded-lg">
-													{hospitals.map((hospital, index) => {
+													{filteredHospitals.length === 0 ? (
+														<div className="text-center py-8 text-slate-500 text-xs">
+															No hospitals found matching &quot;{hospitalSearch}&quot;
+														</div>
+													) : filteredHospitals.map((hospital, index) => {
 														const isSelected = selectedHospitalId === hospital.id;
 														return (
 															<div

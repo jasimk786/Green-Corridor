@@ -58,40 +58,53 @@ async def nearby_hospitals(latitude: float, longitude: float):
 
     result.sort(key=lambda x: x["distance"] if x["distance"] is not None else 999999)
 
-    # If the nearest hospital is distant (>25km), also query live OpenStreetMap Overpass
-    nearest_dist = result[0]["distance"] if result and result[0]["distance"] is not None else 999999
-    if nearest_dist > 25.0:
-        try:
-            overpass_q = f"""[out:json][timeout:3];(
-                node["amenity"="hospital"](around:25000,{latitude},{longitude});
-                way["amenity"="hospital"](around:25000,{latitude},{longitude});
-                node["healthcare"="hospital"](around:25000,{latitude},{longitude});
-            );out center 40;"""
-            async with httpx.AsyncClient(timeout=3.5) as client:
-                resp = await client.post("https://overpass-api.de/api/interpreter", data={"data": overpass_q})
-                if resp.status_code == 200:
-                    data = resp.json()
-                    for el in data.get("elements", []):
-                        el_lat = el.get("lat") or el.get("center", {}).get("lat")
-                        el_lon = el.get("lon") or el.get("center", {}).get("lon")
-                        h_name = (el.get("tags", {}).get("name") or "").strip()
-                        if el_lat and el_lon and h_name and h_name.lower() not in seen_names:
-                            seen_names.add(h_name.lower())
-                            d_km = calculate_distance_km(latitude, longitude, float(el_lat), float(el_lon))
+    # Enrich with live OpenStreetMap/Nominatim hospitals in the surrounding region
+    delta = 0.22  # ~24km bounding box around driver coordinates
+    headers = {"User-Agent": "GreenCorridorEmergencyAmbulance/1.0 (info@greencorridor.org)"}
+    try:
+        async with httpx.AsyncClient(timeout=4.0) as client:
+            resp = await client.get(
+                "https://nominatim.openstreetmap.org/search",
+                params={
+                    "q": "hospital",
+                    "format": "json",
+                    "limit": 50,
+                    "viewbox": f"{longitude - delta},{latitude + delta},{longitude + delta},{latitude - delta}",
+                    "bounded": 1,
+                    "addressdetails": 1,
+                },
+                headers=headers,
+            )
+            if resp.status_code == 200:
+                data = resp.json()
+                for item in data:
+                    try:
+                        i_lat = float(item.get("lat"))
+                        i_lng = float(item.get("lon"))
+                        if i_lat == 0 and i_lng == 0:
+                            continue
+                        raw_name = item.get("name") or (item.get("display_name", "").split(",")[0])
+                        raw_name = raw_name.strip()
+                        clean = "".join(c for c in raw_name.lower() if c.isalnum())
+                        if clean and not any(clean in s or s in clean for s in seen_names):
+                            seen_names.add(clean)
+                            d_km = calculate_distance_km(latitude, longitude, i_lat, i_lng)
                             result.append({
-                                "id": f"osm-{el.get('id')}",
-                                "name": h_name,
-                                "address": el.get("tags", {}).get("addr:street") or el.get("tags", {}).get("addr:full") or "Local Healthcare Center",
-                                "latitude": float(el_lat),
-                                "longitude": float(el_lon),
+                                "id": f"osm-{item.get('place_id') or item.get('osm_id')}",
+                                "name": raw_name,
+                                "address": item.get("display_name", "Local Trauma & Healthcare Center"),
+                                "latitude": i_lat,
+                                "longitude": i_lng,
                                 "distance": d_km,
                                 "duration": f"{max(1, int(d_km / 40.0 * 60))} mins",
                                 "isVerified": False,
                             })
-                    result.sort(key=lambda x: x["distance"] if x["distance"] is not None else 999999)
-        except Exception as e:
-            logger.warning(f"Overpass hospital discovery error: {e}")
+                    except Exception:
+                        pass
+    except Exception as e:
+        logger.warning(f"OpenStreetMap hospital discovery warning: {e}")
 
+    result.sort(key=lambda x: x["distance"] if x["distance"] is not None else 999999)
     return result
 
 

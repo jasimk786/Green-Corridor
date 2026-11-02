@@ -104,52 +104,51 @@ async function fetchHospitalsNear(lat: number, lng: number): Promise<NearbyHosp[
     console.warn('Backend hospital fetch error in DriverPages:', err);
   }
 
-  // 2. Comprehensive OpenStreetMap Overpass query so EVERY local hospital in a 20km radius is discovered
-  try {
-    const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 3500);
-    const q = `[out:json][timeout:3];(
-      node["amenity"="hospital"](around:20000,${lat},${lng});
-      node["healthcare"="hospital"](around:20000,${lat},${lng});
-      way["amenity"="hospital"](around:20000,${lat},${lng});
-    );out center 45;`;
-    const r = await fetch('https://overpass-api.de/api/interpreter', {
-      method: 'POST',
-      body: `data=${encodeURIComponent(q)}`,
-      signal: controller.signal,
-    });
-    clearTimeout(timeoutId);
-
-    if (r.ok) {
-      const d = await r.json();
-      const elements = d?.elements || [];
-      elements.forEach((e: any) => {
-        const elat = e.lat ?? e.center?.lat;
-        const elng = e.lon ?? e.center?.lon;
-        const name = (e.tags?.name || '').trim();
-        if (elat && elng && name) {
-          // Avoid duplicate by name or location
-          const alreadyExists = Array.from(allHospitals.values()).some(
-            (existing) => existing.name.toLowerCase().includes(name.toLowerCase()) ||
-              name.toLowerCase().includes(existing.name.toLowerCase()) ||
-              haversineKm(existing.latitude, existing.longitude, elat, elng) < 0.25
-          );
-          if (!alreadyExists) {
-            allHospitals.set(`osm-${e.id}`, {
-              id: `osm-${e.id}`,
-              name,
-              address: e.tags?.['addr:street'] || e.tags?.['addr:full'] || 'Emergency Medical Center',
-              latitude: elat,
-              longitude: elng,
-              distance: haversineKm(lat, lng, elat, elng),
-              isVerified: false,
-            });
-          }
-        }
+  // 2. Comprehensive OpenStreetMap Nominatim query so EVERY local hospital in a 25km radius is discovered
+  if (allHospitals.size < 20) {
+    try {
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), 4000);
+      const delta = 0.22;
+      const nomUrl = `https://nominatim.openstreetmap.org/search?q=hospital&format=json&limit=50&viewbox=${lng - delta},${lat + delta},${lng + delta},${lat - delta}&bounded=1&addressdetails=1`;
+      const r = await fetch(nomUrl, {
+        headers: { Accept: 'application/json' },
+        signal: controller.signal,
       });
+      clearTimeout(timeoutId);
+
+      if (r.ok) {
+        const elements = await r.json();
+        if (Array.isArray(elements)) {
+          elements.forEach((e: any) => {
+            const elat = parseFloat(e.lat);
+            const elng = parseFloat(e.lon);
+            const name = (e.name || (e.display_name ? e.display_name.split(',')[0] : '')).trim();
+            if (!Number.isNaN(elat) && !Number.isNaN(elng) && !(elat === 0 && elng === 0) && name) {
+              const clean = name.toLowerCase().replace(/[^a-z0-9]/g, '');
+              const alreadyExists = Array.from(allHospitals.values()).some((existing) => {
+                const existClean = existing.name.toLowerCase().replace(/[^a-z0-9]/g, '');
+                return existClean === clean || (clean.length > 5 && existClean.includes(clean)) || (existClean.length > 5 && clean.includes(existClean)) ||
+                  haversineKm(existing.latitude, existing.longitude, elat, elng) < 0.25;
+              });
+              if (!alreadyExists) {
+                allHospitals.set(`osm-${e.place_id || e.osm_id || Math.random()}`, {
+                  id: `osm-${e.place_id || e.osm_id || Math.random()}`,
+                  name,
+                  address: e.display_name || 'Emergency Medical Center',
+                  latitude: elat,
+                  longitude: elng,
+                  distance: haversineKm(lat, lng, elat, elng),
+                  isVerified: false,
+                });
+              }
+            }
+          });
+        }
+      }
+    } catch (_e) {
+      // Non-blocking
     }
-  } catch (_e) {
-    // Non-blocking
   }
 
   const list = Array.from(allHospitals.values()).sort((a, b) => a.distance - b.distance);
