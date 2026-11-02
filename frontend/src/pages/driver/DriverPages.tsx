@@ -318,9 +318,7 @@ export const DriverHospitals: React.FC = () => {
 
   return (
     <div className="space-y-4">
-      <div className="p-4 bg-gray-100 border rounded-lg text-xs break-all shadow-sm">
-        <strong className="text-red-500">DEBUG TMC SIGNALS:</strong> Junctions = {junctions.length} <br />
-      </div>
+
       <div><h1 className="text-2xl font-bold">Nearby Hospitals</h1><p className="text-muted-foreground">Click a hospital to see the route from your location</p></div>
       <div className="grid gap-4 lg:grid-cols-2">
         {/* Hospital list */}

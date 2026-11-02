@@ -57,7 +57,6 @@ const roleNav: Record<string, SidebarItem[]> = {
   ],
   'driver': [
     { name: 'Dashboard', href: '/driver', icon: LayoutDashboard, dataTour: 'driver-overview' },
-    { name: 'Live Map', href: '/driver/map', icon: MapPin, dataTour: 'driver-map' },
     { name: 'Hospitals', href: '/driver/hospitals', icon: Building2, dataTour: 'driver-hospitals' },
     { name: 'Emergency Priority', href: '/driver/emergency', icon: AlertTriangle, dataTour: 'driver-controls' },
     { name: 'Current Trip', href: '/driver/trip', icon: Navigation },

@@ -99,7 +99,7 @@ const App = () => (
 
             {/* Driver Routes */}
             <Route path="/driver" element={<ProtectedRoute allowedRoles={['driver']}><DashboardLayout role="driver"><DriverDashboard /></DashboardLayout></ProtectedRoute>} />
-            <Route path="/driver/map" element={<ProtectedRoute allowedRoles={['driver']}><DashboardLayout role="driver"><DriverMap /></DashboardLayout></ProtectedRoute>} />
+            <Route path="/driver/map" element={<Navigate to="/driver/hospitals" replace />} />
             <Route path="/driver/hospitals" element={<ProtectedRoute allowedRoles={['driver']}><DashboardLayout role="driver"><DriverHospitals /></DashboardLayout></ProtectedRoute>} />
             <Route path="/driver/emergency" element={<ProtectedRoute allowedRoles={['driver']}><DashboardLayout role="driver"><DriverEmergency /></DashboardLayout></ProtectedRoute>} />
             <Route path="/driver/trip" element={<ProtectedRoute allowedRoles={['driver']}><DashboardLayout role="driver"><DriverTrip /></DashboardLayout></ProtectedRoute>} />
