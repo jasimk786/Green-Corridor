@@ -197,8 +197,8 @@ export const onboardingApi = {
     const response = await api.post<IssuedCredentials>(`/tmc/medical-officers/${userId}/reset-password`);
     return response.data;
   },
-  removeMedicalOfficer: async (userId: string, reason: string): Promise<{ message: string }> => {
-    const response = await api.post<{ message: string }>(`/tmc/medical-officers/${userId}/remove`, { reason });
+  removeMedicalOfficer: async (userId: string, reason: string): Promise<{ message: string; emailSent?: boolean; emailSentTo?: string }> => {
+    const response = await api.post<{ message: string; emailSent?: boolean; emailSentTo?: string }>(`/tmc/medical-officers/${userId}/remove`, { reason });
     return response.data;
   },
 

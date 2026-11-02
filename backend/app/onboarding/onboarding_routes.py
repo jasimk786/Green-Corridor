@@ -18,7 +18,7 @@ from app.models.schemas import (
 )
 from app.utils.security import hash_password
 from app.utils.serializers import doc_to_dict
-from app.utils.email import send_credentials_email
+from app.utils.email import send_credentials_email, send_removal_email
 
 router = APIRouter(tags=["Onboarding"])
 
@@ -202,7 +202,25 @@ async def remove_tmc_user(user_id: str, payload: TmcRemovalSchema, request: Requ
         "reason": reason,
         "timestamp": now,
     })
-    return {"message": "TMC user removed", "reason": reason}
+
+    # Send removal notification email to the TMC user's registered email
+    email_sent = False
+    email_dest = user.get("email")
+    removed_by_name = getattr(request.state, "name", None) or getattr(request.state, "username", None) or "System Administrator"
+    if email_dest:
+        try:
+            email_sent = await send_removal_email(
+                to=str(email_dest),
+                name=user.get("name") or user.get("username") or "TMC User",
+                username=user.get("username") or "",
+                role=user.get("role") or "tmc",
+                reason=reason,
+                removed_by=str(removed_by_name)
+            )
+        except Exception as e:
+            logger.error("Failed to send removal notification to %s: %s", email_dest, e)
+
+    return {"message": "TMC user removed", "reason": reason, "emailSent": email_sent, "emailSentTo": email_dest or ""}
 
 
 @router.post("/api/admin/tmc-users/{user_id}/reset-password")
@@ -433,7 +451,25 @@ async def remove_medical_officer(user_id: str, payload: TmcRemovalSchema, reques
         "reason": reason,
         "timestamp": now,
     })
-    return {"message": "Medical officer removed", "reason": reason}
+
+    # Send removal notification email to the officer's registered email
+    email_sent = False
+    email_dest = user.get("email")
+    removed_by_name = getattr(request.state, "name", None) or getattr(request.state, "username", None) or "System Administrator"
+    if email_dest:
+        try:
+            email_sent = await send_removal_email(
+                to=email_dest,
+                name=user.get("name") or user.get("username") or "Medical Officer",
+                username=user.get("username") or "",
+                role="medical-officer",
+                reason=reason,
+                removed_by=str(removed_by_name)
+            )
+        except Exception as e:
+            logger.error("Failed to send removal notification to %s: %s", email_dest, e)
+
+    return {"message": "Medical officer removed", "reason": reason, "emailSent": email_sent, "emailSentTo": email_dest or ""}
 
 
 @router.get("/api/medical-officer/pending-drivers")

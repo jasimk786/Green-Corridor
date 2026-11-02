@@ -175,20 +175,26 @@ const TmcHospitals: React.FC = () => {
   };
 
   const removeMedicalOfficer = async (medicalOfficer: TmcUser) => {
-    const reason = window.prompt(`Why are you removing ${medicalOfficer.username}?`);
+    const reason = window.prompt(`Why are you removing ${medicalOfficer.username}?\n\nA notification email will be sent to their registered email (${medicalOfficer.email}).`);
     if (reason === null) return;
     if (reason.trim().length < 3) {
       setError('Removal reason must be at least 3 characters.');
       return;
     }
+    if (!window.confirm(`Are you sure you want to remove ${medicalOfficer.name || medicalOfficer.username}?\n\nReason: "${reason.trim()}"\n\nThis will revoke their access and send a notification to ${medicalOfficer.email}.`)) {
+      return;
+    }
     setError('');
     setIsWorking(true);
     try {
-      await onboardingApi.removeMedicalOfficer(medicalOfficer.id, reason.trim());
+      const result = await onboardingApi.removeMedicalOfficer(medicalOfficer.id, reason.trim());
       setMedicalOfficers((current) =>
         current.map((item) => (item.id === medicalOfficer.id ? { ...item, status: 'REMOVED' } : item))
       );
-      toast({ title: 'Account Removed', description: `${medicalOfficer.username} marked as removed.` });
+      const emailInfo = (result as any).emailSent
+        ? ` Notification sent to ${(result as any).emailSentTo || medicalOfficer.email}.`
+        : ' Notification email could not be sent.';
+      toast({ title: 'Account Removed', description: `${medicalOfficer.username} has been removed.${emailInfo}` });
     } catch (requestError) {
       setError(extractErrorMessage(requestError));
     } finally {
