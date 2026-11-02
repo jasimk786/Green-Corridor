@@ -58,6 +58,15 @@ class RealtimeService {
         'trip:completed',
         'gps:disconnected',
         'gps:reconnected',
+        'ambulance:route_deviation',
+        'ambulance:unauthorized_destination',
+        'ambulance:unexpected_stop',
+        'ambulance:destination_change_requested',
+        'ambulance:destination_change_approved',
+        'ambulance:destination_change_rejected',
+        'ambulance:driver_explanation_submitted',
+        'ambulance:incident_verified',
+        'ambulance:incident_escalated',
       ];
 
       eventNames.forEach((eventName) => {

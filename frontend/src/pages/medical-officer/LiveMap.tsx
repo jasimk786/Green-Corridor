@@ -3,6 +3,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { MapPin, Activity, Loader2, LocateFixed, CheckCircle2, AlertTriangle, Building2, Bell } from 'lucide-react';
 import { realtimeService } from '@/services/realtimeService';
+import { tripApi } from '@/services/api';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
 import { useToast } from '@/hooks/use-toast';
 import { MapContainer, Marker, Polyline, Popup, TileLayer, useMap, Circle } from 'react-leaflet';
@@ -165,6 +166,19 @@ export const LiveMap = () => {
     totalDurationMin: number;
   } | null>(null);
 
+  // Destination Change Approval & Safety Warning State
+  const [changeRequestAlert, setChangeRequestAlert] = useState<{
+    tripId: string;
+    requestId?: string;
+    ambulanceNumber: string;
+    driverName: string;
+    currentHospitalName: string;
+    requestedHospitalName: string;
+    reason: string;
+  } | null>(null);
+  const [decisionNotes, setDecisionNotes] = useState('');
+  const [isDeciding, setIsDeciding] = useState(false);
+
   // Real-time Listeners for Medical Officer
   useEffect(() => {
     const unsubArrival = realtimeService.subscribe('ambulance:destination_reached', (data: any) => {
@@ -193,9 +207,42 @@ export const LiveMap = () => {
       }
     });
 
+    const unsubChangeReq = realtimeService.subscribe('ambulance:destination_change_requested', (data: any) => {
+      if (data) {
+        setChangeRequestAlert(data);
+        toast({
+          title: 'Destination Change Requested',
+          description: `${data.ambulanceNumber} requests diversion to ${data.requestedHospitalName}.`,
+        });
+      }
+    });
+
+    const unsubDeviation = realtimeService.subscribe('ambulance:route_deviation', (data: any) => {
+      if (data) {
+        toast({
+          title: 'Ambulance Safety Warning',
+          description: `${data.ambulanceNumber || 'Ambulance'}: ${data.message}`,
+          variant: 'destructive',
+        });
+      }
+    });
+
+    const unsubDiversion = realtimeService.subscribe('ambulance:unauthorized_destination', (data: any) => {
+      if (data) {
+        toast({
+          title: 'Unauthorized Diversion Warning',
+          description: `${data.ambulanceNumber || 'Ambulance'}: ${data.message}`,
+          variant: 'destructive',
+        });
+      }
+    });
+
     return () => {
       unsubArrival();
       unsubReroute();
+      unsubChangeReq();
+      unsubDeviation();
+      unsubDiversion();
     };
   }, []);
 
@@ -399,6 +446,111 @@ export const LiveMap = () => {
           </CardContent>
         </Card>
       </div>
+
+      {/* Destination Change Approval Modal for Medical Officer */}
+      {changeRequestAlert && (
+        <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4 animate-in fade-in">
+          <div className="bg-white dark:bg-slate-900 rounded-2xl max-w-lg w-full border border-slate-200 dark:border-slate-800 shadow-2xl p-6 space-y-4 animate-in zoom-in-95">
+            <div className="flex items-center gap-3">
+              <div className="p-2.5 rounded-xl bg-blue-100 dark:bg-blue-950/70 text-blue-600 dark:text-blue-400">
+                <Building2 className="h-6 w-6" />
+              </div>
+              <div>
+                <h3 className="text-lg font-bold text-slate-900 dark:text-slate-100">Destination Change Requested</h3>
+                <p className="text-xs text-slate-500">Clinical authorization required for patient diversion</p>
+              </div>
+            </div>
+
+            <div className="rounded-xl bg-slate-50 dark:bg-slate-800/60 p-4 border border-slate-200 dark:border-slate-800 text-sm space-y-2">
+              <div className="flex items-center justify-between">
+                <span className="text-xs text-slate-500 uppercase font-semibold">Ambulance</span>
+                <span className="font-mono font-bold text-slate-900 dark:text-slate-100">{changeRequestAlert.ambulanceNumber}</span>
+              </div>
+              <div className="flex items-center justify-between">
+                <span className="text-xs text-slate-500 uppercase font-semibold">Driver</span>
+                <span className="font-semibold text-slate-800 dark:text-slate-200">{changeRequestAlert.driverName}</span>
+              </div>
+              <div className="border-t border-slate-200 dark:border-slate-700/60 pt-2 flex items-center justify-between">
+                <span className="text-xs text-slate-500 uppercase font-semibold">Current Destination</span>
+                <span className="text-slate-600 dark:text-slate-400 font-medium">{changeRequestAlert.currentHospitalName}</span>
+              </div>
+              <div className="flex items-center justify-between">
+                <span className="text-xs text-blue-600 dark:text-blue-400 uppercase font-bold">Requested Destination</span>
+                <span className="text-blue-600 dark:text-blue-400 font-bold">{changeRequestAlert.requestedHospitalName}</span>
+              </div>
+              <div className="border-t border-slate-200 dark:border-slate-700/60 pt-2">
+                <span className="text-xs text-slate-500 uppercase font-semibold block mb-1">Driver Reason</span>
+                <p className="text-xs bg-white dark:bg-slate-900 p-2.5 rounded-lg border border-slate-200 dark:border-slate-700/80 italic text-slate-700 dark:text-slate-300">
+                  "{changeRequestAlert.reason}"
+                </p>
+              </div>
+            </div>
+
+            <div>
+              <label className="text-xs font-bold uppercase tracking-wider text-slate-600 dark:text-slate-400 block mb-1">
+                Clinical Decision Notes (Optional)
+              </label>
+              <textarea
+                rows={2}
+                value={decisionNotes}
+                onChange={(e) => setDecisionNotes(e.target.value)}
+                placeholder="e.g. Authorized transfer to trauma unit..."
+                className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 p-2.5 text-sm focus:ring-2 focus:ring-blue-500"
+              />
+            </div>
+
+            <div className="flex items-center justify-end gap-3 pt-2">
+              <Button
+                type="button"
+                variant="destructive"
+                disabled={isDeciding}
+                onClick={async () => {
+                  setIsDeciding(true);
+                  try {
+                    await tripApi.decideDestinationChange(changeRequestAlert.tripId, {
+                      approved: false,
+                      notes: decisionNotes.trim() || 'Destination change rejected by Medical Officer',
+                    });
+                    toast({ title: 'Request Rejected', description: 'Ambulance will continue to approved destination.' });
+                    setChangeRequestAlert(null);
+                    setDecisionNotes('');
+                  } catch (err: any) {
+                    toast({ title: 'Error', description: err?.message || 'Failed to submit decision.', variant: 'destructive' });
+                  } finally {
+                    setIsDeciding(false);
+                  }
+                }}
+              >
+                Reject Change
+              </Button>
+              <Button
+                type="button"
+                disabled={isDeciding}
+                onClick={async () => {
+                  setIsDeciding(true);
+                  try {
+                    await tripApi.decideDestinationChange(changeRequestAlert.tripId, {
+                      approved: true,
+                      notes: decisionNotes.trim() || 'Clinically approved by Medical Officer',
+                    });
+                    toast({ title: 'Change Approved', description: `Route updated to ${changeRequestAlert.requestedHospitalName}.` });
+                    setChangeRequestAlert(null);
+                    setDecisionNotes('');
+                  } catch (err: any) {
+                    toast({ title: 'Error', description: err?.message || 'Failed to submit decision.', variant: 'destructive' });
+                  } finally {
+                    setIsDeciding(false);
+                  }
+                }}
+                className="bg-emerald-600 hover:bg-emerald-700 text-white font-semibold"
+              >
+                {isDeciding ? <Loader2 className="h-4 w-4 mr-2 animate-spin" /> : null}
+                Approve Destination Change
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Destination Reached Medical Officer Dialog */}
       <Dialog open={!!arrivalAlert} onOpenChange={() => setArrivalAlert(null)}>

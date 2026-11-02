@@ -23,6 +23,7 @@ from app.database.mongodb import db
 from app.utils.serializers import doc_to_dict
 from app.models.schemas import AuditLog, AuditSearchFilters, AuditLogCreate
 from app.realtime.event_broadcaster import broadcaster
+from app.services.misuse_detection_service import MisuseDetectionService
 
 router = APIRouter(prefix="/api/trip", tags=["Trip Management"])
 
@@ -188,6 +189,8 @@ class TripStartPayload(BaseModel):
     ambulanceNumber: Optional[str] = Field(None, description="Ambulance vehicle number")
     driverId: Optional[str] = Field(None, description="Driver user ID")
     driverName: Optional[str] = Field(None, description="Driver name")
+    emergencyReason: Optional[str] = Field(None, description="Emergency trip reason")
+    routeCoordinates: Optional[list] = Field(None, description="Approved route coordinate list [[lat, lng], ...]")
 
 
 class LocationUpdatePayload(BaseModel):
@@ -234,6 +237,33 @@ class RouteSwitchPayload(BaseModel):
     toEtaMin: Optional[float] = Field(None, description="New route ETA in minutes")
     trafficLevel: Optional[str] = Field(None, description="Traffic level prompting reroute")
     redSignals: Optional[int] = Field(None, description="Red signal count on previous route")
+
+
+class DriverExplanationPayload(BaseModel):
+    tripId: str = Field(..., description="Active trip ID")
+    incidentId: Optional[str] = Field(None, description="Optional specific incident ID")
+    reasonCategory: str = Field(..., description="Reason category (ROAD_BLOCKED, HEAVY_TRAFFIC, PATIENT_DETERIORATED, HOSPITAL_DIVERTED, GPS_GLITCH, OTHER)")
+    explanationText: str = Field(..., description="Detailed explanation submitted by driver")
+
+
+class DestinationChangeRequestPayload(BaseModel):
+    tripId: str = Field(..., description="Active trip ID")
+    newHospitalId: str = Field(..., description="Requested destination hospital ID")
+    newHospitalName: Optional[str] = Field(None, description="Hospital name")
+    reason: str = Field(..., description="Reason for destination change")
+
+
+class DestinationChangeDecisionPayload(BaseModel):
+    tripId: str = Field(..., description="Active trip ID")
+    requestId: Optional[str] = Field(None, description="Request ID")
+    approved: bool = Field(..., description="True if authorized by MO, False if rejected")
+    notes: Optional[str] = Field(None, description="Medical officer clinical decision notes")
+
+
+class TmcIncidentVerifyPayload(BaseModel):
+    incidentId: str = Field(..., description="Violation incident ID")
+    status: str = Field(..., description="Verification status (VERIFIED, EXCUSED, ESCALATED)")
+    notes: Optional[str] = Field(None, description="TMC supervisor verification notes")
 
 
 @router.post("/start", summary="Start Emergency Trip")
@@ -360,6 +390,13 @@ async def start_trip(payload: TripStartPayload, request: Request):
             "latitude": payload.destinationLatitude,
             "longitude": payload.destinationLongitude,
         },
+        "emergencyReason": payload.emergencyReason or "CRITICAL_EMERGENCY_TRANSPORT",
+        "authorizationStatus": "APPROVED",
+        "authorizedAt": now,
+        "authorizedBy": mo_name,
+        "approvedRouteCoordinates": payload.routeCoordinates or [],
+        "activeViolationsCount": 0,
+        "hasViolations": False,
         "route": {
             "distanceKm": payload.routeDistanceKm,
             "etaMin": payload.routeEtaMin,
@@ -520,6 +557,18 @@ async def location_update(payload: LocationUpdatePayload, request: Request):
                 "updatedAt": datetime.utcnow()
             }}
         )
+
+        # Smart Ambulance Misuse & Deviation Detection
+        try:
+            await MisuseDetectionService.analyze_location_update(
+                trip=active_trip,
+                latitude=payload.latitude,
+                longitude=payload.longitude,
+                gps_accuracy_m=payload.gpsAccuracyM,
+                speed_kmh=live_speed_kmh,
+            )
+        except Exception as misuse_err:
+            logger.error("Misuse detection error on trip %s: %s", payload.tripId, misuse_err)
 
         # Check hospital arrival geofence (120m)
         if distance_to_destination_km <= GEOFENCE_AUTO_END_KM:
@@ -1025,3 +1074,272 @@ async def get_trip_history(request: Request):
 
     trips = await db.trips.find(query).sort("startedAt", -1).limit(50).to_list(length=50)
     return [doc_to_dict(t) for t in trips]
+
+
+# ─── Misuse & Violation Monitoring Endpoints ─────────────────────────────────
+
+@router.post("/driver-explanation", summary="Submit Driver Explanation for Deviation or Stop")
+async def submit_driver_explanation(payload: DriverExplanationPayload, request: Request):
+    user_id, role = _require_driver_or_admin(request)
+    now = datetime.utcnow()
+
+    trip = await db.trips.find_one({"$or": [{"_id": ObjectId(payload.tripId) if ObjectId.is_valid(payload.tripId) else None}, {"id": payload.tripId}]})
+    if not trip:
+        raise HTTPException(status_code=404, detail="Trip not found")
+
+    explanation_doc = {
+        "reasonCategory": payload.reasonCategory,
+        "explanationText": payload.explanationText.strip(),
+        "submittedAt": now,
+        "submittedBy": str(user_id),
+        "status": "SUBMITTED"
+    }
+
+    # Update active violations for this trip
+    vio_query = {"tripId": payload.tripId, "resolved": False}
+    if payload.incidentId:
+        vio_query["incidentId"] = payload.incidentId
+
+    await db.ambulance_violations.update_many(
+        vio_query,
+        {"$set": {
+            "driverExplanation": explanation_doc,
+            "tmcVerification.status": "EXPLANATION_SUBMITTED",
+            "updatedAt": now
+        }}
+    )
+
+    # Attach explanation to trip
+    await db.trips.update_one(
+        {"_id": trip["_id"]},
+        {"$set": {"currentExplanation": explanation_doc, "updatedAt": now}}
+    )
+
+    # Audit log
+    await db.audit_logs.insert_one({
+        "module": "Ambulance Monitoring",
+        "action": "DRIVER_EXPLANATION",
+        "tripId": payload.tripId,
+        "driverName": trip.get("driverName"),
+        "ambulanceNumber": trip.get("ambulanceNumber"),
+        "category": payload.reasonCategory,
+        "explanation": payload.explanationText,
+        "timestamp": now,
+    })
+
+    # Broadcast event to TMC and MO
+    broadcast_data = {
+        "tripId": payload.tripId,
+        "incidentId": payload.incidentId,
+        "ambulanceNumber": trip.get("ambulanceNumber"),
+        "driverName": trip.get("driverName"),
+        "reasonCategory": payload.reasonCategory,
+        "explanationText": payload.explanationText,
+        "submittedAt": now.isoformat(),
+    }
+    try:
+        await broadcaster.broadcast("ambulance:driver_explanation_submitted", broadcast_data, target_trip_id=payload.tripId)
+    except Exception as e:
+        logger.error("Failed to broadcast driver explanation: %s", e)
+
+    return {"message": "Explanation submitted successfully", "status": "SUBMITTED"}
+
+
+@router.post("/request-destination-change", summary="Driver Requests Destination Hospital Change")
+async def request_destination_change(payload: DestinationChangeRequestPayload, request: Request):
+    user_id, role = _require_driver_or_admin(request)
+    now = datetime.utcnow()
+
+    trip = await db.trips.find_one({"$or": [{"_id": ObjectId(payload.tripId) if ObjectId.is_valid(payload.tripId) else None}, {"id": payload.tripId}]})
+    if not trip:
+        raise HTTPException(status_code=404, detail="Trip not found")
+
+    new_hosp = await db.hospitals.find_one({"$or": [
+        {"_id": ObjectId(payload.newHospitalId) if ObjectId.is_valid(payload.newHospitalId) else None},
+        {"id": payload.newHospitalId},
+        {"name": payload.newHospitalName or payload.newHospitalId}
+    ]})
+    if not new_hosp:
+        raise HTTPException(status_code=404, detail="Target hospital not found in verified registry")
+
+    req_id = f"CHG-{now.strftime('%Y%m%d')}-{str(ObjectId())[-4:].upper()}"
+    change_request = {
+        "requestId": req_id,
+        "requestedHospitalId": str(new_hosp.get("_id") or new_hosp.get("id")),
+        "requestedHospitalName": new_hosp.get("name"),
+        "requestedHospitalAddress": new_hosp.get("address"),
+        "requestedHospitalLat": float(new_hosp.get("latitude")),
+        "requestedHospitalLng": float(new_hosp.get("longitude")),
+        "reason": payload.reason.strip(),
+        "status": "PENDING_MO_APPROVAL",
+        "requestedAt": now,
+        "requestedBy": str(user_id),
+    }
+
+    await db.trips.update_one(
+        {"_id": trip["_id"]},
+        {"$push": {"destinationChangeRequests": change_request}, "$set": {"pendingDestinationChange": change_request, "updatedAt": now}}
+    )
+
+    broadcast_data = {
+        "tripId": payload.tripId,
+        "requestId": req_id,
+        "ambulanceNumber": trip.get("ambulanceNumber"),
+        "driverName": trip.get("driverName"),
+        "currentHospitalName": trip.get("hospitalName"),
+        "requestedHospitalName": new_hosp.get("name"),
+        "reason": payload.reason,
+        "requestedAt": now.isoformat(),
+    }
+    try:
+        await broadcaster.broadcast("ambulance:destination_change_requested", broadcast_data, target_trip_id=payload.tripId)
+    except Exception as e:
+        logger.error("Failed to broadcast destination change request: %s", e)
+
+    return {"message": "Destination change requested", "changeRequest": change_request}
+
+
+@router.post("/decide-destination-change", summary="Medical Officer Approves or Rejects Destination Change")
+async def decide_destination_change(payload: DestinationChangeDecisionPayload, request: Request):
+    user_id, role = _require_auth(request)
+    if role not in {"medical-officer", "admin", "tmc-supervisor"}:
+        raise HTTPException(status_code=403, detail="Medical Officer or Supervisor authorization required")
+
+    now = datetime.utcnow()
+    trip = await db.trips.find_one({"$or": [{"_id": ObjectId(payload.tripId) if ObjectId.is_valid(payload.tripId) else None}, {"id": payload.tripId}]})
+    if not trip:
+        raise HTTPException(status_code=404, detail="Trip not found")
+
+    pending = trip.get("pendingDestinationChange")
+    if not pending:
+        raise HTTPException(status_code=400, detail="No pending destination change request found for this trip")
+
+    decided_status = "APPROVED" if payload.approved else "REJECTED"
+    notes = payload.notes or ("Clinically approved by MO" if payload.approved else "Destination change rejected")
+
+    update_fields = {
+        "pendingDestinationChange.status": decided_status,
+        "pendingDestinationChange.decidedAt": now,
+        "pendingDestinationChange.decidedBy": getattr(request.state, "name", None) or "Medical Officer",
+        "pendingDestinationChange.decisionNotes": notes,
+        "updatedAt": now
+    }
+
+    if payload.approved:
+        # Update trip's destination hospital
+        update_fields["hospitalId"] = pending["requestedHospitalId"]
+        update_fields["hospitalName"] = pending["requestedHospitalName"]
+        update_fields["hospitalAddress"] = pending.get("requestedHospitalAddress")
+        update_fields["destination"] = {
+            "latitude": pending["requestedHospitalLat"],
+            "longitude": pending["requestedHospitalLng"],
+        }
+        # Mark unauthorized diversion alerts as resolved/excused
+        await db.ambulance_violations.update_many(
+            {"tripId": payload.tripId, "alertType": "UNAUTHORIZED_HOSPITAL_DIVERSION", "resolved": False},
+            {"$set": {"resolved": True, "tmcVerification.status": "EXCUSED", "notes": f"Destination change approved: {notes}", "updatedAt": now}}
+        )
+
+    await db.trips.update_one({"_id": trip["_id"]}, {"$set": update_fields})
+
+    broadcast_event = "ambulance:destination_change_approved" if payload.approved else "ambulance:destination_change_rejected"
+    broadcast_data = {
+        "tripId": payload.tripId,
+        "approved": payload.approved,
+        "status": decided_status,
+        "hospitalName": pending["requestedHospitalName"] if payload.approved else trip.get("hospitalName"),
+        "destinationLat": pending["requestedHospitalLat"] if payload.approved else None,
+        "destinationLng": pending["requestedHospitalLng"] if payload.approved else None,
+        "notes": notes,
+        "decidedAt": now.isoformat(),
+    }
+
+    try:
+        await broadcaster.broadcast(broadcast_event, broadcast_data, target_trip_id=payload.tripId)
+    except Exception as e:
+        logger.error("Failed to broadcast destination decision: %s", e)
+
+    return {"message": f"Destination change request {decided_status}", "approved": payload.approved, "details": broadcast_data}
+
+
+@router.get("/incidents", summary="List Active & Recent Ambulance Violations")
+async def list_violations(request: Request, tripId: Optional[str] = None, severity: Optional[str] = None, alertType: Optional[str] = None, resolved: Optional[bool] = None, limit: int = 50):
+    user_id, role = _require_auth(request)
+    query = {}
+    if tripId:
+        query["tripId"] = tripId
+    if severity:
+        query["severity"] = severity.upper()
+    if alertType:
+        query["alertType"] = alertType
+    if resolved is not None:
+        query["resolved"] = resolved
+
+    # Driver role only sees incidents for their own trips
+    if role == "driver":
+        query["driverId"] = str(user_id)
+
+    violations = await db.ambulance_violations.find(query).sort("createdAt", -1).limit(min(limit, 200)).to_list(length=min(limit, 200))
+    return [doc_to_dict(v) for v in violations]
+
+
+@router.post("/incidents/{incident_id}/verify", summary="TMC Supervisor Verifies or Excuses Incident")
+async def verify_violation(incident_id: str, payload: TmcIncidentVerifyPayload, request: Request):
+    user_id, role = _require_auth(request)
+    if role not in {"tmc-supervisor", "tmc-operator", "tmc", "admin"}:
+        raise HTTPException(status_code=403, detail="TMC or Administrator verification privileges required")
+
+    now = datetime.utcnow()
+    verifier_name = getattr(request.state, "name", None) or getattr(request.state, "username", None) or "TMC Supervisor"
+
+    violation = await db.ambulance_violations.find_one({"$or": [{"incidentId": incident_id}, {"_id": ObjectId(incident_id) if ObjectId.is_valid(incident_id) else None}]})
+    if not violation:
+        raise HTTPException(status_code=404, detail="Incident not found")
+
+    new_status = payload.status.upper()
+    is_resolved = new_status in {"EXCUSED", "RESOLVED", "FALSE_POSITIVE"}
+
+    await db.ambulance_violations.update_one(
+        {"_id": violation["_id"]},
+        {"$set": {
+            "tmcVerification": {
+                "status": new_status,
+                "verifiedBy": verifier_name,
+                "verifiedAt": now,
+                "notes": payload.notes or ""
+            },
+            "resolved": is_resolved,
+            "updatedAt": now
+        }}
+    )
+
+    # Log audit entry
+    await db.audit_logs.insert_one({
+        "module": "Ambulance Monitoring",
+        "action": f"INCIDENT_{new_status}",
+        "incidentId": incident_id,
+        "tripId": violation.get("tripId"),
+        "ambulanceNumber": violation.get("ambulanceNumber"),
+        "verifier": verifier_name,
+        "notes": payload.notes,
+        "timestamp": now,
+    })
+
+    broadcast_event = "ambulance:incident_escalated" if new_status == "ESCALATED" else "ambulance:incident_verified"
+    broadcast_data = {
+        "incidentId": incident_id,
+        "tripId": violation.get("tripId"),
+        "ambulanceNumber": violation.get("ambulanceNumber"),
+        "status": new_status,
+        "verifiedBy": verifier_name,
+        "notes": payload.notes,
+        "resolved": is_resolved,
+        "timestamp": now.isoformat()
+    }
+
+    try:
+        await broadcaster.broadcast(broadcast_event, broadcast_data, target_trip_id=violation.get("tripId"))
+    except Exception as e:
+        logger.error("Failed to broadcast verification event: %s", e)
+
+    return {"message": f"Incident updated to {new_status}", "incident": broadcast_data}

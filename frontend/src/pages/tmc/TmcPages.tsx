@@ -1,7 +1,8 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import React, { useEffect, useState } from 'react';
 import { Activity, AlertCircle, AlertTriangle, CheckCircle, CheckCircle2, Edit, Plus, RefreshCw, Signal, Sparkles, Trash2, Zap } from 'lucide-react';
-import { tmcApi } from '@/services/api';
+import { tmcApi, tripApi } from '@/services/api';
+import { realtimeService } from '@/services/realtimeService';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -541,92 +542,353 @@ export const TmcCorridors: React.FC = () => {
 };
 
 // ─── TmcAlerts ────────────────────────────────────────────────────────────────
-interface AlertItem { id: string; type?: string; message?: string; severity?: string; createdAt?: string; resolved?: boolean; source?: string; tripId?: string; ambulanceNumber?: string; driverName?: string; location?: string; reason?: string; }
+interface AlertItem {
+  id: string;
+  type?: string;
+  message?: string;
+  severity?: string;
+  createdAt?: string;
+  resolved?: boolean;
+  source?: string;
+  tripId?: string;
+  ambulanceNumber?: string;
+  driverName?: string;
+  location?: string;
+  reason?: string;
+  incidentId?: string;
+  driverExplanation?: any;
+  tmcVerification?: any;
+}
 
 export const TmcAlerts: React.FC = () => {
+  const { toast } = useToast();
   const [alerts, setAlerts] = useState<AlertItem[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState('');
   const [lastUpdated, setLastUpdated] = useState<Date | null>(null);
+  const [severityFilter, setSeverityFilter] = useState<string>('ALL');
+  const [actionInProgress, setActionInProgress] = useState<string | null>(null);
 
   const load = async () => {
     setIsLoading(true);
     try {
-      const data = await tmcApi.getAlerts();
-      setAlerts((Array.isArray(data) ? data : []).map((item: any, index) => ({
-        id: String(item.id || item._id || item.tripId || `alert-${index}`),
-        type: item.type || item.eventType || item.action || item.module,
-        message: item.message || item.details || item.reason || 'System alert',
-        severity: item.severity || (item.emergency_active || item.emergencyActive ? 'critical' : 'info'),
-        createdAt: item.createdAt || item.timestamp || item.updatedAt,
-        resolved: Boolean(item.resolved || item.status === 'RESOLVED'),
-        source: item.source || item.module,
-        tripId: item.tripId,
-        ambulanceNumber: item.ambulanceNumber || item.driver?.ambulanceNumber,
-        driverName: item.driverName || item.driver?.name,
-        location: item.location?.address || item.locationName || item.address,
-        reason: item.reason,
-      })));
+      const [sysAlerts, incidents] = await Promise.allSettled([
+        tmcApi.getAlerts(),
+        tripApi.getIncidents({ limit: 40 }),
+      ]);
+
+      const formattedIncidents: AlertItem[] =
+        incidents.status === 'fulfilled' && Array.isArray(incidents.value)
+          ? incidents.value.map((item: any) => ({
+              id: String(item.incidentId || item.id || item._id),
+              incidentId: item.incidentId,
+              type: item.alertType?.replace(/_/g, ' ') || 'Ambulance Deviation',
+              message: item.message || 'Suspicious route movement detected',
+              severity: item.severity?.toLowerCase() || 'medium',
+              createdAt: item.createdAt || item.timestamp,
+              resolved: Boolean(item.resolved),
+              source: 'Misuse Detection Engine',
+              tripId: item.tripId,
+              ambulanceNumber: item.ambulanceNumber,
+              driverName: item.driverName,
+              location: item.hospitalName ? `En route to ${item.hospitalName}` : undefined,
+              driverExplanation: item.driverExplanation,
+              tmcVerification: item.tmcVerification,
+            }))
+          : [];
+
+      const formattedSysAlerts: AlertItem[] =
+        sysAlerts.status === 'fulfilled' && Array.isArray(sysAlerts.value)
+          ? sysAlerts.value.map((item: any, index: number) => ({
+              id: String(item.id || item._id || item.tripId || `alert-${index}`),
+              type: item.type || item.eventType || item.action || item.module,
+              message: item.message || item.details || item.reason || 'System alert',
+              severity: (item.severity || (item.emergency_active || item.emergencyActive ? 'critical' : 'info')).toLowerCase(),
+              createdAt: item.createdAt || item.timestamp || item.updatedAt,
+              resolved: Boolean(item.resolved || item.status === 'RESOLVED'),
+              source: item.source || item.module,
+              tripId: item.tripId,
+              ambulanceNumber: item.ambulanceNumber || item.driver?.ambulanceNumber,
+              driverName: item.driverName || item.driver?.name,
+              location: item.location?.address || item.locationName || item.address,
+              reason: item.reason,
+            }))
+          : [];
+
+      // Merge and sort newest first
+      const combined = [...formattedIncidents, ...formattedSysAlerts].sort(
+        (a, b) => new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime()
+      );
+
+      setAlerts(combined);
       setError('');
       setLastUpdated(new Date());
     } catch (requestError) {
       const response = requestError as { response?: { data?: { detail?: string } }; message?: string };
       setError(response.response?.data?.detail || response.message || 'Unable to load alerts.');
       setAlerts([]);
-    } finally { setIsLoading(false); }
+    } finally {
+      setIsLoading(false);
+    }
   };
 
   useEffect(() => {
     void load();
-    const id = window.setInterval(() => { void load(); }, 30000);
-    return () => window.clearInterval(id);
+
+    // Real-time Event Subscription for live violation alerts
+    const unsubDeviation = realtimeService.subscribe('ambulance:route_deviation', (data: any) => {
+      if (data) {
+        setAlerts((prev) => [
+          {
+            id: String(data.incidentId || `alert-${Date.now()}`),
+            incidentId: data.incidentId,
+            type: data.alertType?.replace(/_/g, ' ') || 'Route Deviation',
+            message: data.message || 'Ambulance is moving off approved route',
+            severity: (data.severity || 'high').toLowerCase(),
+            createdAt: new Date().toISOString(),
+            resolved: false,
+            source: 'Misuse Detection Engine',
+            tripId: data.tripId,
+            ambulanceNumber: data.ambulanceNumber,
+            driverName: data.driverName,
+            location: data.hospitalName ? `Destination: ${data.hospitalName}` : undefined,
+          },
+          ...prev,
+        ]);
+        toast({
+          title: 'AMBULANCE ROUTE DEVIATION',
+          description: `${data.ambulanceNumber} (${data.driverName}): ${data.message}`,
+          variant: 'destructive',
+        });
+      }
+    });
+
+    const unsubExplanation = realtimeService.subscribe('ambulance:driver_explanation_submitted', (data: any) => {
+      if (data) {
+        setAlerts((prev) =>
+          prev.map((a) =>
+            a.tripId === data.tripId
+              ? {
+                  ...a,
+                  driverExplanation: {
+                    reasonCategory: data.reasonCategory,
+                    explanationText: data.explanationText,
+                    submittedAt: data.submittedAt,
+                  },
+                }
+              : a
+          )
+        );
+        toast({
+          title: 'Driver Explanation Submitted',
+          description: `${data.ambulanceNumber}: "${data.explanationText}"`,
+        });
+      }
+    });
+
+    const id = window.setInterval(() => {
+      void load();
+    }, 25000);
+
+    return () => {
+      unsubDeviation();
+      unsubExplanation();
+      window.clearInterval(id);
+    };
   }, []);
+
+  const handleVerify = async (incidentId: string, status: string, notes?: string) => {
+    setActionInProgress(incidentId);
+    try {
+      await tripApi.verifyIncident(incidentId, { status, notes });
+      toast({
+        title: 'Incident Verified',
+        description: `Status updated to ${status}.`,
+      });
+      setAlerts((prev) =>
+        prev.map((a) =>
+          a.incidentId === incidentId
+            ? {
+                ...a,
+                resolved: status === 'EXCUSED' || status === 'RESOLVED',
+                tmcVerification: { status, notes },
+              }
+            : a
+        )
+      );
+    } catch (err: any) {
+      toast({
+        title: 'Action Error',
+        description: err?.message || 'Failed to update incident.',
+        variant: 'destructive',
+      });
+    } finally {
+      setActionInProgress(null);
+    }
+  };
 
   const sevColor = (s?: string) => {
     const l = (s || '').toLowerCase();
-    if (l === 'critical' || l === 'high') return 'bg-red-500 hover:bg-red-600';
-    if (l === 'medium' || l === 'warning') return 'bg-yellow-500 hover:bg-yellow-600 text-black';
-    return 'bg-blue-500 hover:bg-blue-600';
+    if (l === 'critical') return 'bg-red-600 hover:bg-red-700 animate-pulse text-white';
+    if (l === 'high') return 'bg-rose-500 hover:bg-rose-600 text-white';
+    if (l === 'medium' || l === 'warning') return 'bg-amber-500 hover:bg-amber-600 text-slate-950 font-bold';
+    return 'bg-blue-500 hover:bg-blue-600 text-white';
   };
+
+  const filteredAlerts = alerts.filter((a) => {
+    if (severityFilter === 'ALL') return true;
+    return (a.severity || '').toLowerCase() === severityFilter.toLowerCase();
+  });
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center justify-between">
-        <div><h1 className="text-2xl font-bold">Alerts</h1><p className="text-muted-foreground">System alerts and notifications — auto-refreshes every 30s</p>{lastUpdated && <p className="text-xs text-muted-foreground">Last updated {lastUpdated.toLocaleTimeString()}</p>}</div>
-        <Button variant="outline" size="sm" onClick={() => void load()} disabled={isLoading}><RefreshCw className={`h-4 w-4 mr-2 ${isLoading ? 'animate-spin' : ''}`} />Refresh</Button>
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div>
+          <h1 className="text-2xl font-bold text-slate-900 dark:text-slate-100">Live Incident & Alert Stream</h1>
+          <p className="text-muted-foreground text-sm">Real-time emergency monitoring, route deviation alerts, and driver audit events</p>
+          {lastUpdated && <p className="text-xs text-muted-foreground mt-0.5">Last synchronized {lastUpdated.toLocaleTimeString()}</p>}
+        </div>
+        <div className="flex items-center gap-2">
+          <Button variant="outline" size="sm" onClick={() => void load()} disabled={isLoading}>
+            <RefreshCw className={`h-4 w-4 mr-2 ${isLoading ? 'animate-spin' : ''}`} />
+            Refresh
+          </Button>
+        </div>
       </div>
+
+      {/* Severity Filter Tabs */}
+      <div className="flex flex-wrap items-center gap-2 border-b border-slate-200 dark:border-slate-800 pb-3">
+        {['ALL', 'CRITICAL', 'HIGH', 'MEDIUM', 'INFO'].map((sev) => (
+          <button
+            key={sev}
+            type="button"
+            onClick={() => setSeverityFilter(sev)}
+            className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
+              severityFilter === sev
+                ? 'bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 shadow-sm'
+                : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 hover:bg-slate-200 dark:hover:bg-slate-700'
+            }`}
+          >
+            {sev} ({sev === 'ALL' ? alerts.length : alerts.filter((a) => (a.severity || '').toLowerCase() === sev.toLowerCase()).length})
+          </button>
+        ))}
+      </div>
+
       {error && <p role="alert" className="rounded-md bg-destructive/10 p-3 text-sm text-destructive">{error}</p>}
-      {alerts.length === 0 && !isLoading ? (
-        <Card><CardContent className="flex flex-col items-center justify-center py-16">
-          <CheckCircle className="h-12 w-12 text-green-500 mb-4" />
-          <h3 className="text-lg font-semibold">No Active Alerts</h3>
-          <p className="text-muted-foreground">All systems operating normally.</p>
-        </CardContent></Card>
+
+      {filteredAlerts.length === 0 && !isLoading ? (
+        <Card>
+          <CardContent className="flex flex-col items-center justify-center py-16">
+            <CheckCircle className="h-12 w-12 text-emerald-500 mb-4" />
+            <h3 className="text-lg font-semibold">No Active Incidents</h3>
+            <p className="text-muted-foreground text-sm">All ambulances adhering to approved routes and emergency guidelines.</p>
+          </CardContent>
+        </Card>
       ) : (
         <div className="space-y-3">
-          {alerts.map((a) => (
-            <Card key={a.id} className={`border-l-4 ${(a.severity || '').toLowerCase() === 'critical' ? 'border-l-red-500 bg-red-50/30' : 'border-l-yellow-500 bg-yellow-50/30'}`}>
-              <CardContent className="py-4 px-5">
-                <div className="flex items-start justify-between gap-4">
-                  <div className="flex items-start gap-3">
-                    <AlertTriangle className={`h-5 w-5 mt-0.5 ${(a.severity || '').toLowerCase() === 'critical' ? 'text-red-600' : 'text-yellow-600'}`} />
-                    <div>
-                      <div className="flex items-center gap-2 mb-1">
-                        <Badge className={sevColor(a.severity)}>{a.severity || 'Info'}</Badge>
-                        {a.type && <span className="text-xs text-muted-foreground">{a.type}</span>}
+          {filteredAlerts.map((a) => {
+            const isCrit = (a.severity || '').toLowerCase() === 'critical' || (a.severity || '').toLowerCase() === 'high';
+            return (
+              <Card
+                key={a.id}
+                className={`border-l-4 transition-all shadow-sm ${
+                  isCrit
+                    ? 'border-l-rose-500 bg-rose-50/20 dark:bg-rose-950/20'
+                    : 'border-l-amber-500 bg-amber-50/20 dark:bg-amber-950/20'
+                }`}
+              >
+                <CardContent className="py-4 px-5 space-y-3">
+                  <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4">
+                    <div className="flex items-start gap-3">
+                      <div className={`p-2 rounded-xl mt-0.5 shrink-0 ${isCrit ? 'bg-rose-100 text-rose-600 dark:bg-rose-950/60 dark:text-rose-400' : 'bg-amber-100 text-amber-600 dark:bg-amber-950/60 dark:text-amber-400'}`}>
+                        <AlertTriangle className="h-5 w-5" />
                       </div>
-                      <p className="text-sm">{a.message || 'No message'}</p>
-                      <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground"><span>Source: {a.source || 'System'}</span>{a.ambulanceNumber && <span>Ambulance: {a.ambulanceNumber}</span>}{a.driverName && <span>Driver: {a.driverName}</span>}{a.location && <span>Location: {a.location}</span>}{a.tripId && <span>Trip: {a.tripId}</span>}</div>
+                      <div>
+                        <div className="flex items-center gap-2 mb-1">
+                          <Badge className={sevColor(a.severity)}>{(a.severity || 'Info').toUpperCase()}</Badge>
+                          {a.type && <span className="text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300">{a.type}</span>}
+                          {a.incidentId && <span className="font-mono text-xs text-slate-500">[{a.incidentId}]</span>}
+                        </div>
+                        <p className="text-sm font-semibold text-slate-900 dark:text-slate-100">{a.message || 'Operational alert'}</p>
+
+                        <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
+                          {a.ambulanceNumber && (
+                            <span>
+                              Ambulance: <strong className="text-slate-800 dark:text-slate-200">{a.ambulanceNumber}</strong>
+                            </span>
+                          )}
+                          {a.driverName && (
+                            <span>
+                              Driver: <strong className="text-slate-800 dark:text-slate-200">{a.driverName}</strong>
+                            </span>
+                          )}
+                          {a.location && <span>{a.location}</span>}
+                          {a.tripId && (
+                            <span>
+                              Trip: <span className="font-mono">{a.tripId}</span>
+                            </span>
+                          )}
+                        </div>
+
+                        {/* Driver Explanation Quote Block */}
+                        {a.driverExplanation && (
+                          <div className="mt-3 p-3 rounded-xl bg-blue-50/80 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-800/60 space-y-1">
+                            <span className="text-[10px] font-bold text-blue-700 dark:text-blue-400 uppercase tracking-wider block">
+                              Driver Submitted Explanation ({a.driverExplanation.reasonCategory?.replace(/_/g, ' ') || 'REASON'})
+                            </span>
+                            <p className="text-xs text-slate-800 dark:text-slate-200 italic">
+                              "{a.driverExplanation.explanationText}"
+                            </p>
+                          </div>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="text-right shrink-0 flex flex-col items-end gap-2">
+                      <p className="text-xs text-muted-foreground">{a.createdAt ? new Date(a.createdAt).toLocaleTimeString() : '—'}</p>
+                      {a.resolved ? (
+                        <Badge className="bg-emerald-600 hover:bg-emerald-700 text-white">Verified & Resolved</Badge>
+                      ) : (
+                        <div className="flex items-center gap-1.5 flex-wrap justify-end">
+                          {a.incidentId && (
+                            <>
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                className="h-8 text-xs text-emerald-600 border-emerald-300 dark:border-emerald-800 hover:bg-emerald-50 dark:hover:bg-emerald-950/40"
+                                disabled={actionInProgress === a.incidentId}
+                                onClick={() => handleVerify(a.incidentId!, 'EXCUSED', 'Verified legitimate road detour')}
+                              >
+                                Excuse
+                              </Button>
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                className="h-8 text-xs text-blue-600 border-blue-300 dark:border-blue-800 hover:bg-blue-50 dark:hover:bg-blue-950/40"
+                                disabled={actionInProgress === a.incidentId}
+                                onClick={() => handleVerify(a.incidentId!, 'VERIFIED', 'Verified by TMC supervisor')}
+                              >
+                                Verify
+                              </Button>
+                              <Button
+                                size="sm"
+                                variant="destructive"
+                                className="h-8 text-xs"
+                                disabled={actionInProgress === a.incidentId}
+                                onClick={() => handleVerify(a.incidentId!, 'ESCALATED', 'Escalated for administrative violation inquiry')}
+                              >
+                                Escalate
+                              </Button>
+                            </>
+                          )}
+                        </div>
+                      )}
                     </div>
                   </div>
-                  <div className="text-right shrink-0">
-                    <p className="text-xs text-muted-foreground">{a.createdAt ? new Date(a.createdAt).toLocaleString() : '—'}</p>
-                    {a.resolved && <Badge className="bg-green-500 hover:bg-green-600 mt-1">Resolved</Badge>}
-                  </div>
-                </div>
-              </CardContent>
-            </Card>
-          ))}
+                </CardContent>
+              </Card>
+            );
+          })}
         </div>
       )}
     </div>

@@ -306,6 +306,31 @@ export const tripApi = {
     const response = await api.get('/trip/history');
     return response.data;
   },
+
+  submitExplanation: async (tripId: string, payload: { reasonCategory: string; explanationText: string; incidentId?: string }) => {
+    const response = await api.post('/trip/driver-explanation', { tripId, ...payload });
+    return response.data;
+  },
+
+  requestDestinationChange: async (tripId: string, payload: { newHospitalId: string; newHospitalName?: string; reason: string }) => {
+    const response = await api.post('/trip/request-destination-change', { tripId, ...payload });
+    return response.data;
+  },
+
+  decideDestinationChange: async (tripId: string, payload: { approved: boolean; notes?: string }) => {
+    const response = await api.post('/trip/decide-destination-change', { tripId, ...payload });
+    return response.data;
+  },
+
+  getIncidents: async (params?: { tripId?: string; severity?: string; alertType?: string; resolved?: boolean }) => {
+    const response = await api.get('/trip/incidents', { params });
+    return response.data;
+  },
+
+  verifyIncident: async (incidentId: string, payload: { status: string; notes?: string }) => {
+    const response = await api.post(`/trip/incidents/${incidentId}/verify`, payload);
+    return response.data;
+  },
 };
 
 export const driverApi = {

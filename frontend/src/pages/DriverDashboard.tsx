@@ -839,6 +839,25 @@ const DriverDashboard: React.FC = () => {
 	const [tripStartPos, setTripStartPos] = useState<[number, number] | null>(null);
 	const [tripStartedAtMs, setTripStartedAtMs] = useState<number | null>(null);
 
+	// Misuse & Violation Monitoring States
+	const [deviationWarning, setDeviationWarning] = useState<{
+		alertType: string;
+		severity: string;
+		message: string;
+		incidentId?: string;
+		deviationKm?: number;
+	} | null>(null);
+
+	const [showExplanationModal, setShowExplanationModal] = useState(false);
+	const [explanationCategory, setExplanationCategory] = useState('ROAD_BLOCKED');
+	const [explanationText, setExplanationText] = useState('');
+	const [isSubmittingExplanation, setIsSubmittingExplanation] = useState(false);
+
+	const [showChangeHospitalModal, setShowChangeHospitalModal] = useState(false);
+	const [newHospitalId, setNewHospitalId] = useState('');
+	const [changeHospitalReason, setChangeHospitalReason] = useState('');
+	const [isRequestingHospitalChange, setIsRequestingHospitalChange] = useState(false);
+
 	// Real-time Event Hub Subscription
 	useEffect(() => {
 		const unsubArrival = realtimeService.subscribe('ambulance:destination_reached', (data: any) => {
@@ -863,9 +882,55 @@ const DriverDashboard: React.FC = () => {
 			}
 		});
 
+		const unsubDeviation = realtimeService.subscribe('ambulance:route_deviation', (data: any) => {
+			if (data && (!activeTripId || data.tripId === activeTripId)) {
+				setDeviationWarning(data);
+				speakDriverAlert(`Caution: Route deviation detected. ${data.message || ''}`);
+			}
+		});
+
+		const unsubDiversion = realtimeService.subscribe('ambulance:unauthorized_destination', (data: any) => {
+			if (data && (!activeTripId || data.tripId === activeTripId)) {
+				setDeviationWarning(data);
+				speakDriverAlert(`Warning: Approaching unauthorized destination.`);
+			}
+		});
+
+		const unsubStop = realtimeService.subscribe('ambulance:unexpected_stop', (data: any) => {
+			if (data && (!activeTripId || data.tripId === activeTripId)) {
+				setDeviationWarning(data);
+			}
+		});
+
+		const unsubChangeApprove = realtimeService.subscribe('ambulance:destination_change_approved', (data: any) => {
+			if (data && (!activeTripId || data.tripId === activeTripId)) {
+				setDeviationWarning(null);
+				toast({
+					title: 'Destination Change Approved',
+					description: `Medical Officer authorized routing to ${data.hospitalName || 'new hospital'}.`,
+				});
+				speakDriverAlert(`Destination change approved.`);
+			}
+		});
+
+		const unsubChangeReject = realtimeService.subscribe('ambulance:destination_change_rejected', (data: any) => {
+			if (data && (!activeTripId || data.tripId === activeTripId)) {
+				toast({
+					title: 'Destination Change Rejected',
+					description: data.notes || 'Medical Officer rejected hospital change.',
+					variant: 'destructive',
+				});
+			}
+		});
+
 		return () => {
 			unsubArrival();
 			unsubCorridor();
+			unsubDeviation();
+			unsubDiversion();
+			unsubStop();
+			unsubChangeApprove();
+			unsubChangeReject();
 		};
 	}, [activeTripId]);
 
@@ -1649,6 +1714,8 @@ const DriverDashboard: React.FC = () => {
 				ambulanceNumber: ambulanceInfo?.vehicleNumber || 'KA-09-EM-108',
 				driverId: driverProfile?.driverId || driverProfile?.id || (user as any)?.driverId || user?.id,
 				driverName: driverProfile?.name || user?.name || 'Ambulance Driver',
+				emergencyReason: 'CRITICAL_MEDICAL_TRANSPORT',
+				routeCoordinates: currentRoute?.coordinates || [],
 			};
 
 			console.log('[Trip Start] Request: POST /api/trip/start | Payload:', payloadDetails);
@@ -1840,7 +1907,43 @@ const DriverDashboard: React.FC = () => {
 
 									{/* Google Maps Style Top Navigation HUD */}
 									{activeTripId && selectedHospital && (
-										<div className="absolute top-3 left-3 right-3 sm:left-4 sm:right-auto sm:max-w-lg z-30 pointer-events-auto animate-in fade-in slide-in-from-top-2 duration-300">
+										<div className="absolute top-3 left-3 right-3 sm:left-4 sm:right-auto sm:max-w-lg z-30 pointer-events-auto animate-in fade-in slide-in-from-top-2 duration-300 space-y-2">
+											{/* Real-time Misuse & Route Deviation Alert Banner */}
+											{deviationWarning && (
+												<div className="bg-amber-500/95 text-slate-950 font-medium rounded-xl p-3 shadow-lg border border-amber-400 flex flex-col gap-2 animate-in bounce-in duration-300">
+													<div className="flex items-center justify-between">
+														<div className="flex items-center gap-2">
+															<AlertTriangle className="h-5 w-5 text-amber-950 shrink-0" />
+															<span className="text-xs font-bold uppercase tracking-wider">
+																{deviationWarning.alertType.replace(/_/g, ' ')}
+															</span>
+														</div>
+														<span className="text-[10px] bg-amber-950 text-white px-2 py-0.5 rounded-full font-bold">
+															{deviationWarning.severity || 'WARNING'}
+														</span>
+													</div>
+													<p className="text-xs text-amber-950 font-medium">
+														{deviationWarning.message || 'Ambulance moving away from approved hospital route.'}
+													</p>
+													<div className="flex items-center gap-2 pt-1">
+														<button
+															type="button"
+															onClick={() => setShowExplanationModal(true)}
+															className="bg-slate-950 text-white hover:bg-slate-900 text-xs px-3 py-1.5 rounded-lg font-semibold shadow-sm transition-colors"
+														>
+															Submit Explanation
+														</button>
+														<button
+															type="button"
+															onClick={() => setShowChangeHospitalModal(true)}
+															className="bg-amber-100 hover:bg-amber-200 text-amber-950 text-xs px-3 py-1.5 rounded-lg font-semibold border border-amber-400/80 transition-colors"
+														>
+															Change Hospital
+														</button>
+													</div>
+												</div>
+											)}
+
 											<div className="bg-slate-950/95 text-white backdrop-blur-md rounded-2xl p-4 shadow-2xl border border-slate-700/80 space-y-3">
 												
 												{/* 1. Turn-by-Turn Instruction Banner */}
@@ -2392,6 +2495,190 @@ const DriverDashboard: React.FC = () => {
 						</div>
 					</CardContent>
 				</Card>
+
+				{/* Driver Explanation Modal */}
+				{showExplanationModal && (
+					<div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4 animate-in fade-in">
+						<div className="bg-white dark:bg-slate-900 rounded-2xl max-w-md w-full border border-slate-200 dark:border-slate-800 shadow-2xl p-6 space-y-4 animate-in zoom-in-95">
+							<div className="flex items-center gap-3">
+								<div className="p-2.5 rounded-xl bg-amber-100 dark:bg-amber-950/70 text-amber-600 dark:text-amber-400">
+									<AlertTriangle className="h-6 w-6" />
+								</div>
+								<div>
+									<h3 className="text-lg font-bold text-slate-900 dark:text-slate-100">Route Deviation Explanation</h3>
+									<p className="text-xs text-slate-500">Provide reason to TMC and Medical Officer</p>
+								</div>
+							</div>
+
+							<div className="space-y-3">
+								<div>
+									<label className="text-xs font-bold uppercase tracking-wider text-slate-600 dark:text-slate-400 block mb-1">
+										Reason Category
+									</label>
+									<select
+										value={explanationCategory}
+										onChange={(e) => setExplanationCategory(e.target.value)}
+										className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 p-2.5 text-sm font-medium focus:ring-2 focus:ring-blue-500"
+									>
+										<option value="ROAD_BLOCKED">Road Blocked / Construction Ahead</option>
+										<option value="HEAVY_TRAFFIC">Severe Unanticipated Traffic Congestion</option>
+										<option value="PATIENT_DETERIORATED">Patient Condition Deteriorated Mid-Transit</option>
+										<option value="HOSPITAL_DIVERTED">Destination Hospital Requested Divert</option>
+										<option value="GPS_GLITCH">GPS Navigation Signal / Detour</option>
+										<option value="OTHER">Other Operational Reason</option>
+									</select>
+								</div>
+
+								<div>
+									<label className="text-xs font-bold uppercase tracking-wider text-slate-600 dark:text-slate-400 block mb-1">
+										Details / Observations
+									</label>
+									<textarea
+										rows={3}
+										value={explanationText}
+										onChange={(e) => setExplanationText(e.target.value)}
+										placeholder="Describe the situation on the ground..."
+										className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 p-3 text-sm focus:ring-2 focus:ring-blue-500"
+									/>
+								</div>
+							</div>
+
+							<div className="flex items-center justify-end gap-3 pt-2">
+								<Button
+									type="button"
+									variant="outline"
+									disabled={isSubmittingExplanation}
+									onClick={() => setShowExplanationModal(false)}
+								>
+									Cancel
+								</Button>
+								<Button
+									type="button"
+									disabled={isSubmittingExplanation || explanationText.trim().length < 3}
+									onClick={async () => {
+										if (!activeTripId || explanationText.trim().length < 3) return;
+										setIsSubmittingExplanation(true);
+										try {
+											await tripApi.submitExplanation(activeTripId, {
+												reasonCategory: explanationCategory,
+												explanationText: explanationText.trim(),
+												incidentId: deviationWarning?.incidentId,
+											});
+											toast({
+												title: 'Explanation Dispatched',
+												description: 'TMC and Medical Officer have been notified.',
+											});
+											setShowExplanationModal(false);
+											setExplanationText('');
+											setDeviationWarning(null);
+										} catch (err: any) {
+											toast({ title: 'Submission Error', description: err?.message || 'Failed to submit explanation.', variant: 'destructive' });
+										} finally {
+											setIsSubmittingExplanation(false);
+										}
+									}}
+									className="bg-blue-600 hover:bg-blue-700 text-white font-semibold"
+								>
+									{isSubmittingExplanation ? <RefreshCw className="h-4 w-4 mr-2 animate-spin" /> : null}
+									Submit Explanation
+								</Button>
+							</div>
+						</div>
+					</div>
+				)}
+
+				{/* Change Destination Hospital Modal */}
+				{showChangeHospitalModal && (
+					<div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4 animate-in fade-in">
+						<div className="bg-white dark:bg-slate-900 rounded-2xl max-w-md w-full border border-slate-200 dark:border-slate-800 shadow-2xl p-6 space-y-4 animate-in zoom-in-95">
+							<div className="flex items-center gap-3">
+								<div className="p-2.5 rounded-xl bg-blue-100 dark:bg-blue-950/70 text-blue-600 dark:text-blue-400">
+									<Building2 className="h-6 w-6" />
+								</div>
+								<div>
+									<h3 className="text-lg font-bold text-slate-900 dark:text-slate-100">Request Destination Change</h3>
+									<p className="text-xs text-slate-500">Requires Medical Officer Clinical Approval</p>
+								</div>
+							</div>
+
+							<div className="space-y-3">
+								<div>
+									<label className="text-xs font-bold uppercase tracking-wider text-slate-600 dark:text-slate-400 block mb-1">
+										Select Target Hospital
+									</label>
+									<select
+										value={newHospitalId}
+										onChange={(e) => setNewHospitalId(e.target.value)}
+										className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 p-2.5 text-sm font-medium focus:ring-2 focus:ring-blue-500"
+									>
+										<option value="">-- Choose Hospital --</option>
+										{hospitals
+											.filter((h) => h.id !== selectedHospital?.id)
+											.map((h) => (
+												<option key={h.id} value={h.id}>
+													{h.name} ({h.distance_km || h.distance || '?'} km)
+												</option>
+											))}
+									</select>
+								</div>
+
+								<div>
+									<label className="text-xs font-bold uppercase tracking-wider text-slate-600 dark:text-slate-400 block mb-1">
+										Reason for Diversion
+									</label>
+									<textarea
+										rows={3}
+										value={changeHospitalReason}
+										onChange={(e) => setChangeHospitalReason(e.target.value)}
+										placeholder="e.g., Patient experiencing acute respiratory distress requiring specialized pulmonary unit..."
+										className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 p-3 text-sm focus:ring-2 focus:ring-blue-500"
+									/>
+								</div>
+							</div>
+
+							<div className="flex items-center justify-end gap-3 pt-2">
+								<Button
+									type="button"
+									variant="outline"
+									disabled={isRequestingHospitalChange}
+									onClick={() => setShowChangeHospitalModal(false)}
+								>
+									Cancel
+								</Button>
+								<Button
+									type="button"
+									disabled={isRequestingHospitalChange || !newHospitalId || changeHospitalReason.trim().length < 3}
+									onClick={async () => {
+										if (!activeTripId || !newHospitalId) return;
+										setIsRequestingHospitalChange(true);
+										const chosen = hospitals.find((h) => h.id === newHospitalId);
+										try {
+											await tripApi.requestDestinationChange(activeTripId, {
+												newHospitalId,
+												newHospitalName: chosen?.name,
+												reason: changeHospitalReason.trim(),
+											});
+											toast({
+												title: 'Change Request Dispatched',
+												description: 'Waiting for Medical Officer approval.',
+											});
+											setShowChangeHospitalModal(false);
+											setChangeHospitalReason('');
+										} catch (err: any) {
+											toast({ title: 'Request Error', description: err?.message || 'Failed to request destination change.', variant: 'destructive' });
+										} finally {
+											setIsRequestingHospitalChange(false);
+										}
+									}}
+									className="bg-blue-600 hover:bg-blue-700 text-white font-semibold"
+								>
+									{isRequestingHospitalChange ? <RefreshCw className="h-4 w-4 mr-2 animate-spin" /> : null}
+									Request Approval
+								</Button>
+							</div>
+						</div>
+					</div>
+				)}
 
 				{/* Destination Reached Modal */}
 				<Dialog open={hasArrived} onOpenChange={setHasArrived}>
