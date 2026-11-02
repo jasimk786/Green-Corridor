@@ -105,7 +105,7 @@ async function fetchHospitalsNear(lat: number, lng: number): Promise<NearbyHosp[
   }
 
   // 2. Comprehensive OpenStreetMap Nominatim query so EVERY local hospital in a 25km radius is discovered
-  if (allHospitals.size < 20) {
+  if (allHospitals.size < 120) {
     try {
       const controller = new AbortController();
       const timeoutId = setTimeout(() => controller.abort(), 4000);

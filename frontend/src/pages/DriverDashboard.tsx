@@ -438,8 +438,8 @@ async function fetchNearbyHospitals(lat: number, lng: number): Promise<NearbyHos
 		console.warn('Backend hospital fetch error:', err);
 	}
 
-	// 2. CONCURRENT/FALLBACK: Direct Nominatim OpenStreetMap query if fewer results
-	if (allHospitals.size < 20) {
+	// 2. Comprehensive regional hospital discovery so EVERY hospital in the city is fetched
+	if (allHospitals.size < 120) {
 		try {
 			const controller = new AbortController();
 			const timeoutId = setTimeout(() => controller.abort(), 4000);
