@@ -35,8 +35,8 @@ class JunctionOut(JunctionSchema):
 
 # ---------- Helper ----------
 def _require_tmc(request: Request):
-    # Only TMC supervisors may modify data (POST, PUT, DELETE)
-    _require(request, {"tmc-supervisor"})
+    # Allow admin, TMC supervisor, and TMC operator to manage junctions and signals
+    _require(request, {"admin", "tmc-supervisor", "tmc-operator"})
 
 # For read‑only access (GET) allow all roles
 def _require_read(request: Request):
@@ -47,7 +47,11 @@ def _require_read(request: Request):
 async def create_junction(junction: JunctionIn, request: Request):
     _require_tmc(request)
     doc = junction.dict()
-    await db.junctions.insert_one(doc)
+    existing = await db.junctions.find_one({"junction_id": junction.junction_id})
+    if existing:
+        await db.junctions.update_one({"junction_id": junction.junction_id}, {"$set": doc})
+    else:
+        await db.junctions.insert_one(doc)
     created = await db.junctions.find_one({"junction_id": junction.junction_id})
     return doc_to_dict(created)
 

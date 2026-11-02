@@ -375,6 +375,22 @@ export const tmcApi = {
     const response = await api.get('/tmc/signals');
     return response.data;
   },
+  createSignal: async (data: { id?: string; name: string; location?: string; latitude: number; longitude: number; status?: string; junctionId?: string }): Promise<any> => {
+    const response = await api.post('/tmc/signals', data);
+    return response.data;
+  },
+  updateSignal: async (signalId: string, data: { name?: string; location?: string; latitude?: number; longitude?: number; status?: string; junctionId?: string }): Promise<any> => {
+    const response = await api.put(`/tmc/signals/${signalId}`, data);
+    return response.data;
+  },
+  updateSignalStatus: async (signalId: string, status: string): Promise<any> => {
+    const response = await api.patch(`/tmc/signals/${signalId}/status`, { status });
+    return response.data;
+  },
+  deleteSignal: async (signalId: string): Promise<any> => {
+    const response = await api.delete(`/tmc/signals/${signalId}`);
+    return response.data;
+  },
   getAlerts: async (): Promise<any[]> => {
     const response = await api.get('/tmc/alerts');
     return response.data;

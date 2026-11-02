@@ -15,18 +15,157 @@ class SoftwareErrorReport(BaseModel):
     severity: str = Field(default="fault", max_length=30)
 
 
+class SignalCreateSchema(BaseModel):
+    id: str | None = None
+    name: str
+    location: str | None = None
+    latitude: float
+    longitude: float
+    status: str = "GREEN"
+    junctionId: str | None = None
+
+
+class SignalStatusUpdate(BaseModel):
+    status: str
+
+
 def _require(request: Request, roles: set[str]) -> None:
     if not getattr(request.state, "user_id", None):
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Authentication required")
-    if getattr(request.state, "role", None) not in roles:
+    raw = str(getattr(request.state, "role", "")).strip().lower()
+    normalized = raw.replace("_", "-")
+
+    expanded = set(roles)
+    if "tmc-operator" in roles or "tmc-supervisor" in roles or "tmc" in roles:
+        expanded.update({"tmc", "tmc-operator", "tmc_operator", "tmc-supervisor", "tmc_supervisor", "supervisor", "operator", "admin"})
+    if "admin" in roles:
+        expanded.add("admin")
+
+    if raw not in expanded and normalized not in expanded:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Insufficient permissions")
 
 
 @router.get("/api/tmc/signals")
 async def tmc_signals(request: Request):
     _require(request, {"tmc-operator", "tmc-supervisor"})
-    docs = await db.devices.find({"type": {"$regex": "signal", "$options": "i"}}).sort("updatedAt", -1).to_list(length=500)
-    return [doc_to_dict(doc) for doc in docs]
+    device_docs = await db.devices.find({"type": {"$regex": "signal", "$options": "i"}}).sort("updatedAt", -1).to_list(length=500)
+    
+    seen_ids = set()
+    result = []
+    for d in device_docs:
+        sig_id = str(d.get("id") or d.get("deviceId") or d.get("_id"))
+        seen_ids.add(sig_id)
+        result.append(doc_to_dict(d))
+
+    # Also discover signals defined across junction approaches
+    try:
+        junction_docs = await db.junctions.find().to_list(length=200)
+        for j in junction_docs:
+            j_id = j.get("junction_id")
+            j_name = j.get("name") or "Junction"
+            j_area = j.get("area") or ""
+            approaches = j.get("approaches") or {}
+            for dir_key, app in approaches.items():
+                if isinstance(app, dict):
+                    sig_id = str(app.get("signal_id") or "")
+                    if sig_id and sig_id not in seen_ids:
+                        seen_ids.add(sig_id)
+                        result.append({
+                            "id": sig_id,
+                            "deviceId": sig_id,
+                            "name": f"{j_name} ({dir_key.title()} Approach)",
+                            "location": j_area or j_name,
+                            "latitude": app.get("latitude"),
+                            "longitude": app.get("longitude"),
+                            "status": "GREEN" if j.get("active", True) else "RED",
+                            "junctionId": j_id,
+                            "type": "signal",
+                            "updatedAt": datetime.utcnow().isoformat(),
+                        })
+    except Exception:
+        pass
+
+    return result
+
+
+@router.post("/api/tmc/signals")
+async def create_signal(payload: SignalCreateSchema, request: Request):
+    _require(request, {"tmc-operator", "tmc-supervisor"})
+    import secrets
+    signal_id = (payload.id or "").strip() or f"SIG-{secrets.token_hex(3).upper()}"
+    now = datetime.utcnow()
+    doc = {
+        "id": signal_id,
+        "deviceId": signal_id,
+        "name": payload.name.strip(),
+        "type": "signal",
+        "location": (payload.location or "").strip() or "Traffic Intersection",
+        "latitude": payload.latitude,
+        "longitude": payload.longitude,
+        "status": payload.status.upper(),
+        "junctionId": payload.junctionId,
+        "createdAt": now,
+        "updatedAt": now,
+    }
+    await db.devices.update_one(
+        {"$or": [{"id": signal_id}, {"deviceId": signal_id}]},
+        {"$set": doc},
+        upsert=True
+    )
+    saved = await db.devices.find_one({"$or": [{"id": signal_id}, {"deviceId": signal_id}]})
+    return doc_to_dict(saved)
+
+
+@router.put("/api/tmc/signals/{signal_id}")
+async def update_signal(signal_id: str, payload: SignalCreateSchema, request: Request):
+    _require(request, {"tmc-operator", "tmc-supervisor"})
+    now = datetime.utcnow()
+    update_data = {
+        "name": payload.name.strip(),
+        "location": (payload.location or "").strip(),
+        "latitude": payload.latitude,
+        "longitude": payload.longitude,
+        "status": payload.status.upper(),
+        "junctionId": payload.junctionId,
+        "updatedAt": now,
+    }
+    await db.devices.update_one(
+        {"$or": [{"id": signal_id}, {"deviceId": signal_id}]},
+        {"$set": update_data},
+        upsert=True
+    )
+    saved = await db.devices.find_one({"$or": [{"id": signal_id}, {"deviceId": signal_id}]})
+    return doc_to_dict(saved)
+
+
+@router.patch("/api/tmc/signals/{signal_id}/status")
+async def update_signal_status(signal_id: str, payload: SignalStatusUpdate, request: Request):
+    _require(request, {"tmc-operator", "tmc-supervisor"})
+    now = datetime.utcnow()
+    status_val = payload.status.upper()
+    res = await db.devices.update_one(
+        {"$or": [{"id": signal_id}, {"deviceId": signal_id}]},
+        {"$set": {"status": status_val, "updatedAt": now}}
+    )
+    if res.matched_count == 0:
+        doc = {
+            "id": signal_id,
+            "deviceId": signal_id,
+            "name": f"Signal {signal_id}",
+            "type": "signal",
+            "status": status_val,
+            "updatedAt": now,
+        }
+        await db.devices.insert_one(doc)
+    saved = await db.devices.find_one({"$or": [{"id": signal_id}, {"deviceId": signal_id}]})
+    return doc_to_dict(saved)
+
+
+@router.delete("/api/tmc/signals/{signal_id}")
+async def delete_signal(signal_id: str, request: Request):
+    _require(request, {"tmc-operator", "tmc-supervisor"})
+    await db.devices.delete_one({"$or": [{"id": signal_id}, {"deviceId": signal_id}]})
+    return {"message": "Traffic signal deleted", "id": signal_id}
 
 
 @router.get("/api/tmc/alerts")
