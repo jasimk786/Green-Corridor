@@ -1,6 +1,6 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import React, { useEffect, useState } from 'react';
-import { AlertTriangle, Building2, CheckCircle2, Clock, History, Loader2, Navigation } from 'lucide-react';
+import { AlertTriangle, Building2, CheckCircle2, Clock, History, Loader2, Navigation, Search, ShieldCheck } from 'lucide-react';
 import { MapContainer, Marker, Polyline, Popup, TileLayer, useMap } from 'react-leaflet';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
@@ -58,7 +58,7 @@ function haversineKm(lat1: number, lon1: number, lat2: number, lon2: number) {
   return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
 }
 
-interface NearbyHosp { id: string; name: string; address: string; latitude: number; longitude: number; distance: number; }
+interface NearbyHosp { id: string; name: string; address: string; latitude: number; longitude: number; distance: number; isVerified?: boolean; }
 interface NearbySignal { id: string; name: string; latitude: number; longitude: number; distance: number; status: 'red' | 'green'; }
 interface OverpassHospital {
   id: number;
@@ -77,28 +77,42 @@ function getFallbackHospitals(lat: number, lng: number): NearbyHosp[] {
 }
 
 async function fetchHospitalsNear(lat: number, lng: number): Promise<NearbyHosp[]> {
-  // 1. FAST PATH: Instant query to internal database
+  const allHospitals: Map<string, NearbyHosp> = new Map();
+
+  // 1. FAST PATH: Instant query to internal Green Corridor backend database
   try {
     const backendHospitals = await mapApi.getNearbyHospitals(lat, lng);
-    if (Array.isArray(backendHospitals) && backendHospitals.length > 0) {
-      return backendHospitals.map((h: any) => ({
-        id: String(h.id || h._id || `hosp-${Math.random()}`),
-        name: h.name || 'Hospital',
-        address: h.address || 'Address unavailable',
-        latitude: Number(h.latitude),
-        longitude: Number(h.longitude),
-        distance: typeof h.distance === 'number' ? h.distance : haversineKm(lat, lng, Number(h.latitude), Number(h.longitude)),
-      })).sort((a, b) => a.distance - b.distance);
+    if (Array.isArray(backendHospitals)) {
+      backendHospitals.forEach((h: any) => {
+        const hLat = Number(h.latitude);
+        const hLng = Number(h.longitude);
+        if (Number.isFinite(hLat) && Number.isFinite(hLng) && !(hLat === 0 && hLng === 0)) {
+          const id = String(h.id || h._id || h.name);
+          allHospitals.set(id, {
+            id,
+            name: h.name || 'Hospital',
+            address: h.address || 'Registered Trauma Care Center',
+            latitude: hLat,
+            longitude: hLng,
+            distance: typeof h.distance === 'number' ? h.distance : haversineKm(lat, lng, hLat, hLng),
+            isVerified: Boolean(h.isVerified !== false),
+          });
+        }
+      });
     }
   } catch (err) {
     console.warn('Backend hospital fetch error in DriverPages:', err);
   }
 
-  // 2. Fallback: Quick query with 2s strict timeout
+  // 2. Comprehensive OpenStreetMap Overpass query so EVERY local hospital in a 20km radius is discovered
   try {
     const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 2000);
-    const q = `[out:json][timeout:2];(node["amenity"="hospital"](around:8000,${lat},${lng}););out center;`;
+    const timeoutId = setTimeout(() => controller.abort(), 3500);
+    const q = `[out:json][timeout:3];(
+      node["amenity"="hospital"](around:20000,${lat},${lng});
+      node["healthcare"="hospital"](around:20000,${lat},${lng});
+      way["amenity"="hospital"](around:20000,${lat},${lng});
+    );out center 45;`;
     const r = await fetch('https://overpass-api.de/api/interpreter', {
       method: 'POST',
       body: `data=${encodeURIComponent(q)}`,
@@ -109,26 +123,37 @@ async function fetchHospitalsNear(lat: number, lng: number): Promise<NearbyHosp[
     if (r.ok) {
       const d = await r.json();
       const elements = d?.elements || [];
-      if (elements.length > 0) {
-        return elements.map((e: any) => {
-          const elat = e.lat ?? e.center?.lat;
-          const elng = e.lon ?? e.center?.lon;
-          if (!elat || !elng) return null;
-          return {
-            id: `h-${e.id}`,
-            name: e.tags?.name || 'Hospital',
-            address: e.tags?.['addr:street'] || 'Address unavailable',
-            latitude: elat,
-            longitude: elng,
-            distance: haversineKm(lat, lng, elat, elng),
-          };
-        }).filter((hospital: NearbyHosp | null): hospital is NearbyHosp => hospital !== null).sort((a: NearbyHosp, b: NearbyHosp) => a.distance - b.distance);
-      }
+      elements.forEach((e: any) => {
+        const elat = e.lat ?? e.center?.lat;
+        const elng = e.lon ?? e.center?.lon;
+        const name = (e.tags?.name || '').trim();
+        if (elat && elng && name) {
+          // Avoid duplicate by name or location
+          const alreadyExists = Array.from(allHospitals.values()).some(
+            (existing) => existing.name.toLowerCase().includes(name.toLowerCase()) ||
+              name.toLowerCase().includes(existing.name.toLowerCase()) ||
+              haversineKm(existing.latitude, existing.longitude, elat, elng) < 0.25
+          );
+          if (!alreadyExists) {
+            allHospitals.set(`osm-${e.id}`, {
+              id: `osm-${e.id}`,
+              name,
+              address: e.tags?.['addr:street'] || e.tags?.['addr:full'] || 'Emergency Medical Center',
+              latitude: elat,
+              longitude: elng,
+              distance: haversineKm(lat, lng, elat, elng),
+              isVerified: false,
+            });
+          }
+        }
+      });
     }
   } catch (_e) {
-    // Ignore timeout, use fallback hospitals
+    // Non-blocking
   }
 
+  const list = Array.from(allHospitals.values()).sort((a, b) => a.distance - b.distance);
+  if (list.length > 0) return list;
   return getFallbackHospitals(lat, lng);
 }
 
@@ -242,6 +267,7 @@ const FitNearbyHospitals: React.FC<{ pos: [number, number] | null; hospitals: Ne
 export const DriverHospitals: React.FC = () => {
   const [pos, setPos] = useState<[number, number] | null>(null);
   const [hospitals, setHospitals] = useState<NearbyHosp[]>([]);
+  const [searchQuery, setSearchQuery] = useState('');
   const [junctions, setJunctions] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [selected, setSelected] = useState<NearbyHosp | null>(null);
@@ -251,18 +277,21 @@ export const DriverHospitals: React.FC = () => {
   useEffect(() => {
     let watchId: number;
     let intervalId: number;
-    
-    if (!navigator.geolocation) { setLoading(false); return; }
-    
+
+    if (!navigator.geolocation) {
+      setLoading(false);
+      return;
+    }
+
     const updateData = (lat: number, lng: number) => {
-      // Fire independently so slow Overpass API doesn't block fast internal TMC API
-      fetchHospitalsNear(lat, lng).then(data => {
-        setHospitals(data);
-      }).catch(console.error);
-      
-      junctionApi.list().then(data => {
-        setJunctions(data);
-      }).catch(console.error);
+      fetchHospitalsNear(lat, lng)
+        .then((data) => setHospitals(data))
+        .catch(console.error);
+
+      junctionApi
+        .list()
+        .then((data) => setJunctions(Array.isArray(data) ? data : []))
+        .catch(console.error);
     };
 
     let firstFix = true;
@@ -270,27 +299,40 @@ export const DriverHospitals: React.FC = () => {
       async (p) => {
         const coords: [number, number] = [p.coords.latitude, p.coords.longitude];
         setPos(coords);
-        setHospitals((current) => current.map((hospital) => ({
-          ...hospital,
-          distance: haversineKm(coords[0], coords[1], hospital.latitude, hospital.longitude),
-        })).sort((a, b) => a.distance - b.distance));
-        setSelected((current) => current ? {
-          ...current,
-          distance: haversineKm(coords[0], coords[1], current.latitude, current.longitude),
-        } : null);
-        
+        setHospitals((current) =>
+          current
+            .map((hospital) => ({
+              ...hospital,
+              distance: haversineKm(coords[0], coords[1], hospital.latitude, hospital.longitude),
+            }))
+            .sort((a, b) => a.distance - b.distance)
+        );
+        setSelected((current) =>
+          current
+            ? {
+                ...current,
+                distance: haversineKm(coords[0], coords[1], current.latitude, current.longitude),
+              }
+            : null
+        );
+
         if (firstFix) {
           firstFix = false;
           await updateData(coords[0], coords[1]);
           setLoading(false);
-          
-          // Poll for updates every 15 seconds
+
           intervalId = window.setInterval(() => {
-             updateData(coords[0], coords[1]);
-          }, 15000);
+            updateData(coords[0], coords[1]);
+          }, 20000);
         }
       },
-      () => setLoading(false),
+      () => {
+        // Fallback default coordinates if GPS permission is denied/fails
+        const defaultCoords: [number, number] = [12.2958, 76.6394];
+        setPos(defaultCoords);
+        updateData(defaultCoords[0], defaultCoords[1]);
+        setLoading(false);
+      },
       { enableHighAccuracy: true, timeout: 10000, maximumAge: 5000 }
     );
     return () => {
@@ -310,72 +352,179 @@ export const DriverHospitals: React.FC = () => {
     if (!pos || !selected) return;
     let cancelled = false;
     void fetchRoute(pos[0], pos[1], selected.latitude, selected.longitude)
-      .then((result) => { if (!cancelled) setRoute(result); })
-      .finally(() => { if (!cancelled) setRouteLoading(false); });
-    return () => { cancelled = true; };
+      .then((result) => {
+        if (!cancelled) setRoute(result);
+      })
+      .finally(() => {
+        if (!cancelled) setRouteLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
   }, [pos, selected]);
 
-  if (loading) return <div className="flex items-center gap-3 p-8"><Loader2 className="h-5 w-5 animate-spin" /><span className="text-muted-foreground">Locating you…</span></div>;
-  if (!pos) return <Card><CardContent className="py-12 text-center text-muted-foreground">GPS unavailable. Please enable location access.</CardContent></Card>;
+  const filteredHospitals = hospitals.filter((h) => {
+    if (!searchQuery.trim()) return true;
+    const q = searchQuery.toLowerCase();
+    return h.name.toLowerCase().includes(q) || h.address.toLowerCase().includes(q);
+  });
 
-  const mapCenter: [number, number] = route ? route.coords[Math.floor(route.coords.length / 2)] : pos;
+  if (loading)
+    return (
+      <div className="flex items-center gap-3 p-8">
+        <Loader2 className="h-5 w-5 animate-spin text-blue-600" />
+        <span className="text-muted-foreground font-medium">Scanning nearby emergency hospitals…</span>
+      </div>
+    );
+
+  const mapCenter: [number, number] = route ? route.coords[Math.floor(route.coords.length / 2)] : (pos || [12.2958, 76.6394]);
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-4 animate-in fade-in duration-300">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+        <div>
+          <h1 className="text-2xl sm:text-3xl font-bold tracking-tight flex items-center gap-2">
+            <Building2 className="h-7 w-7 text-blue-600 dark:text-blue-400" />
+            Nearby Hospitals
+          </h1>
+          <p className="text-sm text-muted-foreground mt-0.5">
+            Click any hospital or marker to calculate instant road route and ETA.
+          </p>
+        </div>
+        <div className="flex items-center gap-2">
+          <Badge variant="outline" className="text-xs font-semibold px-2.5 py-1 bg-blue-50 text-blue-700 dark:bg-blue-950/40 dark:text-blue-300 border-blue-200">
+            {hospitals.length} Hospitals Discovered
+          </Badge>
+        </div>
+      </div>
 
-      <div><h1 className="text-2xl font-bold">Nearby Hospitals</h1><p className="text-muted-foreground">Click a hospital to see the route from your location</p></div>
       <div className="grid gap-4 lg:grid-cols-2">
-        {/* Hospital list */}
-        <div className="space-y-2 max-h-[70vh] overflow-y-auto pr-1">
-          {hospitals.length === 0
-            ? <p className="text-sm text-muted-foreground">No hospitals found nearby.</p>
-            : hospitals.map((h) => (
-              <div key={h.id} onClick={() => void selectHospital(h)}
-                className={`flex items-center justify-between rounded-lg border p-3 cursor-pointer transition-colors ${selected?.id === h.id ? 'border-primary bg-primary/5' : 'hover:bg-muted/40'}`}>
-                <div className="flex items-center gap-3 min-w-0">
-                  <Building2 className="h-5 w-5 text-blue-600 shrink-0" />
-                  <div className="min-w-0">
-                    <p className="font-medium text-sm truncate">{h.name}</p>
-                    <p className="text-xs text-muted-foreground truncate">{h.address}</p>
-                    {selected?.id === h.id && routeLoading && <p className="text-xs text-muted-foreground mt-0.5">Calculating route…</p>}
-                    {selected?.id === h.id && route && <p className="text-xs text-primary font-medium mt-0.5">{route.km.toFixed(2)} km · {Math.round(route.min)} min via road</p>}
-                  </div>
-                </div>
-                <span className="text-sm font-bold text-primary ml-3 shrink-0">{h.distance.toFixed(2)} km</span>
+        {/* Hospital list with Search Filter */}
+        <div className="space-y-3 flex flex-col max-h-[75vh]">
+          <div className="relative">
+            <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
+            <input
+              type="text"
+              placeholder="Search hospitals by name or address..."
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 pl-9 pr-4 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 shadow-sm"
+            />
+          </div>
+
+          <div className="space-y-2 overflow-y-auto pr-1 flex-1 rounded-lg">
+            {filteredHospitals.length === 0 ? (
+              <div className="py-12 text-center text-sm text-muted-foreground border rounded-lg bg-slate-50 dark:bg-slate-900/30">
+                <Building2 className="h-8 w-8 text-slate-400 mx-auto mb-2" />
+                No hospitals match your search.
               </div>
-            ))}
+            ) : (
+              filteredHospitals.map((h, idx) => {
+                const isSelected = selected?.id === h.id;
+                return (
+                  <div
+                    key={h.id}
+                    onClick={() => void selectHospital(h)}
+                    className={`flex items-center justify-between rounded-xl border p-3 cursor-pointer transition-all ${
+                      isSelected
+                        ? 'border-blue-500 bg-blue-50/90 dark:bg-blue-950/40 shadow-sm ring-2 ring-blue-500/40'
+                        : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 hover:border-blue-300 hover:bg-slate-50/70'
+                    }`}
+                  >
+                    <div className="flex items-start gap-3 min-w-0 flex-1">
+                      <div className={`p-2 rounded-lg shrink-0 mt-0.5 ${isSelected ? 'bg-blue-600 text-white' : idx === 0 ? 'bg-emerald-100 text-emerald-700' : 'bg-slate-100 dark:bg-slate-800 text-slate-600'}`}>
+                        <Building2 className="h-4 w-4" />
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <p className={`font-semibold text-sm truncate ${isSelected ? 'text-blue-900 dark:text-blue-100 font-bold' : 'text-slate-800 dark:text-slate-200'}`}>
+                            {h.name}
+                          </p>
+                          {idx === 0 && (
+                            <span className="text-[10px] bg-emerald-500 text-white font-bold px-1.5 py-0.2 rounded">NEAREST</span>
+                          )}
+                          {h.isVerified && (
+                            <span className="text-[10px] bg-blue-100 text-blue-700 dark:bg-blue-950 dark:text-blue-300 font-medium px-1.5 py-0.2 rounded flex items-center gap-0.5">
+                              <ShieldCheck className="h-2.5 w-2.5 text-blue-600" /> Green Corridor
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-xs text-muted-foreground truncate mt-0.5">{h.address}</p>
+                        {isSelected && routeLoading && (
+                          <p className="text-xs text-blue-600 font-medium mt-1 flex items-center gap-1">
+                            <Loader2 className="h-3 w-3 animate-spin" /> Calculating road route...
+                          </p>
+                        )}
+                        {isSelected && route && (
+                          <p className="text-xs text-emerald-600 font-bold mt-1">
+                            {route.km.toFixed(1)} km · ~{Math.round(route.min)} mins via road
+                          </p>
+                        )}
+                      </div>
+                    </div>
+                    <div className="text-right pl-3 shrink-0">
+                      <span className="text-sm font-bold text-blue-600 dark:text-blue-400 block">{h.distance.toFixed(2)} km</span>
+                      <span className={`text-[10px] font-semibold ${isSelected ? 'text-blue-600' : 'text-slate-400'}`}>
+                        {isSelected ? 'Selected' : 'Select'}
+                      </span>
+                    </div>
+                  </div>
+                );
+              })
+            )}
+          </div>
         </div>
 
-        {/* Map */}
-        <Card className="overflow-hidden">
+        {/* Map View */}
+        <Card className="overflow-hidden border-slate-200 dark:border-slate-800 shadow-sm">
           <CardContent className="p-0 relative z-0 isolate">
-            <style>{`.leaflet-container{height:70vh;width:100%}`}</style>
+            <style>{`.leaflet-container{height:75vh;width:100%}`}</style>
             <MapCompass />
             <MapContainer center={mapCenter} zoom={14} scrollWheelZoom>
               <TileLayer attribution='&copy; OpenStreetMap contributors' url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png" />
-              
+
               {!route && <FitNearbyHospitals pos={pos} hospitals={hospitals} />}
 
               {/* Driver position */}
-              <Marker position={pos} icon={ambIcon}><Popup>Your Location</Popup></Marker>
-              {/* All hospitals when none selected */}
-              {!selected && hospitals.map((h) => (
-                <Marker key={h.id} position={[h.latitude, h.longitude]} icon={hospIcon} eventHandlers={{ click: () => void selectHospital(h) }}>
-                  <Popup><strong>{h.name}</strong><br />{h.distance.toFixed(2)} km away</Popup>
+              {pos && (
+                <Marker position={pos} icon={ambIcon}>
+                  <Popup><strong>Ambulance Location</strong></Popup>
                 </Marker>
-              ))}
+              )}
 
-              {/* Render Junction Approaches as Signals exactly like TmcMap */}
+              {/* ALWAYS render ALL hospitals on the map */}
+              {hospitals.map((h) => {
+                const isSelected = selected?.id === h.id;
+                return (
+                  <Marker
+                    key={h.id}
+                    position={[h.latitude, h.longitude]}
+                    icon={isSelected ? nearestHospIcon : hospIcon}
+                    eventHandlers={{ click: () => void selectHospital(h) }}
+                  >
+                    <Popup>
+                      <div className="text-sm">
+                        <strong className="text-blue-700">{h.name}</strong>
+                        <p className="text-xs text-slate-600 mt-0.5">{h.address}</p>
+                        <p className="text-xs font-bold text-emerald-600 mt-1">
+                          {h.distance.toFixed(2)} km away
+                          {isSelected && route && ` · ~${Math.round(route.min)} mins drive`}
+                        </p>
+                      </div>
+                    </Popup>
+                  </Marker>
+                );
+              })}
+
+              {/* Render Nearby Junction Signals */}
               {junctions.map((j) => (
                 <React.Fragment key={`junc-${j._id || j.junction_id}`}>
                   {Object.entries(j.approaches ?? {}).map(([dir, appr]: [string, any]) => {
                     const lat = Number(appr.latitude);
                     const lng = Number(appr.longitude);
-                    // Filter out invalid or zero coordinates (e.g. 0,0 Null Island)
                     if (!Number.isFinite(lat) || !Number.isFinite(lng) || (lat === 0 && lng === 0) || Math.abs(lat) > 90 || Math.abs(lng) > 180) {
                       return null;
                     }
-                    // Only render signals within 25km of current position
                     if (pos && haversineKm(pos[0], pos[1], lat, lng) > 25) {
                       return null;
                     }
@@ -387,12 +536,8 @@ export const DriverHospitals: React.FC = () => {
                       >
                         <Popup>
                           <div className="text-sm">
-                            <p className="font-semibold">Junction: {j.name || j.junction_id}</p>
-                            <p>Area: {j.area || 'Unknown'}</p>
-                            <p>Approach: {dir.toUpperCase()}</p>
-                            <p>Signal: {appr.signal_name || appr.signal_id}</p>
-                            <p>Latitude: {lat.toFixed(6)}</p>
-                            <p>Longitude: {lng.toFixed(6)}</p>
+                            <p className="font-semibold">{j.name || j.junction_id}</p>
+                            <p className="text-xs text-slate-500">{dir.toUpperCase()} Approach Signal</p>
                           </div>
                         </Popup>
                       </Marker>
@@ -400,17 +545,14 @@ export const DriverHospitals: React.FC = () => {
                   })}
                 </React.Fragment>
               ))}
-              {/* Selected hospital + route */}
-              {selected && (
-                <Marker position={[selected.latitude, selected.longitude]} icon={hospIcon}>
-                  <Popup>
-                    <strong>{selected.name}</strong><br />
-                    {selected.distance.toFixed(2)} km (straight line)
-                    {route && <><br />{route.km.toFixed(2)} km · {Math.round(route.min)} min via road</>}
-                  </Popup>
-                </Marker>
+
+              {/* Selected hospital route */}
+              {route && (
+                <>
+                  <Polyline positions={route.coords} color="#2563eb" weight={5} opacity={0.85} />
+                  <FitRoute coords={route.coords} />
+                </>
               )}
-              {route && <><Polyline positions={route.coords} color="#dc2626" weight={5} opacity={0.85} /><FitRoute coords={route.coords} /></>}
             </MapContainer>
           </CardContent>
         </Card>
@@ -418,6 +560,7 @@ export const DriverHospitals: React.FC = () => {
     </div>
   );
 };
+
 
 export const DriverMap: React.FC = DriverHospitals;
 

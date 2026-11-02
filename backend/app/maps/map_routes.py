@@ -21,9 +21,12 @@ def calculate_distance_km(lat1: float, lon1: float, lat2: float, lon2: float) ->
 
 @router.get("/nearby-hospitals")
 async def nearby_hospitals(latitude: float, longitude: float):
-    """Return verified hospitals within proximity of the given location."""
-    docs = await db.hospitals.find({"status": "VERIFIED"}).to_list(length=200)
+    """Return all nearby hospitals within proximity of the given location."""
+    # Include all non-rejected hospitals in database
+    docs = await db.hospitals.find({"status": {"$ne": "REJECTED"}}).to_list(length=300)
     result = []
+    seen_names = set()
+
     for d in docs:
         item = doc_to_dict(d)
         h_lat = item.get("latitude")
@@ -32,20 +35,63 @@ async def nearby_hospitals(latitude: float, longitude: float):
         dur = None
         if h_lat is not None and h_lng is not None:
             try:
-                dist = calculate_distance_km(latitude, longitude, float(h_lat), float(h_lng))
-                dur = f"{max(1, int(dist / 40.0 * 60))} mins"
+                f_lat = float(h_lat)
+                f_lng = float(h_lng)
+                if not (f_lat == 0 and f_lng == 0):
+                    dist = calculate_distance_km(latitude, longitude, f_lat, f_lng)
+                    dur = f"{max(1, int(dist / 40.0 * 60))} mins"
             except (ValueError, TypeError):
                 dist = None
+        
+        name = item.get("name", "Hospital").strip()
+        seen_names.add(name.lower())
         result.append({
             "id": str(item.get("id") or item.get("_id")),
-            "name": item.get("name", "Unknown Hospital"),
-            "address": item.get("address", ""),
+            "name": name,
+            "address": item.get("address", "Registered Trauma Center"),
             "latitude": float(h_lat) if h_lat else latitude,
             "longitude": float(h_lng) if h_lng else longitude,
             "distance": dist,
             "duration": dur,
+            "isVerified": item.get("status") == "VERIFIED",
         })
+
     result.sort(key=lambda x: x["distance"] if x["distance"] is not None else 999999)
+
+    # If the nearest hospital is distant (>25km), also query live OpenStreetMap Overpass
+    nearest_dist = result[0]["distance"] if result and result[0]["distance"] is not None else 999999
+    if nearest_dist > 25.0:
+        try:
+            overpass_q = f"""[out:json][timeout:3];(
+                node["amenity"="hospital"](around:25000,{latitude},{longitude});
+                way["amenity"="hospital"](around:25000,{latitude},{longitude});
+                node["healthcare"="hospital"](around:25000,{latitude},{longitude});
+            );out center 40;"""
+            async with httpx.AsyncClient(timeout=3.5) as client:
+                resp = await client.post("https://overpass-api.de/api/interpreter", data={"data": overpass_q})
+                if resp.status_code == 200:
+                    data = resp.json()
+                    for el in data.get("elements", []):
+                        el_lat = el.get("lat") or el.get("center", {}).get("lat")
+                        el_lon = el.get("lon") or el.get("center", {}).get("lon")
+                        h_name = (el.get("tags", {}).get("name") or "").strip()
+                        if el_lat and el_lon and h_name and h_name.lower() not in seen_names:
+                            seen_names.add(h_name.lower())
+                            d_km = calculate_distance_km(latitude, longitude, float(el_lat), float(el_lon))
+                            result.append({
+                                "id": f"osm-{el.get('id')}",
+                                "name": h_name,
+                                "address": el.get("tags", {}).get("addr:street") or el.get("tags", {}).get("addr:full") or "Local Healthcare Center",
+                                "latitude": float(el_lat),
+                                "longitude": float(el_lon),
+                                "distance": d_km,
+                                "duration": f"{max(1, int(d_km / 40.0 * 60))} mins",
+                                "isVerified": False,
+                            })
+                    result.sort(key=lambda x: x["distance"] if x["distance"] is not None else 999999)
+        except Exception as e:
+            logger.warning(f"Overpass hospital discovery error: {e}")
+
     return result
 
 
