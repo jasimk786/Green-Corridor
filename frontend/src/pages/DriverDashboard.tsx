@@ -9,6 +9,8 @@ import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
 import { useToast } from '@/hooks/use-toast';
 import { Ambulance, MapPin, Clock, AlertTriangle, X, LogOut, Loader2, RefreshCw, Building2, Stethoscope, CheckCircle2, Radio, Activity, ShieldCheck, Copy, Check, ChevronDown, ChevronUp, Navigation, Volume2, VolumeX, Search } from 'lucide-react';
 import { Input } from '@/components/ui/input';
+import { realtimeService } from '@/services/realtimeService';
+import { CornerUpRight, CornerUpLeft, ArrowUp, Flag, Milestone } from 'lucide-react';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
 import { MapContainer, Marker, Polyline, Popup, TileLayer, useMap, Circle } from 'react-leaflet';
 import L from 'leaflet';
@@ -48,10 +50,21 @@ interface OverpassElement {
 	};
 }
 
+export interface NavigationStep {
+	instruction: string;
+	type: string;
+	modifier: string;
+	name: string;
+	distanceMeters: number;
+	durationSeconds: number;
+	location: [number, number];
+}
+
 interface RouteResult {
 	coordinates: [number, number][];
 	distanceKm: number;
 	durationMin: number;
+	steps?: NavigationStep[];
 }
 
 interface RouteTrafficMetrics {
@@ -519,7 +532,7 @@ async function fetchEasiestRoute(
 	destLng: number
 ): Promise<RouteResult | null> {
 	try {
-		const url = `https://router.project-osrm.org/route/v1/driving/${originLng},${originLat};${destLng},${destLat}?overview=full&geometries=geojson&alternatives=false`;
+		const url = `https://router.project-osrm.org/route/v1/driving/${originLng},${originLat};${destLng},${destLat}?overview=full&geometries=geojson&steps=true&alternatives=false`;
 		const response = await fetch(url);
 
 		if (response.ok) {
@@ -529,10 +542,36 @@ async function fetchEasiestRoute(
 				const coordinates: [number, number][] = route.geometry.coordinates.map(
 					(point: [number, number]) => [point[1], point[0]]
 				);
+				const steps: NavigationStep[] = [];
+				if (route.legs && route.legs[0]?.steps) {
+					route.legs[0].steps.forEach((s: any) => {
+						const m = s.maneuver || {};
+						const loc = m.location || [0, 0];
+						const mType = m.type || 'turn';
+						const mMod = m.modifier || '';
+						const roadName = s.name || 'Main Road';
+						let instruction = '';
+						if (mType === 'depart') instruction = `Depart on ${roadName}`;
+						else if (mType === 'arrive') instruction = `Arrive at destination on ${roadName}`;
+						else if (mMod) instruction = `Turn ${mMod} onto ${roadName}`;
+						else instruction = `Continue on ${roadName}`;
+
+						steps.push({
+							instruction,
+							type: mType,
+							modifier: mMod,
+							name: roadName,
+							distanceMeters: Math.round(s.distance || 0),
+							durationSeconds: Math.round(s.duration || 0),
+							location: [loc[1], loc[0]],
+						});
+					});
+				}
 				return {
 					coordinates,
 					distanceKm: route.distance / 1000,
 					durationMin: route.duration / 60,
+					steps,
 				};
 			}
 		}
@@ -796,6 +835,58 @@ const DriverDashboard: React.FC = () => {
 	const [isEmergencyClearing, setIsEmergencyClearing] = useState(false);
 	const [routeSwitchMeta, setRouteSwitchMeta] = useState<RouteSwitchMeta>({ count: 0 });
 	const [tripHistory, setTripHistory] = useState<TripHistoryItem[]>([]);
+	const [activeSteps, setActiveSteps] = useState<NavigationStep[]>([]);
+	const [tripStartPos, setTripStartPos] = useState<[number, number] | null>(null);
+	const [tripStartedAtMs, setTripStartedAtMs] = useState<number | null>(null);
+
+	// Real-time Event Hub Subscription
+	useEffect(() => {
+		const unsubArrival = realtimeService.subscribe('ambulance:destination_reached', (data: any) => {
+			if (data && (!activeTripId || data.tripId === activeTripId)) {
+				setHasArrived(true);
+				setArrivalModalData({
+					hospitalName: data.hospitalName || 'Destination Hospital',
+					completedAt: data.arrivedAt ? new Date(data.arrivedAt).toLocaleTimeString() : new Date().toLocaleTimeString(),
+					distanceKm: data.totalDistanceKm,
+				});
+				speakDriverAlert(`Destination reached. Arrived at ${data.hospitalName || 'hospital'}.`);
+			}
+		});
+
+		const unsubCorridor = realtimeService.subscribe('junction:green_corridor_activated', (data: any) => {
+			if (data && (!activeTripId || data.tripId === activeTripId)) {
+				toast({
+					title: 'Green Corridor Active',
+					description: `Signal priority cleared at ${data.junctionName || 'approaching intersection'}.`,
+				});
+				speakDriverAlert(`Green corridor priority cleared at junction.`);
+			}
+		});
+
+		return () => {
+			unsubArrival();
+			unsubCorridor();
+		};
+	}, [activeTripId]);
+
+	// Calculate upcoming turn maneuver from activeSteps
+	const currentManeuver = useMemo(() => {
+		if (!activeSteps || activeSteps.length === 0 || !currentPosition) return null;
+		for (let i = 0; i < activeSteps.length; i++) {
+			const s = activeSteps[i];
+			const distM = calculateDistanceKm(currentPosition[0], currentPosition[1], s.location[0], s.location[1]) * 1000;
+			if (distM > 30) {
+				return { ...s, distanceMeters: Math.round(distM) };
+			}
+		}
+		return activeSteps[activeSteps.length - 1];
+	}, [activeSteps, currentPosition]);
+
+	// Calculate real-time distance travelled
+	const distanceTravelledKm = useMemo(() => {
+		if (!tripStartPos || !currentPosition) return 0;
+		return Number(calculateDistanceKm(tripStartPos[0], tripStartPos[1], currentPosition[0], currentPosition[1]).toFixed(1));
+	}, [tripStartPos, currentPosition]);
 	const [driverProfile, setDriverProfile] = useState<{ id?: string; name?: string; driverId?: string; mobileNumber?: string; status?: string } | null>(null);
 	const [ambulanceInfo, setAmbulanceInfo] = useState<{ ambulanceId?: string; vehicleNumber?: string; vehicleType?: string; status?: string } | null>(null);
 	const [assignedMedicalOfficer, setAssignedMedicalOfficer] = useState<{ id?: string; name?: string; email?: string; phone?: string; hospitalName?: string } | null>(null);
@@ -1573,6 +1664,11 @@ const DriverDashboard: React.FC = () => {
 			const resolvedTripId = String(trip?.id || trip?._id || `trip-${Date.now()}`);
 
 			setActiveTripId(resolvedTripId);
+			if (currentPosition) setTripStartPos(currentPosition);
+			setTripStartedAtMs(Date.now());
+			if (routeCandidates[activeRouteIndex]?.steps) {
+				setActiveSteps(routeCandidates[activeRouteIndex].steps || []);
+			}
 			localStorage.setItem('activeTripId', resolvedTripId);
 			setStartedHospitalId(selectedHospital.id);
 
@@ -1744,40 +1840,58 @@ const DriverDashboard: React.FC = () => {
 
 									{/* Google Maps Style Top Navigation HUD */}
 									{activeTripId && selectedHospital && (
-										<div className="absolute top-3 left-3 right-3 sm:left-4 sm:right-auto sm:max-w-md z-30 pointer-events-auto animate-in fade-in slide-in-from-top-2 duration-300">
-											<div className="bg-slate-900/95 text-white backdrop-blur-md rounded-2xl p-4 shadow-2xl border border-slate-700/80">
-												<div className="flex items-center justify-between gap-3">
-													<div className="flex items-center gap-3 min-w-0">
-														<div
-															className="w-11 h-11 rounded-xl bg-emerald-500 flex items-center justify-center text-white shadow-md shadow-emerald-500/30 shrink-0"
-															style={{ transform: `rotate(${bearing}deg)`, transition: 'transform 0.4s ease-out' }}
-														>
-															<Navigation className="h-6 w-6 fill-white" />
+										<div className="absolute top-3 left-3 right-3 sm:left-4 sm:right-auto sm:max-w-lg z-30 pointer-events-auto animate-in fade-in slide-in-from-top-2 duration-300">
+											<div className="bg-slate-950/95 text-white backdrop-blur-md rounded-2xl p-4 shadow-2xl border border-slate-700/80 space-y-3">
+												
+												{/* 1. Turn-by-Turn Instruction Banner */}
+												<div className="flex items-center gap-3 bg-emerald-600/20 border border-emerald-500/40 p-2.5 rounded-xl">
+													<div className="w-10 h-10 rounded-lg bg-emerald-500 flex items-center justify-center text-white shadow-md shrink-0">
+														{currentManeuver?.modifier?.includes('left') ? (
+															<CornerUpLeft className="h-6 w-6 stroke-[2.5]" />
+														) : currentManeuver?.modifier?.includes('right') ? (
+															<CornerUpRight className="h-6 w-6 stroke-[2.5]" />
+														) : (
+															<ArrowUp className="h-6 w-6 stroke-[2.5]" />
+														)}
+													</div>
+													<div className="min-w-0 flex-1">
+														<div className="text-[10px] uppercase font-bold text-emerald-400 tracking-wider">
+															{currentManeuver ? `In ${currentManeuver.distanceMeters}m` : 'Next Maneuver'}
 														</div>
-														<div className="min-w-0 flex-1">
-															<div className="flex items-center gap-2">
-																<span className="text-[10px] font-extrabold uppercase tracking-wider bg-emerald-500/20 text-emerald-400 px-2 py-0.5 rounded-full border border-emerald-500/30">
-																	Corridor Active
-																</span>
-																{currentSpeedKmh > 0 && (
-																	<span className="text-[10px] font-mono text-slate-300 bg-slate-800 px-1.5 py-0.5 rounded">
-																		{currentSpeedKmh} km/h
-																	</span>
-																)}
-															</div>
-															<h4 className="font-bold text-sm text-white truncate mt-1">
-																To {selectedHospital.name}
-															</h4>
-															<p className="text-xs text-slate-300 font-medium">
-																{routeInfo ? `${routeInfo.distanceKm.toFixed(1)} km • ${Math.round(routeInfo.durationMin)} min ETA` : 'Navigating corridor...'}
-															</p>
+														<div className="font-extrabold text-sm text-white truncate">
+															{currentManeuver?.instruction || `Continue toward ${selectedHospital.name}`}
 														</div>
+													</div>
+													<div className="text-right shrink-0">
+														<span className="text-xs font-mono font-bold bg-slate-900 px-2 py-1 rounded border border-slate-700 text-slate-200">
+															{currentSpeedKmh} km/h
+														</span>
+													</div>
+												</div>
+
+												{/* 2. Comprehensive Trip Statistics HUD (Total, Travelled, Remaining, ETA, Status) */}
+												<div className="grid grid-cols-4 gap-2 text-center bg-slate-900/90 p-2 rounded-xl border border-slate-800 text-[11px]">
+													<div>
+														<span className="text-slate-400 block text-[9px] uppercase font-semibold">Total</span>
+														<strong className="text-white font-mono">{routeInfo ? `${routeInfo.distanceKm.toFixed(1)} km` : '--'}</strong>
+													</div>
+													<div>
+														<span className="text-slate-400 block text-[9px] uppercase font-semibold">Travelled</span>
+														<strong className="text-emerald-400 font-mono">{distanceTravelledKm} km</strong>
+													</div>
+													<div>
+														<span className="text-slate-400 block text-[9px] uppercase font-semibold">Remaining</span>
+														<strong className="text-blue-400 font-mono">{routeInfo ? `${routeInfo.distanceKm.toFixed(1)} km` : '--'}</strong>
+													</div>
+													<div>
+														<span className="text-slate-400 block text-[9px] uppercase font-semibold">ETA</span>
+														<strong className="text-amber-400 font-mono">{routeInfo ? `${Math.round(routeInfo.durationMin)} min` : '--'}</strong>
 													</div>
 												</div>
 
 												{/* Rerouting Status Banner */}
 												{rerouteMessage && (
-													<div className={`mt-3 p-2.5 rounded-lg text-xs font-semibold flex items-center gap-2 animate-in fade-in duration-200 ${isRerouting
+													<div className={`p-2.5 rounded-lg text-xs font-semibold flex items-center gap-2 animate-in fade-in duration-200 ${isRerouting
 															? 'bg-amber-500/20 text-amber-300 border border-amber-500/40'
 															: 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
 														}`}>
@@ -1786,7 +1900,7 @@ const DriverDashboard: React.FC = () => {
 														) : (
 															<CheckCircle2 className="h-4 w-4 text-emerald-400 shrink-0" />
 														)}
-														<span>{rerouteMessage}</span>
+														<span className="truncate">{rerouteMessage}</span>
 													</div>
 												)}
 											</div>

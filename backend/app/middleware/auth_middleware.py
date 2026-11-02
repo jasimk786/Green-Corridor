@@ -22,6 +22,7 @@ PUBLIC_ROUTES = [
     "/auth/me",
     "/api/hospitals/register",
     "/api/notification/stream",
+    "/api/realtime/stream",
     "/api/problem-statements",
     "/api/emergency/ambulance/update",
     "/api/trip/hardware-button",
@@ -48,6 +49,8 @@ class JWTAuthMiddleware(BaseHTTPMiddleware):
             token = auth_header[7:]
         elif "token" in request.cookies:
             token = request.cookies["token"]
+        elif "token" in request.query_params:
+            token = request.query_params["token"]
 
         if token:
             payload = decode_jwt_token(token)

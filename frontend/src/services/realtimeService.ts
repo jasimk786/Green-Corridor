@@ -1,0 +1,134 @@
+/**
+ * Real-time EventSource service for Green Corridor.
+ * Subscribes to backend SSE stream for live ambulance movements,
+ * corridor activations, route changes, and hospital arrivals.
+ */
+
+type RealtimeCallback = (data: any) => void;
+
+class RealtimeService {
+  private eventSource: EventSource | null = null;
+  private listeners: Map<string, Set<RealtimeCallback>> = new Map();
+  private isConnecting = false;
+  private reconnectTimer: any = null;
+  private tripId: string | null = null;
+
+  public connect(tripId?: string) {
+    if (tripId) {
+      this.tripId = tripId;
+    }
+
+    if (this.eventSource && this.eventSource.readyState === EventSource.OPEN) {
+      return;
+    }
+
+    if (this.isConnecting) return;
+    this.isConnecting = true;
+
+    if (this.reconnectTimer) {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
+
+    const token = localStorage.getItem('token') || '';
+    const baseUrl = import.meta.env.VITE_API_URL || 'http://localhost:8000/api';
+    const cleanBase = baseUrl.replace(/\/+$/, '');
+    const url = new URL(`${cleanBase}/realtime/stream`);
+    if (token) url.searchParams.set('token', token);
+    if (this.tripId) url.searchParams.set('tripId', this.tripId);
+
+    try {
+      this.eventSource = new EventSource(url.toString());
+
+      this.eventSource.onopen = () => {
+        this.isConnecting = false;
+        console.log('[RealtimeService] SSE connection established');
+        this.emit('connected', { status: 'connected' });
+      };
+
+      const eventNames = [
+        'trip:started',
+        'ambulance:location_updated',
+        'ambulance:route_changed',
+        'ambulance:approaching_hospital',
+        'ambulance:destination_reached',
+        'junction:approaching',
+        'junction:green_corridor_activated',
+        'junction:passed',
+        'trip:completed',
+        'gps:disconnected',
+        'gps:reconnected',
+      ];
+
+      eventNames.forEach((eventName) => {
+        this.eventSource?.addEventListener(eventName, (e: MessageEvent) => {
+          try {
+            const parsed = JSON.parse(e.data);
+            this.emit(eventName, parsed.data ?? parsed);
+          } catch (err) {
+            console.warn(`[RealtimeService] Error parsing event ${eventName}:`, err);
+          }
+        });
+      });
+
+      this.eventSource.onerror = (err) => {
+        console.warn('[RealtimeService] SSE connection error, scheduling reconnect:', err);
+        this.isConnecting = false;
+        this.eventSource?.close();
+        this.eventSource = null;
+        this.emit('disconnected', { status: 'disconnected' });
+
+        this.reconnectTimer = setTimeout(() => {
+          this.connect();
+        }, 5000);
+      };
+    } catch (err) {
+      this.isConnecting = false;
+      console.warn('[RealtimeService] Failed to initialize EventSource:', err);
+    }
+  }
+
+  public disconnect() {
+    if (this.reconnectTimer) {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
+    if (this.eventSource) {
+      this.eventSource.close();
+      this.eventSource = null;
+    }
+    this.isConnecting = false;
+  }
+
+  public subscribe(event: string, callback: RealtimeCallback): () => void {
+    if (!this.listeners.has(event)) {
+      this.listeners.set(event, new Set());
+    }
+    this.listeners.get(event)!.add(callback);
+
+    // Auto-connect if not already connected
+    if (!this.eventSource) {
+      this.connect();
+    }
+
+    return () => {
+      this.listeners.get(event)?.delete(callback);
+    };
+  }
+
+  private emit(event: string, data: any) {
+    const callbacks = this.listeners.get(event);
+    if (callbacks) {
+      callbacks.forEach((cb) => {
+        try {
+          cb(data);
+        } catch (err) {
+          console.error(`[RealtimeService] Error executing listener for ${event}:`, err);
+        }
+      });
+    }
+  }
+}
+
+export const realtimeService = new RealtimeService();
+

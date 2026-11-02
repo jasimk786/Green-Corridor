@@ -110,11 +110,11 @@ async def nearby_hospitals(latitude: float, longitude: float):
 
 @router.get("/route")
 async def route(originLat: float, originLng: float, destLat: float, destLng: float):
-    """Calculate actual road navigation route using OSRM with fallback."""
-    # Try public OSRM engine for actual road geometry
-    url = f"https://router.project-osrm.org/route/v1/driving/{originLng},{originLat};{destLng},{destLat}?overview=full&geometries=geojson"
+    """Calculate actual road navigation route using OSRM with turn-by-turn steps."""
+    # Try public OSRM engine for actual road geometry and navigation maneuvers
+    url = f"https://router.project-osrm.org/route/v1/driving/{originLng},{originLat};{destLng},{destLat}?overview=full&geometries=geojson&steps=true"
     try:
-        async with httpx.AsyncClient(timeout=4.0) as client:
+        async with httpx.AsyncClient(timeout=5.0) as client:
             resp = await client.get(url)
             if resp.status_code == 200:
                 data = resp.json()
@@ -123,6 +123,37 @@ async def route(originLat: float, originLng: float, destLat: float, destLng: flo
                     dist_km = round(float(r.get("distance", 0)) / 1000.0, 2)
                     dur_min = round(float(r.get("duration", 0)) / 60.0, 1)
                     coords = [[lat, lng] for lng, lat in r.get("geometry", {}).get("coordinates", [])]
+                    
+                    # Extract turn-by-turn maneuvers
+                    parsed_steps = []
+                    for leg in r.get("legs", []):
+                        for s in leg.get("steps", []):
+                            m = s.get("maneuver", {})
+                            loc = m.get("location", [0, 0])
+                            m_type = m.get("type", "turn")
+                            m_mod = m.get("modifier", "")
+                            road_name = s.get("name") or "Main Road"
+                            
+                            # Build human-friendly navigation instruction
+                            if m_type == "depart":
+                                instruction = f"Depart on {road_name}"
+                            elif m_type == "arrive":
+                                instruction = f"Arrive at destination on {road_name}"
+                            elif m_mod:
+                                instruction = f"Turn {m_mod} onto {road_name}"
+                            else:
+                                instruction = f"Continue onto {road_name}"
+                                
+                            parsed_steps.append({
+                                "instruction": instruction,
+                                "type": m_type,
+                                "modifier": m_mod,
+                                "name": road_name,
+                                "distanceMeters": round(float(s.get("distance", 0)), 1),
+                                "durationSeconds": round(float(s.get("duration", 0)), 1),
+                                "location": [loc[1], loc[0]],
+                            })
+                    
                     return {
                         "coordinates": coords,
                         "distanceKm": dist_km,
@@ -130,7 +161,7 @@ async def route(originLat: float, originLng: float, destLat: float, destLng: flo
                         "distance": f"{dist_km} km",
                         "duration": f"{max(1, int(dur_min))} mins",
                         "engine": "OSRM Road Network",
-                        "steps": []
+                        "steps": parsed_steps
                     }
     except Exception as e:
         logger.warning(f"OSRM road routing fallback: {e}")

@@ -22,6 +22,7 @@ from pydantic import BaseModel, Field
 from app.database.mongodb import db
 from app.utils.serializers import doc_to_dict
 from app.models.schemas import AuditLog, AuditSearchFilters, AuditLogCreate
+from app.realtime.event_broadcaster import broadcaster
 
 router = APIRouter(prefix="/api/trip", tags=["Trip Management"])
 
@@ -403,6 +404,26 @@ async def start_trip(payload: TripStartPayload, request: Request):
         "timestamp": now.isoformat()
     })
 
+    # Broadcast trip:started via SSE Event Hub
+    try:
+        await broadcaster.broadcast("trip:started", {
+            "tripId": str(res.inserted_id),
+            "ambulanceNumber": ambulance_num,
+            "hospitalId": hosp_id,
+            "hospitalName": hospital_name,
+            "hospitalAddress": hospital_address,
+            "driverName": trip["driverName"],
+            "driverPhone": trip.get("driverPhone"),
+            "medicalOfficerName": mo_name,
+            "startLocation": trip["startLocation"],
+            "destination": trip["destination"],
+            "route": trip["route"],
+            "status": "ACTIVE",
+            "startedAt": now.isoformat(),
+        }, target_trip_id=str(res.inserted_id))
+    except Exception as e:
+        print(f"Broadcast trip:started error: {e}")
+
     return doc_to_dict(trip)
 
 
@@ -455,15 +476,69 @@ async def location_update(payload: LocationUpdatePayload, request: Request):
             dest_lng,
         )
 
+        # Calculate distance travelled from start
+        start_loc = active_trip.get("startLocation") or {}
+        travelled_km = 0.0
+        try:
+            s_lat = float(start_loc.get("latitude"))
+            s_lng = float(start_loc.get("longitude"))
+            travelled_km = round(calculate_distance_km(s_lat, s_lng, payload.latitude, payload.longitude), 2)
+        except Exception:
+            travelled_km = 0.0
+
+        # Calculate live speed from recent points
+        recent_pts = await db.trip_locations.find({"tripId": payload.tripId}).sort("timestamp", -1).limit(3).to_list(length=3)
+        live_speed_kmh = 0
+        if len(recent_pts) >= 2:
+            try:
+                p1, p2 = recent_pts[0], recent_pts[1]
+                t_diff_hr = abs(int(p1.get("timestamp", 0)) - int(p2.get("timestamp", 0))) / 3600000.0
+                if t_diff_hr > 0.0001:
+                    d_pts_km = calculate_distance_km(float(p1["latitude"]), float(p1["longitude"]), float(p2["latitude"]), float(p2["longitude"]))
+                    calc_speed = int(d_pts_km / t_diff_hr)
+                    if 0 < calc_speed < 150:
+                        live_speed_kmh = calc_speed
+            except Exception:
+                live_speed_kmh = 0
+
+        rem_eta_min = max(1, int(round((distance_to_destination_km / 35.0) * 60.0)))
+
+        # Update lastLocation in trip
+        await db.trips.update_one(
+            {"_id": active_trip.get("_id")},
+            {"$set": {
+                "lastLocation": {
+                    "latitude": payload.latitude,
+                    "longitude": payload.longitude,
+                    "timestamp": doc["timestamp"],
+                    "speedKmh": live_speed_kmh,
+                    "accuracyM": payload.gpsAccuracyM,
+                },
+                "distanceTravelledKm": travelled_km,
+                "remainingDistanceKm": round(distance_to_destination_km, 2),
+                "remainingEtaMin": rem_eta_min,
+                "updatedAt": datetime.utcnow()
+            }}
+        )
+
+        # Check hospital arrival geofence (120m)
         if distance_to_destination_km <= GEOFENCE_AUTO_END_KM:
+            completed_now = datetime.utcnow()
+            started_at = active_trip.get("startedAt")
+            total_duration_min = 1
+            if isinstance(started_at, datetime):
+                total_duration_min = max(1, int((completed_now - started_at).total_seconds() / 60.0))
+
             await db.trips.update_one(
                 {"_id": active_trip.get("_id"), "status": "ACTIVE"},
                 {
                     "$set": {
                         "status": "COMPLETED",
-                        "completedAt": datetime.utcnow(),
+                        "completedAt": completed_now,
                         "completionReason": "GEOFENCE_AUTO_END",
                         "emergencyActive": False,
+                        "totalDistanceKm": travelled_km,
+                        "totalDurationMin": total_duration_min,
                         "endLocation": {
                             "latitude": payload.latitude,
                             "longitude": payload.longitude,
@@ -473,16 +548,72 @@ async def location_update(payload: LocationUpdatePayload, request: Request):
                 },
             )
 
+            arrival_payload = {
+                "tripId": payload.tripId,
+                "hospitalName": active_trip.get("hospitalName") or "Destination Hospital",
+                "hospitalId": active_trip.get("hospitalId"),
+                "ambulanceNumber": active_trip.get("ambulanceNumber"),
+                "driverName": active_trip.get("driverName"),
+                "arrivedAt": completed_now.isoformat(),
+                "totalDistanceKm": travelled_km,
+                "totalDurationMin": total_duration_min,
+                "status": "COMPLETED",
+            }
+            try:
+                await broadcaster.broadcast("ambulance:destination_reached", arrival_payload, target_trip_id=payload.tripId)
+            except Exception as e:
+                print(f"Broadcast arrival error: {e}")
+
             return {
                 "status": "Trip auto-completed",
                 "autoEnded": True,
                 "message": "Reached hospital geofence",
                 "distanceToDestinationKm": distance_to_destination_km,
+                "arrivalSummary": arrival_payload
             }
+
+        # Approaching hospital alert (< 600m)
+        if distance_to_destination_km <= 0.60:
+            try:
+                await broadcaster.broadcast("ambulance:approaching_hospital", {
+                    "tripId": payload.tripId,
+                    "hospitalName": active_trip.get("hospitalName"),
+                    "distanceRemainingKm": round(distance_to_destination_km, 2),
+                    "etaMin": rem_eta_min,
+                    "ambulanceNumber": active_trip.get("ambulanceNumber"),
+                }, target_trip_id=payload.tripId)
+            except Exception:
+                pass
+
+        # Broadcast live location update to TMC and MO
+        try:
+            await broadcaster.broadcast("ambulance:location_updated", {
+                "tripId": payload.tripId,
+                "latitude": payload.latitude,
+                "longitude": payload.longitude,
+                "speedKmh": live_speed_kmh,
+                "distanceTravelledKm": travelled_km,
+                "remainingDistanceKm": round(distance_to_destination_km, 2),
+                "etaMin": rem_eta_min,
+                "ambulanceNumber": active_trip.get("ambulanceNumber"),
+                "driverName": active_trip.get("driverName"),
+                "hospitalName": active_trip.get("hospitalName"),
+                "destination": active_trip.get("destination"),
+                "timestamp": doc["timestamp"],
+                "gpsAccuracyM": payload.gpsAccuracyM,
+                "batteryLevel": payload.batteryLevel,
+                "signalType": payload.signalType,
+                "isEmergency": active_trip.get("emergencyActive", True),
+            }, target_trip_id=payload.tripId)
+        except Exception as e:
+            print(f"Broadcast location update error: {e}")
 
         return {
             "status": "Location updated",
             "distanceToDestinationKm": distance_to_destination_km,
+            "speedKmh": live_speed_kmh,
+            "distanceTravelledKm": travelled_km,
+            "remainingEtaMin": rem_eta_min,
         }
 
     return {"status": "Location updated"}
@@ -504,6 +635,11 @@ async def end_trip(payload: TripEndPayload, request: Request):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Trip not found")
 
     now = datetime.utcnow()
+    started_at = trip.get("startedAt")
+    total_duration_min = 1
+    if isinstance(started_at, datetime):
+        total_duration_min = max(1, int((now - started_at).total_seconds() / 60.0))
+
     await db.trips.update_one(
         {"_id": oid},
         {"$set": {
@@ -511,9 +647,25 @@ async def end_trip(payload: TripEndPayload, request: Request):
             "completedAt": now,
             "emergencyActive": False,
             "completionReason": "MANUAL_END_BY_DRIVER",
+            "totalDurationMin": total_duration_min,
             "updatedAt": now
         }},
     )
+
+    try:
+        await broadcaster.broadcast("trip:completed", {
+            "tripId": str(oid),
+            "status": "COMPLETED",
+            "completedAt": now.isoformat(),
+            "completionReason": "MANUAL_END_BY_DRIVER",
+            "totalDistanceKm": trip.get("distanceTravelledKm", trip.get("route", {}).get("distanceKm", 0)),
+            "totalDurationMin": total_duration_min,
+            "hospitalName": trip.get("hospitalName"),
+            "ambulanceNumber": trip.get("ambulanceNumber"),
+        }, target_trip_id=str(oid))
+    except Exception as e:
+        print(f"Broadcast trip:completed error: {e}")
+
     return {"success": True, "message": "Trip ended successfully", "tripId": str(oid), "status": "COMPLETED"}
 
 
@@ -794,6 +946,23 @@ async def route_switch(payload: RouteSwitchPayload, request: Request):
         {"_id": trip.get("_id")},
         {"$set": {"route": route}},
     )
+
+    try:
+        await broadcaster.broadcast("ambulance:route_changed", {
+            "tripId": payload.tripId,
+            "reason": event["reason"],
+            "fromRouteLabel": payload.fromRouteLabel,
+            "toRouteLabel": payload.toRouteLabel,
+            "fromEtaMin": payload.fromEtaMin,
+            "toEtaMin": payload.toEtaMin,
+            "trafficLevel": payload.trafficLevel,
+            "redSignals": payload.redSignals,
+            "switchedAt": event["switchedAt"],
+            "ambulanceNumber": trip.get("ambulanceNumber"),
+            "hospitalName": trip.get("hospitalName"),
+        }, target_trip_id=payload.tripId)
+    except Exception as e:
+        print(f"Broadcast route_changed error: {e}")
 
     return {
         "status": "Route switch recorded",

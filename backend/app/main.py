@@ -84,6 +84,8 @@ from app.notification_routes import router as notification_router
 app.include_router(notification_router)
 from app.problem_statement_routes import router as problem_statement_router
 app.include_router(problem_statement_router)
+from app.realtime.event_broadcaster import router as realtime_router
+app.include_router(realtime_router)
 
 
 @app.on_event("startup")

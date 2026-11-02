@@ -1,7 +1,10 @@
 import React, { useEffect, useState } from 'react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
-import { MapPin, Activity, Loader2, LocateFixed } from 'lucide-react';
+import { MapPin, Activity, Loader2, LocateFixed, CheckCircle2, AlertTriangle, Building2, Bell } from 'lucide-react';
+import { realtimeService } from '@/services/realtimeService';
+import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
+import { useToast } from '@/hooks/use-toast';
 import { MapContainer, Marker, Polyline, Popup, TileLayer, useMap, Circle } from 'react-leaflet';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
@@ -72,20 +75,15 @@ const MapController: React.FC<{ focusCoords?: [number, number] | null }> = ({ fo
 // --- Hook: Ambulance data from context ---
 const useLiveAmbulanceData = (center: [number, number]) => {
   const { trips } = useMedicalOfficer();
-  
   const [liveAmbulances, setLiveAmbulances] = useState<LiveAmbulance[]>([]);
 
   useEffect(() => {
     if (!trips) return;
-    
-    // Filter only active trips
     const activeTrips = trips.filter(t => t.status === 'ACTIVE');
-    
     const mapped: LiveAmbulance[] = [];
     
     for (const t of activeTrips) {
-      // Extract location from nested backend fields
-      const startLoc = t.startLocation || t.location || {};
+      const startLoc = t.lastLocation || t.startLocation || t.location || {};
       const destLoc = t.destination || {};
       const route = t.route || {};
       
@@ -94,7 +92,6 @@ const useLiveAmbulanceData = (center: [number, number]) => {
       const destLat = destLoc.latitude ?? center[0];
       const destLng = destLoc.longitude ?? center[1];
 
-      // Skip trips without valid coordinates
       if (lat == null || lng == null || isNaN(lat) || isNaN(lng)) continue;
 
       mapped.push({
@@ -107,8 +104,8 @@ const useLiveAmbulanceData = (center: [number, number]) => {
         destination: t.hospitalName || t.destinationHospital || 'Hospital',
         destLat,
         destLng,
-        etaMin: route.etaMin ?? t.routeEtaMin ?? 5,
-        speedKmh: t.currentSpeedKmh ?? t.speedKmh ?? 0,
+        etaMin: t.remainingEtaMin ?? route.etaMin ?? t.routeEtaMin ?? 5,
+        speedKmh: startLoc.speedKmh ?? t.currentSpeedKmh ?? t.speedKmh ?? 0,
         tripId: t.id || t._id || '',
         routeProgress: t.routeProgress ?? 50,
         routeCoordinates: [
@@ -117,9 +114,39 @@ const useLiveAmbulanceData = (center: [number, number]) => {
         ] as [number, number][],
       });
     }
-    
     setLiveAmbulances(mapped);
   }, [trips, center]);
+
+  // Real-time Event Hub Listener for live ambulance movement
+  useEffect(() => {
+    const unsubLocation = realtimeService.subscribe('ambulance:location_updated', (data: any) => {
+      if (!data || !data.tripId) return;
+      setLiveAmbulances((prev) => {
+        const idx = prev.findIndex((a) => a.tripId === data.tripId);
+        if (idx !== -1) {
+          const next = [...prev];
+          const cur = next[idx];
+          next[idx] = {
+            ...cur,
+            latitude: data.latitude,
+            longitude: data.longitude,
+            speedKmh: data.speedKmh ?? cur.speedKmh,
+            etaMin: data.etaMin ?? cur.etaMin,
+            routeCoordinates: [
+              [data.latitude, data.longitude],
+              [cur.destLat, cur.destLng],
+            ],
+          };
+          return next;
+        }
+        return prev;
+      });
+    });
+
+    return () => {
+      unsubLocation();
+    };
+  }, []);
 
   return liveAmbulances;
 };
@@ -127,8 +154,50 @@ const useLiveAmbulanceData = (center: [number, number]) => {
 // --- Main Component ---
 export const LiveMap = () => {
   const { hospitals, user, isDataLoaded } = useMedicalOfficer();
-
+  const { toast } = useToast();
   const [selectedAmbulanceCoords, setSelectedAmbulanceCoords] = useState<[number, number] | null>(null);
+  const [arrivalAlert, setArrivalAlert] = useState<{
+    hospitalName: string;
+    ambulanceNumber: string;
+    driverName: string;
+    arrivedAt: string;
+    totalDistanceKm: number;
+    totalDurationMin: number;
+  } | null>(null);
+
+  // Real-time Listeners for Medical Officer
+  useEffect(() => {
+    const unsubArrival = realtimeService.subscribe('ambulance:destination_reached', (data: any) => {
+      if (data) {
+        setArrivalAlert({
+          hospitalName: data.hospitalName || 'Your Hospital',
+          ambulanceNumber: data.ambulanceNumber || 'Ambulance Unit',
+          driverName: data.driverName || 'Driver',
+          arrivedAt: data.arrivedAt ? new Date(data.arrivedAt).toLocaleTimeString() : new Date().toLocaleTimeString(),
+          totalDistanceKm: data.totalDistanceKm || 0,
+          totalDurationMin: data.totalDurationMin || 0,
+        });
+        toast({
+          title: 'AMBULANCE ARRIVED!',
+          description: `${data.ambulanceNumber || 'Ambulance'} has reached ${data.hospitalName || 'the emergency trauma center'}.`,
+        });
+      }
+    });
+
+    const unsubReroute = realtimeService.subscribe('ambulance:route_changed', (data: any) => {
+      if (data) {
+        toast({
+          title: 'Route Changed',
+          description: `${data.ambulanceNumber || 'Ambulance'} rerouted: ${data.reason || 'Traffic congestion'}`,
+        });
+      }
+    });
+
+    return () => {
+      unsubArrival();
+      unsubReroute();
+    };
+  }, []);
 
   // Find the MO's assigned hospital, fallback to hospitals[0] if none matches
   const moHospital = hospitals.find(
@@ -141,7 +210,7 @@ export const LiveMap = () => {
       : null;
 
   // Priority: hospital location → Bangalore fallback
-  const mapCenter: [number, number] = hospitalCenter || [12.9716, 77.5946];
+  const mapCenter: [number, number] = hospitalCenter || [12.2958, 76.6394];
   
   // Custom hook for active trips
   const liveAmbulances = useLiveAmbulanceData(mapCenter);
@@ -330,6 +399,51 @@ export const LiveMap = () => {
           </CardContent>
         </Card>
       </div>
+
+      {/* Destination Reached Medical Officer Dialog */}
+      <Dialog open={!!arrivalAlert} onOpenChange={() => setArrivalAlert(null)}>
+        <DialogContent className="sm:max-w-md text-center p-6 bg-white dark:bg-slate-900 border-emerald-500 shadow-2xl">
+          <div className="w-16 h-16 rounded-full bg-emerald-100 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400 mx-auto flex items-center justify-center mb-4 ring-8 ring-emerald-50 dark:ring-emerald-950/30 animate-bounce">
+            <CheckCircle2 className="h-10 w-10 text-emerald-600" />
+          </div>
+          <DialogTitle className="text-xl font-bold text-slate-900 dark:text-slate-100">
+            DESTINATION REACHED!
+          </DialogTitle>
+          <DialogDescription className="text-sm text-slate-600 dark:text-slate-300 mt-1">
+            <strong>{arrivalAlert?.ambulanceNumber}</strong> has successfully reached <strong className="text-emerald-600 dark:text-emerald-400">{arrivalAlert?.hospitalName}</strong>.
+          </DialogDescription>
+
+          <div className="my-4 bg-slate-50 dark:bg-slate-800/80 p-4 rounded-xl border border-slate-200 dark:border-slate-700 text-left space-y-2 text-sm">
+            <div className="flex justify-between">
+              <span className="text-muted-foreground text-xs">Driver</span>
+              <span className="font-semibold">{arrivalAlert?.driverName}</span>
+            </div>
+            <div className="flex justify-between">
+              <span className="text-muted-foreground text-xs">Arrival Time</span>
+              <span className="font-semibold">{arrivalAlert?.arrivedAt}</span>
+            </div>
+            <div className="flex justify-between">
+              <span className="text-muted-foreground text-xs">Total Travelled</span>
+              <span className="font-semibold">{arrivalAlert?.totalDistanceKm ? `${arrivalAlert.totalDistanceKm.toFixed(1)} km` : '--'}</span>
+            </div>
+            <div className="flex justify-between">
+              <span className="text-muted-foreground text-xs">Duration</span>
+              <span className="font-semibold">{arrivalAlert?.totalDurationMin ? `${arrivalAlert.totalDurationMin} mins` : '--'}</span>
+            </div>
+            <div className="flex justify-between">
+              <span className="text-muted-foreground text-xs">Trauma Status</span>
+              <span className="text-emerald-600 font-bold text-xs uppercase">Emergency Bay Received</span>
+            </div>
+          </div>
+
+          <Button
+            className="w-full bg-emerald-600 hover:bg-emerald-700 text-white font-bold h-11 shadow-md"
+            onClick={() => setArrivalAlert(null)}
+          >
+            Acknowledge Arrival
+          </Button>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 };

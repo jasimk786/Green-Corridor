@@ -6,13 +6,14 @@ import { junctionApi } from '@/services/junctionService';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Card, CardContent } from '@/components/ui/card';
-import { AlertCircle, Ambulance, Bell, Hospital, Loader2, MapPin, RefreshCw, Signal } from 'lucide-react';
+import { AlertCircle, Ambulance, Bell, Hospital, Loader2, MapPin, RefreshCw, Signal, CheckCircle2, AlertTriangle, Radio, Navigation, ShieldAlert, WifiOff } from 'lucide-react';
+import { realtimeService } from '@/services/realtimeService';
 import { MapCompass } from '@/components/MapCompass';
 import { MapContainer, Marker, Polyline, Popup, TileLayer, useMap, Circle as LeafletCircle } from 'react-leaflet';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 
-const DEFAULT_CENTER: [number, number] = [28.6139, 77.209];
+const DEFAULT_CENTER: [number, number] = [12.2958, 76.6394];
 
 const makeIcon = (color: string, label: string) =>
   new L.DivIcon({
@@ -57,12 +58,28 @@ const CurrentLocationControl: React.FC<{ location: [number, number] | null }> = 
 };
 
 interface LiveAmb {
-  tripId: string; driverName?: string; ambulanceNumber?: string; destination?: string;
-  isEmergency?: boolean; latitude: number; longitude: number;
-  destinationLatitude?: number; destinationLongitude?: number;
-  routeDistanceKm?: number; routeEtaMin?: number;
-  trafficLevel?: string; redSignals?: number; signalCount?: number;
-  health?: { batteryLevel?: number; signalType?: string; gpsAgeSec?: number };
+  tripId: string;
+  driverName?: string;
+  ambulanceNumber?: string;
+  destination?: string;
+  isEmergency?: boolean;
+  latitude: number;
+  longitude: number;
+  destinationLatitude?: number;
+  destinationLongitude?: number;
+  routeDistanceKm?: number;
+  distanceTravelledKm?: number;
+  routeEtaMin?: number;
+  speedKmh?: number;
+  bearing?: number;
+  trafficLevel?: string;
+  redSignals?: number;
+  signalCount?: number;
+  status?: string;
+  hasRerouted?: boolean;
+  rerouteReason?: string;
+  health?: { batteryLevel?: number; signalType?: string; gpsAgeSec?: number; isGpsStale?: boolean };
+  lastUpdateAt?: number;
 }
 
 interface MapSignal { id: string; name?: string; latitude: number; longitude: number; status?: string; }
@@ -130,10 +147,117 @@ export const TmcMap: React.FC = () => {
   const [loadError, setLoadError] = useState('');
   const [lastUpdated, setLastUpdated] = useState<Date | null>(null);
   const [currentLocation, setCurrentLocation] = useState<[number, number] | null>(null);
+  const [selectedTripId, setSelectedTripId] = useState<string | null>(null);
+  const [statusFilter, setStatusFilter] = useState<'all' | 'active' | 'rerouted' | 'arrived' | 'disconnected'>('all');
   const prevRef = useRef<Set<string>>(new Set());
 
+  // Real-time EventSource Stream Listener
+  useEffect(() => {
+    const unsubLocation = realtimeService.subscribe('ambulance:location_updated', (data: any) => {
+      if (!data || !data.tripId) return;
+      setAmbulances(prev => {
+        const idx = prev.findIndex(a => a.tripId === data.tripId);
+        const updated: LiveAmb = {
+          tripId: data.tripId,
+          ambulanceNumber: data.ambulanceNumber || (idx !== -1 ? prev[idx].ambulanceNumber : 'AMB'),
+          driverName: data.driverName || (idx !== -1 ? prev[idx].driverName : 'Driver'),
+          destination: data.hospitalName || (idx !== -1 ? prev[idx].destination : 'Hospital'),
+          latitude: data.latitude,
+          longitude: data.longitude,
+          destinationLatitude: idx !== -1 ? prev[idx].destinationLatitude : (data.destination?.latitude ? Number(data.destination.latitude) : undefined),
+          destinationLongitude: idx !== -1 ? prev[idx].destinationLongitude : (data.destination?.longitude ? Number(data.destination.longitude) : undefined),
+          routeDistanceKm: data.remainingDistanceKm ?? (idx !== -1 ? prev[idx].routeDistanceKm : undefined),
+          distanceTravelledKm: data.distanceTravelledKm,
+          routeEtaMin: data.etaMin ?? (idx !== -1 ? prev[idx].routeEtaMin : undefined),
+          speedKmh: data.speedKmh,
+          isEmergency: data.isEmergency ?? (idx !== -1 ? prev[idx].isEmergency : true),
+          status: 'ACTIVE',
+          hasRerouted: idx !== -1 ? prev[idx].hasRerouted : false,
+          health: {
+            batteryLevel: data.batteryLevel,
+            signalType: data.signalType,
+            gpsAgeSec: 0,
+            isGpsStale: false,
+          },
+          lastUpdateAt: Date.now(),
+        };
+
+        if (idx !== -1) {
+          const next = [...prev];
+          next[idx] = { ...prev[idx], ...updated };
+          return next;
+        }
+        return [updated, ...prev];
+      });
+      setLastUpdated(new Date());
+    });
+
+    const unsubRoute = realtimeService.subscribe('ambulance:route_changed', (data: any) => {
+      if (!data || !data.tripId) return;
+      setAmbulances(prev => prev.map(a => {
+        if (a.tripId === data.tripId) {
+          return {
+            ...a,
+            hasRerouted: true,
+            rerouteReason: data.reason,
+            routeEtaMin: data.toEtaMin ?? a.routeEtaMin,
+          };
+        }
+        return a;
+      }));
+
+      setNotifications(prev => [
+        {
+          id: `reroute-${data.tripId}-${Date.now()}`,
+          msg: `⚠ ${data.ambulanceNumber || 'Ambulance'} rerouted: ${data.reason || 'Traffic congestion'}`,
+          at: Date.now(),
+        },
+        ...prev,
+      ].slice(0, 20));
+    });
+
+    const unsubArrival = realtimeService.subscribe('ambulance:destination_reached', (data: any) => {
+      if (!data || !data.tripId) return;
+      setAmbulances(prev => prev.map(a => {
+        if (a.tripId === data.tripId) {
+          return { ...a, status: 'ARRIVED' };
+        }
+        return a;
+      }));
+
+      setNotifications(prev => [
+        {
+          id: `arrived-${data.tripId}-${Date.now()}`,
+          msg: `DESTINATION REACHED! ${data.ambulanceNumber || 'Ambulance'} has reached ${data.hospitalName || 'hospital'}.`,
+          at: Date.now(),
+        },
+        ...prev,
+      ].slice(0, 20));
+    });
+
+    return () => {
+      unsubLocation();
+      unsubRoute();
+      unsubArrival();
+    };
+  }, []);
+
+  const filteredAmbulances = useMemo(() => {
+    return ambulances.filter(a => {
+      if (statusFilter === 'active') return a.status !== 'ARRIVED' && !a.health?.isGpsStale;
+      if (statusFilter === 'rerouted') return a.hasRerouted;
+      if (statusFilter === 'arrived') return a.status === 'ARRIVED';
+      if (statusFilter === 'disconnected') return a.health?.isGpsStale || (a.health?.gpsAgeSec && a.health.gpsAgeSec > 25);
+      return true;
+    });
+  }, [ambulances, statusFilter]);
+
+  const selectedAmbulance = useMemo(() => {
+    return ambulances.find(a => a.tripId === selectedTripId) || null;
+  }, [ambulances, selectedTripId]);
+
   const points = useMemo<[number, number][]>(() => {
-    const ambPoints = ambulances.flatMap((a) => {
+    const ambPoints = filteredAmbulances.flatMap((a) => {
       const pts: [number, number][] = [[a.latitude, a.longitude]];
       if (a.destinationLatitude && a.destinationLongitude) pts.push([a.destinationLatitude, a.destinationLongitude]);
       return pts;
@@ -306,6 +430,50 @@ export const TmcMap: React.FC = () => {
         </CardContent>
       </Card>
 
+      {/* Status Filter Toolbar */}
+      <div className="flex flex-wrap items-center gap-2">
+        <Button
+          size="sm"
+          variant={statusFilter === 'all' ? 'default' : 'outline'}
+          onClick={() => setStatusFilter('all')}
+          className="text-xs h-8"
+        >
+          All Ambulances ({ambulances.length})
+        </Button>
+        <Button
+          size="sm"
+          variant={statusFilter === 'active' ? 'default' : 'outline'}
+          onClick={() => setStatusFilter('active')}
+          className="text-xs h-8"
+        >
+          Active En Route ({ambulances.filter(a => a.status !== 'ARRIVED').length})
+        </Button>
+        <Button
+          size="sm"
+          variant={statusFilter === 'rerouted' ? 'default' : 'outline'}
+          onClick={() => setStatusFilter('rerouted')}
+          className="text-xs h-8"
+        >
+          Route Changed ({ambulances.filter(a => a.hasRerouted).length})
+        </Button>
+        <Button
+          size="sm"
+          variant={statusFilter === 'arrived' ? 'default' : 'outline'}
+          onClick={() => setStatusFilter('arrived')}
+          className="text-xs h-8"
+        >
+          Arrived ({ambulances.filter(a => a.status === 'ARRIVED').length})
+        </Button>
+        <Button
+          size="sm"
+          variant={statusFilter === 'disconnected' ? 'default' : 'outline'}
+          onClick={() => setStatusFilter('disconnected')}
+          className="text-xs h-8"
+        >
+          GPS Disconnected ({ambulances.filter(a => a.health?.isGpsStale).length})
+        </Button>
+      </div>
+
       <Card className="overflow-hidden">
         <div className="flex flex-wrap items-center gap-4 border-b px-4 py-3 text-xs">
           <span className="font-semibold">Traffic congestion</span>
@@ -321,7 +489,7 @@ export const TmcMap: React.FC = () => {
           <FitBounds points={points} />
           <CurrentLocationControl location={currentLocation} />
           {currentLocation && <Marker position={currentLocation} icon={currentLocationIcon}><Popup><div className="text-sm"><p className="font-semibold text-violet-700">Current device location</p><p className="font-mono text-xs">{currentLocation[0].toFixed(6)}, {currentLocation[1].toFixed(6)}</p></div></Popup></Marker>}
-          {ambulances.map((a) => {
+          {filteredAmbulances.map((a) => {
             const path = routePaths[a.tripId];
             return (
               <React.Fragment key={a.tripId}>
