@@ -1,3 +1,12 @@
+import os
+import logging
+from pathlib import Path
+from dotenv import load_dotenv
+
+# Ensure .env is loaded before importing application modules
+load_dotenv(Path(__file__).resolve().parents[1] / '.env')
+load_dotenv()
+
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from app.auth.auth_routes import router as auth_router, legacy_router as auth_legacy_router

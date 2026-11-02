@@ -9,64 +9,137 @@ from dotenv import load_dotenv
 
 logger = logging.getLogger(__name__)
 
-# Load the backend configuration regardless of the directory used to start uvicorn.
+# Load configuration from backend/.env
 load_dotenv(Path(__file__).resolve().parents[2] / ".env")
 
-SMTP_HOST = os.getenv("SMTP_HOST", "smtp.gmail.com")
+SMTP_HOST = os.getenv("SMTP_HOST", "smtp.gmail.com").strip()
 SMTP_PORT = int(os.getenv("SMTP_PORT", "587"))
-SMTP_USER = os.getenv("SMTP_USER", "")
-SMTP_PASSWORD = os.getenv("SMTP_PASSWORD", "")
-SMTP_FROM = os.getenv("SMTP_FROM", SMTP_USER)
+SMTP_USER = os.getenv("SMTP_USER", "").strip()
+# Remove any accidental spaces in app passwords (e.g. 'abcd efgh ijkl mnop')
+SMTP_PASSWORD = os.getenv("SMTP_PASSWORD", "").replace(" ", "").strip()
+SMTP_FROM = os.getenv("SMTP_FROM", "").strip() or SMTP_USER
 
 
 def _send_sync(to: str, name: str, username: str, password: str, role: str, ambulance_id: str = None) -> bool:
+    clean_user = (os.getenv("SMTP_USER") or SMTP_USER or "").strip()
+    clean_pwd = (os.getenv("SMTP_PASSWORD") or SMTP_PASSWORD or "").replace(" ", "").strip()
+    clean_host = (os.getenv("SMTP_HOST") or SMTP_HOST or "smtp.gmail.com").strip()
+    try:
+        clean_port = int(os.getenv("SMTP_PORT") or SMTP_PORT or 587)
+    except Exception:
+        clean_port = 587
+    clean_from = (os.getenv("SMTP_FROM") or SMTP_FROM or clean_user).strip() or clean_user
+
+    clean_target = (to or "").strip()
+
+    if not clean_target or "@" not in clean_target:
+        logger.warning("Invalid destination email address: %s", to)
+        return False
+
+    if not clean_user or not clean_pwd or clean_pwd.endswith("_here"):
+        logger.warning("SMTP credentials not configured. Skipping email to %s", clean_target)
+        return False
+
+    display_role = role.replace("-", " ").title()
+
     msg = MIMEMultipart("alternative")
-    msg["Subject"] = "Your Green Corridor Account Credentials"
-    msg["From"] = SMTP_FROM
-    msg["To"] = to
-    
-    if role == "driver":
-        body = f"""Hello {name},
+    msg["Subject"] = f"Green Corridor Credentials - {name} ({display_role})"
+    msg["From"] = f"Green Corridor System <{clean_from}>"
+    msg["To"] = clean_target
 
-Your Green Corridor driver account has been created.
+    extra_field = f"\n  Ambulance ID : {ambulance_id}" if ambulance_id else ""
 
-  Driver ID    : {username}
-  Ambulance ID : {ambulance_id or 'Not assigned'}
-  Password     : {password}
+    text_body = f"""Hello {name},
 
-Please log in to the driver portal using these credentials.
+Your Green Corridor account has been approved and activated.
 
-— Green Corridor System
+Access Details:
+------------------------------------------
+Portal URL : https://green-corridor-dip.vercel.app/login
+Role       : {display_role}
+Username   : {username}
+Password   : {password}{extra_field}
+------------------------------------------
+
+Please sign in and keep your credentials confidential.
+
+— Green Corridor Emergency Systems
+Every Second Matters. Every Life Counts.
 """
-    else:
-        body = f"""Hello {name},
 
-Your Green Corridor account has been created.
+    html_body = f"""<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <title>Green Corridor Credentials</title>
+</head>
+<body style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; background-color: #0b1120; margin: 0; padding: 24px; color: #e2e8f0;">
+  <div style="max-width: 580px; margin: 0 auto; background-color: #0f172a; border: 1px solid #1e293b; border-radius: 12px; overflow: hidden; box-shadow: 0 10px 25px rgba(0,0,0,0.5);">
+    <div style="background: linear-gradient(135deg, #065f46 0%, #1e3a8a 100%); padding: 28px 24px; text-align: center;">
+      <h1 style="color: #ffffff; margin: 0; font-size: 24px; font-weight: 800; letter-spacing: 2px;">GREEN CORRIDOR</h1>
+      <p style="color: #6ee7b7; font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 2px; margin: 6px 0 0 0;">Smart Ambulance Traffic Management System</p>
+    </div>
+    <div style="padding: 28px 24px;">
+      <p style="font-size: 16px; color: #f8fafc; margin-top: 0;">Hello <strong style="color: #38bdf8;">{name}</strong>,</p>
+      <p style="font-size: 14px; color: #94a3b8; line-height: 1.6;">Your credentials for the <strong>Green Corridor Emergency Response Network</strong> have been generated.</p>
+      
+      <div style="background-color: #1e293b; border: 1px solid #334155; border-radius: 8px; padding: 18px; margin: 20px 0; font-family: monospace; font-size: 14px;">
+        <p style="margin: 6px 0; color: #94a3b8;"><strong style="color: #cbd5e1;">Portal URL:</strong> <a href="https://green-corridor-dip.vercel.app/login" style="color: #38bdf8; text-decoration: none;">green-corridor-dip.vercel.app/login</a></p>
+        <p style="margin: 6px 0; color: #94a3b8;"><strong style="color: #cbd5e1;">Designated Role:</strong> <span style="color: #10b981; font-weight: bold;">{display_role}</span></p>
+        <p style="margin: 6px 0; color: #94a3b8;"><strong style="color: #cbd5e1;">Username:</strong> <span style="color: #ffffff; font-weight: bold; background: #0f172a; padding: 2px 8px; border-radius: 4px;">{username}</span></p>
+        <p style="margin: 6px 0; color: #94a3b8;"><strong style="color: #cbd5e1;">Temporary Password:</strong> <span style="color: #fbbf24; font-weight: bold; background: #0f172a; padding: 2px 8px; border-radius: 4px;">{password}</span></p>
+        {f'<p style="margin: 6px 0; color: #94a3b8;"><strong style="color: #cbd5e1;">Ambulance:</strong> <span style="color: #f87171; font-weight: bold;">{ambulance_id}</span></p>' if ambulance_id else ''}
+      </div>
 
-  Role     : {role}
-  Username : {username}
-  Password : {password}
+      <div style="text-align: center; margin: 24px 0;">
+        <a href="https://green-corridor-dip.vercel.app/login" style="display: inline-block; background-color: #2563eb; color: #ffffff; text-decoration: none; padding: 12px 28px; border-radius: 8px; font-weight: 700; font-size: 14px; box-shadow: 0 4px 12px rgba(37,99,235,0.4);">
+          Sign In to Portal &rarr;
+        </a>
+      </div>
 
-Please log in and keep your credentials secure.
-
-— Green Corridor System
+      <p style="font-size: 12px; color: #64748b; line-height: 1.5; margin-bottom: 0;">
+        Please change your password upon initial sign-in. Do not share your login credentials with unauthorized personnel.
+      </p>
+    </div>
+    <div style="background-color: #0b1120; border-top: 1px solid #1e293b; padding: 16px; text-align: center;">
+      <p style="font-size: 11px; color: #64748b; margin: 0;">
+        © 2026 Green Corridor Emergency Systems &bull; Every Second Matters. Every Life Counts.
+      </p>
+    </div>
+  </div>
+</body>
+</html>
 """
-    msg.attach(MIMEText(body, "plain"))
-    with smtplib.SMTP(SMTP_HOST, SMTP_PORT, timeout=20) as server:
-        server.ehlo()
-        server.starttls()
-        server.login(SMTP_USER, SMTP_PASSWORD)
-        server.sendmail(SMTP_FROM, to, msg.as_string())
-    return True
+
+    msg.attach(MIMEText(text_body, "plain"))
+    msg.attach(MIMEText(html_body, "html"))
+
+    try:
+        if clean_port == 465:
+            with smtplib.SMTP_SSL(clean_host, clean_port, timeout=20) as server:
+                server.login(clean_user, clean_pwd)
+                server.sendmail(clean_from, [clean_target], msg.as_string())
+        else:
+            with smtplib.SMTP(clean_host, clean_port, timeout=20) as server:
+                server.ehlo()
+                server.starttls()
+                server.login(clean_user, clean_pwd)
+                server.sendmail(clean_from, [clean_target], msg.as_string())
+        logger.info("Successfully delivered credentials email to %s", clean_target)
+        return True
+    except Exception as e:
+        logger.error("SMTP error sending email to %s: %s", clean_target, e)
+        return False
 
 
 async def send_credentials_email(to: str, name: str, username: str, password: str, role: str, ambulance_id: str = None) -> bool:
-    if not SMTP_USER or not SMTP_PASSWORD or SMTP_PASSWORD.endswith("_here"):
-        logger.error("Email not sent: configure SMTP_USER and a real SMTP App Password in backend/.env")
+    clean_user = (os.getenv("SMTP_USER") or SMTP_USER or "").strip()
+    clean_pwd = (os.getenv("SMTP_PASSWORD") or SMTP_PASSWORD or "").replace(" ", "").strip()
+    if not clean_user or not clean_pwd or clean_pwd.endswith("_here"):
+        logger.error("Email not sent: SMTP_USER or SMTP_PASSWORD is not configured.")
         return False
     try:
         result = await asyncio.to_thread(_send_sync, to, name, username, password, role, ambulance_id)
-        logger.info("Credentials email sent to %s", to)
         return result
     except Exception as e:
         logger.error("Failed to send credentials email to %s: %s", to, e)

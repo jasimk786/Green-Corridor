@@ -141,9 +141,26 @@ async def create_tmc(payload: TmcCreateSchema, request: Request):
     except pymongo.errors.DuplicateKeyError:
         raise HTTPException(status_code=409, detail="TMC email or username is already taken by another account")
 
-    recipient = (payload.sendTo or "").strip() or str(payload.email)
-    email_sent = await send_credentials_email(recipient, payload.name, payload.username, password, role)
-    return {"id": account_id, "username": payload.username, "role": role, "temporaryPassword": password, "emailSent": email_sent, "emailSentTo": recipient}
+    recipients = []
+    if payload.email:
+        recipients.append(str(payload.email).strip().lower())
+    if payload.sendTo and payload.sendTo.strip():
+        alt = payload.sendTo.strip().lower()
+        if alt not in recipients:
+            recipients.append(alt)
+
+    delivered_to = []
+    for r in recipients:
+        try:
+            ok = await send_credentials_email(r, payload.name, payload.username, password, role)
+            if ok:
+                delivered_to.append(r)
+        except Exception as e:
+            logger.error("Failed delivering credentials to %s: %s", r, e)
+
+    email_sent = len(delivered_to) > 0
+    sent_display = ", ".join(delivered_to) if delivered_to else ", ".join(recipients)
+    return {"id": account_id, "username": payload.username, "role": role, "temporaryPassword": password, "emailSent": email_sent, "emailSentTo": sent_display}
 
 
 @router.get("/api/admin/tmc-users")
@@ -297,12 +314,25 @@ async def create_medical_officer(payload: MedicalOfficerCreateSchema, request: R
         upsert=True
     )
 
-    recipient = str(payload.sendTo or email)
-    email_sent = False
-    try:
-        email_sent = await send_credentials_email(recipient, payload.name, username, password, "medical-officer")
-    except Exception:
-        pass
+    recipients = []
+    if email:
+        recipients.append(email)
+    if payload.sendTo and payload.sendTo.strip():
+        alt = payload.sendTo.strip().lower()
+        if alt not in recipients:
+            recipients.append(alt)
+
+    delivered_to = []
+    for r in recipients:
+        try:
+            ok = await send_credentials_email(r, payload.name, username, password, "medical-officer")
+            if ok:
+                delivered_to.append(r)
+        except Exception as e:
+            logger.error("Failed delivering medical officer credentials to %s: %s", r, e)
+
+    email_sent = len(delivered_to) > 0
+    sent_display = ", ".join(delivered_to) if delivered_to else ", ".join(recipients)
 
     return {
         "id": account_id,
@@ -314,7 +344,7 @@ async def create_medical_officer(payload: MedicalOfficerCreateSchema, request: R
         "hospitalName": resolved_hosp_name,
         "temporaryPassword": password,
         "emailSent": email_sent,
-        "emailSentTo": recipient,
+        "emailSentTo": sent_display,
         "status": "ACTIVE"
     }
 
@@ -362,6 +392,20 @@ async def reset_medical_officer_password(user_id: str, request: Request):
         {"$or": [{"_id": user["_id"]}, {"email": user.get("email")}, {"username": user.get("username")}]},
         {"$set": {"password_hash": hash_password(res["temporaryPassword"]), "updatedAt": datetime.utcnow()}}
     )
+    email_dest = user.get("email")
+    if email_dest:
+        try:
+            sent = await send_credentials_email(
+                to=email_dest,
+                name=user.get("name") or user.get("username") or "Medical Officer",
+                username=user.get("username") or res["username"],
+                password=res["temporaryPassword"],
+                role="medical-officer"
+            )
+            res["emailSent"] = sent
+            res["emailSentTo"] = email_dest
+        except Exception as e:
+            logger.error("Failed to email reset password to %s: %s", email_dest, e)
     return res
 
 

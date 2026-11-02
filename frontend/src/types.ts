@@ -83,9 +83,20 @@ export interface ApiResponse<T> {
 }
 
 export interface IssuedCredentials {
+  id?: string;
+  name?: string;
+  email?: string;
+  driverId?: string;
+  ambulanceId?: string;
+  hospitalId?: string;
+  hospitalName?: string;
   username: string;
-  password: string;
+  password?: string;
+  temporaryPassword?: string;
+  emailSent?: boolean;
+  emailSentTo?: string;
   message?: string;
+  status?: string;
 }
 
 export interface HospitalRegistration {
@@ -149,4 +160,4 @@ export interface ProblemStatementInput {
   difficulty?: string;
   tags?: string[];
   is_active?: boolean;
-}
+}

@@ -274,6 +274,18 @@ const AdminMedicalOfficers: React.FC = () => {
               </Button>
             </div>
 
+            {issuedCreds.emailSent ? (
+              <div className="mt-3 flex items-center gap-2 text-xs font-medium text-emerald-800 dark:text-emerald-300 bg-emerald-100/70 dark:bg-emerald-950/40 p-2.5 rounded-lg border border-emerald-300 dark:border-emerald-800">
+                <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
+                <span>Credentials email successfully dispatched to <strong>{issuedCreds.emailSentTo || issuedCreds.email}</strong>.</span>
+              </div>
+            ) : (
+              <div className="mt-3 flex items-center gap-2 text-xs font-medium text-amber-800 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/30 p-2.5 rounded-lg border border-amber-200 dark:border-amber-900/40">
+                <AlertCircle className="h-4 w-4 shrink-0 text-amber-600" />
+                <span>Email not dispatched. Please copy and deliver credentials manually.</span>
+              </div>
+            )}
+
             <div className="mt-4 grid grid-cols-1 sm:grid-cols-3 gap-3 bg-white dark:bg-slate-900 p-3 rounded-lg border border-green-200 dark:border-green-900 text-sm">
               <div>
                 <span className="text-xs text-muted-foreground block">Username</span>

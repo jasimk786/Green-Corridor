@@ -118,12 +118,19 @@ export interface AuthResponse {
 
 export interface IssuedCredentials {
   id?: string;
+  name?: string;
+  email?: string;
   driverId?: string;
   ambulanceId?: string;
   hospitalId?: string;
+  hospitalName?: string;
   username: string;
-  role: string;
-  temporaryPassword: string;
+  role?: string;
+  temporaryPassword?: string;
+  emailSent?: boolean;
+  emailSentTo?: string;
+  message?: string;
+  status?: string;
 }
 
 export interface TmcUser {

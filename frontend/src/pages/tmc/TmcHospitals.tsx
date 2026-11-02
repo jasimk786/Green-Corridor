@@ -1,6 +1,6 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import React, { useEffect, useState } from 'react';
-import { Building2, CheckCircle, Copy, Eye, EyeOff, KeyRound, Mail, RefreshCw, Sparkles, Stethoscope, UserPlus, XCircle } from 'lucide-react';
+import { AlertCircle, Building2, CheckCircle, CheckCircle2, Copy, Eye, EyeOff, KeyRound, Mail, RefreshCw, Sparkles, Stethoscope, UserPlus, XCircle } from 'lucide-react';
 import { onboardingApi } from '@/services/api';
 import { HospitalRegistration, IssuedCredentials, TmcUser } from '@/types';
 import { Button } from '@/components/ui/button';
@@ -134,10 +134,17 @@ const TmcHospitals: React.FC = () => {
 
       const creds = await onboardingApi.createMedicalOfficer(payload);
       setCredentials(creds);
-      toast({
-        title: 'Medical Officer Created',
-        description: `Credentials generated for ${creds.name || creds.username}.`,
-      });
+      if (creds.emailSent) {
+        toast({
+          title: 'Medical Officer Created & Emailed',
+          description: `Login credentials dispatched to ${creds.emailSentTo || creds.email || creds.username}.`,
+        });
+      } else {
+        toast({
+          title: 'Medical Officer Created',
+          description: `Credentials generated for ${creds.username}. Please copy them below.`,
+        });
+      }
 
       const updatedOfficers = await onboardingApi.getMedicalOfficers();
       setMedicalOfficers(updatedOfficers);
@@ -439,7 +446,7 @@ const TmcHospitals: React.FC = () => {
 
       {/* Generated Credentials Modal/Card */}
       {credentials && (
-        <Card className="border-emerald-500/50 bg-emerald-50/20 dark:bg-emerald-950/20 shadow-md">
+        <Card className="border-emerald-500/50 bg-emerald-50/20 dark:bg-emerald-950/20 shadow-md animate-in fade-in duration-300">
           <CardHeader className="pb-3">
             <CardTitle className="flex items-center gap-2 text-emerald-700 dark:text-emerald-400 text-lg">
               <KeyRound className="h-5 w-5" /> Credentials Generated Successfully
@@ -449,6 +456,17 @@ const TmcHospitals: React.FC = () => {
             </CardDescription>
           </CardHeader>
           <CardContent className="space-y-3">
+            {credentials.emailSent ? (
+              <div className="flex items-center gap-2 text-xs font-medium text-emerald-700 dark:text-emerald-400 bg-emerald-100/60 dark:bg-emerald-900/40 p-2.5 rounded-lg border border-emerald-300 dark:border-emerald-800">
+                <CheckCircle2 className="h-4 w-4 shrink-0" />
+                <span>Credentials email successfully sent to <strong>{credentials.emailSentTo || credentials.email}</strong>.</span>
+              </div>
+            ) : (
+              <div className="flex items-center gap-2 text-xs font-medium text-amber-800 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/30 p-2.5 rounded-lg border border-amber-200 dark:border-amber-900/40">
+                <AlertCircle className="h-4 w-4 shrink-0 text-amber-600" />
+                <span>Email not dispatched. Please copy and deliver these credentials manually.</span>
+              </div>
+            )}
             <div className="rounded-lg bg-slate-900 text-slate-100 p-4 font-mono text-sm space-y-1">
               <p><span className="text-slate-400">Username:</span> <span className="text-emerald-400 font-bold">{credentials.username}</span></p>
               <p><span className="text-slate-400">Password:</span> <span className="text-amber-300 font-bold">{credentials.temporaryPassword}</span></p>
