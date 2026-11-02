@@ -214,8 +214,8 @@ export const onboardingApi = {
 };
 
 export const mapApi = {
-  getNearbyHospitals: async (latitude: number, longitude: number): Promise<Hospital[]> => {
-    const response = await api.get<Hospital[]>('/map/nearby-hospitals', { params: { latitude, longitude } });
+  getNearbyHospitals: async (latitude: number, longitude: number, options?: { radiusKm?: number; search?: string; limit?: number }): Promise<any[]> => {
+    const response = await api.get<any[]>('/map/nearby-hospitals', { params: { latitude, longitude, ...options } });
     return response.data;
   },
 

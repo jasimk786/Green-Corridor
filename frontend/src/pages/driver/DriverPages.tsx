@@ -88,14 +88,22 @@ async function fetchHospitalsNear(lat: number, lng: number): Promise<NearbyHosp[
         const hLng = Number(h.longitude);
         if (Number.isFinite(hLat) && Number.isFinite(hLng) && !(hLat === 0 && hLng === 0)) {
           const id = String(h.id || h._id || h.name);
+          const straightDist = typeof h.distance === 'number' ? h.distance : haversineKm(lat, lng, hLat, hLng);
           allHospitals.set(id, {
             id,
             name: h.name || 'Hospital',
             address: h.address || 'Registered Trauma Care Center',
             latitude: hLat,
             longitude: hLng,
-            distance: typeof h.distance === 'number' ? h.distance : haversineKm(lat, lng, hLat, hLng),
+            distance: straightDist,
+            straightLineDistanceKm: straightDist,
+            roadDistanceKm: typeof h.roadDistanceKm === 'number' ? h.roadDistanceKm : Math.round(straightDist * 1.25 * 10) / 10,
+            roadDurationMin: typeof h.estimatedDurationMin === 'number' ? h.estimatedDurationMin : Math.max(1, Math.round((straightDist * 1.25 / 35.0) * 60.0)),
             isVerified: Boolean(h.isVerified !== false),
+            phone: h.phone || '+91 821 242 0151',
+            type: h.type || 'Super-Specialty Hospital',
+            traumaLevel: h.traumaLevel || 'Level 1 Trauma Bay',
+            source: (h.source as any) || 'REGISTERED',
           });
         }
       });
@@ -237,14 +245,18 @@ const FitNearbyHospitals: React.FC<{ pos: [number, number] | null; hospitals: Ne
   useEffect(() => {
     if (!pos) return;
 
-    // Filter valid hospitals near driver (non-zero coordinates, within 20km)
+    // Enforce strict Indian regional bounds to prevent Leaflet zooming out to 0,0 (Null Island/Africa)
+    const isIndianCoord = (lat: number, lng: number) =>
+      Number.isFinite(lat) && Number.isFinite(lng) && lat > 8 && lat < 38 && lng > 68 && lng < 98;
+
+    if (!isIndianCoord(pos[0], pos[1])) {
+      map.setView([12.2958, 76.6394], 14, { animate: true });
+      return;
+    }
+
     const validNearbyHospitals = hospitals.filter(
       (h) =>
-        Number.isFinite(h.latitude) &&
-        Number.isFinite(h.longitude) &&
-        !(h.latitude === 0 && h.longitude === 0) &&
-        Math.abs(h.latitude) <= 90 &&
-        Math.abs(h.longitude) <= 180 &&
+        isIndianCoord(h.latitude, h.longitude) &&
         (h.distance === undefined || h.distance <= 20)
     );
 
@@ -267,6 +279,9 @@ export const DriverHospitals: React.FC = () => {
   const [pos, setPos] = useState<[number, number] | null>(null);
   const [hospitals, setHospitals] = useState<NearbyHosp[]>([]);
   const [searchQuery, setSearchQuery] = useState('');
+  const [searchRadiusKm, setSearchRadiusKm] = useState<number | 'all'>('all');
+  const [sortMode, setSortMode] = useState<'road' | 'straight' | 'name'>('road');
+  const [visibleCount, setVisibleCount] = useState<number>(15);
   const [junctions, setJunctions] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [selected, setSelected] = useState<NearbyHosp | null>(null);
@@ -362,11 +377,28 @@ export const DriverHospitals: React.FC = () => {
     };
   }, [pos, selected]);
 
-  const filteredHospitals = hospitals.filter((h) => {
-    if (!searchQuery.trim()) return true;
-    const q = searchQuery.toLowerCase();
-    return h.name.toLowerCase().includes(q) || h.address.toLowerCase().includes(q);
-  });
+  const filteredHospitals = React.useMemo(() => {
+    let list = [...hospitals];
+    if (searchQuery.trim()) {
+      const q = searchQuery.toLowerCase();
+      list = list.filter((h) => h.name.toLowerCase().includes(q) || h.address.toLowerCase().includes(q));
+    }
+    if (searchRadiusKm !== 'all') {
+      list = list.filter((h) => h.distance <= searchRadiusKm);
+    }
+    if (sortMode === 'straight') {
+      list.sort((a, b) => a.distance - b.distance);
+    } else if (sortMode === 'name') {
+      list.sort((a, b) => a.name.localeCompare(b.name));
+    } else {
+      list.sort((a, b) => {
+        const rA = a.roadDistanceKm ?? (a.distance * 1.25);
+        const rB = b.roadDistanceKm ?? (b.distance * 1.25);
+        return rA - rB;
+      });
+    }
+    return list;
+  }, [hospitals, searchQuery, searchRadiusKm, sortMode]);
 
   if (loading)
     return (
@@ -400,25 +432,63 @@ export const DriverHospitals: React.FC = () => {
       <div className="grid gap-4 lg:grid-cols-2">
         {/* Hospital list with Search Filter */}
         <div className="space-y-3 flex flex-col max-h-[75vh]">
-          <div className="relative">
-            <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
-            <input
-              type="text"
-              placeholder="Search hospitals by name or address..."
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 pl-9 pr-4 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 shadow-sm"
-            />
+          <div className="space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1 overflow-x-auto py-0.5 no-scrollbar">
+                {(['all', 5, 10, 20, 50] as const).map((r) => (
+                  <button
+                    key={String(r)}
+                    type="button"
+                    onClick={() => {
+                      setSearchRadiusKm(r);
+                      setVisibleCount(15);
+                    }}
+                    className={`px-2 py-0.5 rounded text-xs font-bold transition-all shrink-0 ${
+                      searchRadiusKm === r
+                        ? 'bg-blue-600 text-white shadow-xs'
+                        : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 hover:bg-slate-200 dark:hover:bg-slate-700'
+                    }`}
+                  >
+                    {r === 'all' ? `All (${hospitals.length})` : `${r} km`}
+                  </button>
+                ))}
+              </div>
+
+              <select
+                value={sortMode}
+                onChange={(e) => setSortMode(e.target.value as any)}
+                className="h-7 text-xs font-bold bg-slate-100 dark:bg-slate-800 border-none rounded px-2 text-slate-700 dark:text-slate-300 shrink-0 cursor-pointer"
+              >
+                <option value="road">Nearest Road</option>
+                <option value="straight">Straight-line</option>
+                <option value="name">Name (A-Z)</option>
+              </select>
+            </div>
+
+            <div className="relative">
+              <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
+              <input
+                type="text"
+                placeholder="Search hospitals by name or address..."
+                value={searchQuery}
+                onChange={(e) => {
+                  setSearchQuery(e.target.value);
+                  setVisibleCount(15);
+                }}
+                className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 pl-9 pr-4 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 shadow-sm"
+              />
+            </div>
           </div>
 
           <div className="space-y-2 overflow-y-auto pr-1 flex-1 rounded-lg">
             {filteredHospitals.length === 0 ? (
               <div className="py-12 text-center text-sm text-muted-foreground border rounded-lg bg-slate-50 dark:bg-slate-900/30">
                 <Building2 className="h-8 w-8 text-slate-400 mx-auto mb-2" />
-                No hospitals match your search.
+                No hospitals found in this radius or search query.
               </div>
             ) : (
-              filteredHospitals.map((h, idx) => {
+              <>
+                {filteredHospitals.slice(0, visibleCount).map((h, idx) => {
                 const isSelected = selected?.id === h.id;
                 return (
                   <div
@@ -449,6 +519,19 @@ export const DriverHospitals: React.FC = () => {
                           )}
                         </div>
                         <p className="text-xs text-muted-foreground truncate mt-0.5">{h.address}</p>
+                        <div className="flex items-center gap-2 flex-wrap mt-1">
+                          <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[11px] font-bold bg-blue-100 text-blue-800 dark:bg-blue-950 dark:text-blue-300">
+                            Road: {isSelected && route ? `${route.km.toFixed(1)} km (~${Math.round(route.min)} mins)` : `${(h.roadDistanceKm || (h.distance * 1.25)).toFixed(1)} km (~${h.roadDurationMin || Math.max(1, Math.round(h.distance * 1.25 / 35 * 60))} mins)`}
+                          </span>
+                          <span className="text-[10px] text-slate-500 font-medium">
+                            Air: {h.distance.toFixed(1)} km
+                          </span>
+                          {h.type && (
+                            <span className="text-[10px] text-slate-500 border border-slate-200 dark:border-slate-800 px-1 rounded">
+                              {h.type}
+                            </span>
+                          )}
+                        </div>
                         {isSelected && routeLoading && (
                           <p className="text-xs text-blue-600 font-medium mt-1 flex items-center gap-1">
                             <Loader2 className="h-3 w-3 animate-spin" /> Calculating road route...
@@ -461,15 +544,41 @@ export const DriverHospitals: React.FC = () => {
                         )}
                       </div>
                     </div>
-                    <div className="text-right pl-3 shrink-0">
-                      <span className="text-sm font-bold text-blue-600 dark:text-blue-400 block">{h.distance.toFixed(2)} km</span>
-                      <span className={`text-[10px] font-semibold ${isSelected ? 'text-blue-600' : 'text-slate-400'}`}>
+                    <div className="text-right pl-3 shrink-0 self-center">
+                      <span className={`text-xs font-bold px-2 py-1 rounded-lg block ${
+                        isSelected 
+                          ? 'bg-blue-600 text-white' 
+                          : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300'
+                      }`}>
                         {isSelected ? 'Selected' : 'Select'}
                       </span>
                     </div>
                   </div>
                 );
-              })
+              })}
+                {filteredHospitals.length > visibleCount && (
+                  <div className="pt-2 flex items-center justify-between gap-2">
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      className="w-full text-xs font-semibold h-8"
+                      onClick={() => setVisibleCount((prev) => prev + 15)}
+                    >
+                      Load More (+15) — Showing {visibleCount} of {filteredHospitals.length}
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      className="text-xs h-8 shrink-0 text-blue-600 font-bold"
+                      onClick={() => setVisibleCount(filteredHospitals.length)}
+                    >
+                      Show All ({filteredHospitals.length})
+                    </Button>
+                  </div>
+                )}
+              </>
             )}
           </div>
         </div>
@@ -521,7 +630,8 @@ export const DriverHospitals: React.FC = () => {
                   {Object.entries(j.approaches ?? {}).map(([dir, appr]: [string, any]) => {
                     const lat = Number(appr.latitude);
                     const lng = Number(appr.longitude);
-                    if (!Number.isFinite(lat) || !Number.isFinite(lng) || (lat === 0 && lng === 0) || Math.abs(lat) > 90 || Math.abs(lng) > 180) {
+                    // Guard strictly against invalid or Null Island coordinates (lat:0, lng:0)
+                    if (!Number.isFinite(lat) || !Number.isFinite(lng) || lat < 8 || lat > 38 || lng < 68 || lng > 98) {
                       return null;
                     }
                     if (pos && haversineKm(pos[0], pos[1], lat, lng) > 25) {

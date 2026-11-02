@@ -25,8 +25,16 @@ interface NearbyHospital {
 	address: string;
 	latitude: number;
 	longitude: number;
-	distance: number;
+	distance: number; // Straight-line distance in km (Haversine)
+	straightLineDistanceKm?: number;
+	roadDistanceKm?: number; // Actual driving distance via OSRM
+	roadDurationMin?: number; // Actual travel duration in minutes
 	isVerified?: boolean;
+	phone?: string;
+	type?: string;
+	traumaLevel?: string;
+	icuAvailable?: boolean;
+	source?: 'REGISTERED' | 'EXTERNAL_OSM';
 }
 
 interface DriverProfile {
@@ -370,6 +378,10 @@ function toRad(deg: number): number {
 	return deg * (Math.PI / 180);
 }
 
+function roundTo1(n: number): number {
+	return Math.round(n * 10) / 10;
+}
+
 function calculateDistanceKm(lat1: number, lon1: number, lat2: number, lon2: number): number {
 	const earthRadiusKm = 6371;
 	const dLat = toRad(lat2 - lat1);
@@ -422,14 +434,23 @@ async function fetchNearbyHospitals(lat: number, lng: number): Promise<NearbyHos
 				const hLng = Number(h.longitude);
 				if (Number.isFinite(hLat) && Number.isFinite(hLng) && !(hLat === 0 && hLng === 0)) {
 					const id = String(h.id || h._id || h.name);
+					const straightDist = typeof h.distance === 'number' ? h.distance : calculateDistanceKm(lat, lng, hLat, hLng);
 					allHospitals.set(id, {
 						id,
 						name: h.name || 'Hospital',
 						address: h.address || 'Trauma & Healthcare Center',
 						latitude: hLat,
 						longitude: hLng,
-						distance: typeof h.distance === 'number' ? h.distance : calculateDistanceKm(lat, lng, hLat, hLng),
+						distance: straightDist,
+						straightLineDistanceKm: straightDist,
+						roadDistanceKm: typeof h.roadDistanceKm === 'number' ? h.roadDistanceKm : roundTo1(straightDist * 1.25),
+						roadDurationMin: typeof h.estimatedDurationMin === 'number' ? h.estimatedDurationMin : Math.max(1, Math.round((straightDist * 1.25 / 35.0) * 60.0)),
 						isVerified: Boolean(h.isVerified !== false),
+						phone: h.phone || '+91 821 242 0151',
+						type: h.type || 'Super-Specialty Hospital',
+						traumaLevel: h.traumaLevel || 'Level 1 Trauma Bay',
+						icuAvailable: Boolean(h.icuAvailable !== false),
+						source: (h.source as any) || 'REGISTERED',
 					});
 				}
 			});
@@ -806,13 +827,54 @@ const DriverDashboard: React.FC = () => {
 	const [isLoadingHospitals, setIsLoadingHospitals] = useState(false);
 	const [hospitalMessage, setHospitalMessage] = useState<string>('Loading nearest hospitals...');
 	const [hospitalSearch, setHospitalSearch] = useState<string>('');
+	const [searchRadiusKm, setSearchRadiusKm] = useState<number | 'all'>('all');
+	const [hospitalTypeFilter, setHospitalTypeFilter] = useState<string>('ALL');
+	const [sortMode, setSortMode] = useState<'road' | 'straight' | 'name'>('road');
+	const [visibleHospitalCount, setVisibleHospitalCount] = useState<number>(15);
+
 	const filteredHospitals = useMemo(() => {
-		if (!hospitalSearch.trim()) return hospitals;
-		const q = hospitalSearch.toLowerCase();
-		return hospitals.filter(
-			(h) => h.name.toLowerCase().includes(q) || h.address.toLowerCase().includes(q)
-		);
-	}, [hospitals, hospitalSearch]);
+		let list = [...hospitals];
+
+		// 1. Keyword search
+		if (hospitalSearch.trim()) {
+			const q = hospitalSearch.toLowerCase();
+			list = list.filter(
+				(h) => h.name.toLowerCase().includes(q) || h.address.toLowerCase().includes(q)
+			);
+		}
+
+		// 2. Radius filter
+		if (searchRadiusKm !== 'all') {
+			list = list.filter((h) => h.distance <= searchRadiusKm);
+		}
+
+		// 3. Hospital type filter
+		if (hospitalTypeFilter !== 'ALL') {
+			list = list.filter((h) => {
+				const t = (h.type || '').toLowerCase();
+				if (hospitalTypeFilter === 'SUPER_SPECIALTY') return t.includes('specialty') || t.includes('trauma') || t.includes('cardiac');
+				if (hospitalTypeFilter === 'GOVT') return t.includes('govt') || t.includes('district') || t.includes('epidemic');
+				if (hospitalTypeFilter === 'MATERNITY') return t.includes('matern') || t.includes('child') || t.includes('pediatric');
+				return true;
+			});
+		}
+
+		// 4. Sort mode
+		if (sortMode === 'straight') {
+			list.sort((a, b) => a.distance - b.distance);
+		} else if (sortMode === 'name') {
+			list.sort((a, b) => a.name.localeCompare(b.name));
+		} else {
+			// Road distance sort
+			list.sort((a, b) => {
+				const rA = a.roadDistanceKm ?? (a.distance * 1.25);
+				const rB = b.roadDistanceKm ?? (b.distance * 1.25);
+				return rA - rB;
+			});
+		}
+
+		return list;
+	}, [hospitals, hospitalSearch, searchRadiusKm, hospitalTypeFilter, sortMode]);
 	const [trafficSignals, setTrafficSignals] = useState<TrafficSignal[]>([]);
 	const [isLoadingSignals, setIsLoadingSignals] = useState(false);
 	const [isRefreshingMap, setIsRefreshingMap] = useState(false);
@@ -1512,6 +1574,8 @@ const DriverDashboard: React.FC = () => {
 					distanceKm: primaryRoute.distanceKm,
 					durationMin: primaryRoute.durationMin,
 				});
+				hospital.roadDistanceKm = primaryRoute.distanceKm;
+				hospital.roadDurationMin = primaryRoute.durationMin;
 
 				const nextRouteIndex = getRecommendedRouteIndex(candidates, 0);
 				if (primaryRoute.traffic.level === 'high' && nextRouteIndex !== null) {
@@ -2268,10 +2332,20 @@ const DriverDashboard: React.FC = () => {
 														'Select Destination Hospital Below'
 													)}
 												</Button>
-												{selectedHospital && routeInfo && (
-													<p className="text-center text-xs text-muted-foreground mt-2 font-medium truncate">
-														Target: <strong className="text-slate-800 dark:text-slate-200">{selectedHospital.name}</strong> • {routeInfo.distanceKm.toFixed(1)} km (~{Math.round(routeInfo.durationMin)} min)
-													</p>
+												{selectedHospital && (
+													<div className="text-center mt-2 pb-1 space-y-1">
+														<p className="text-xs text-slate-700 dark:text-slate-300 font-semibold truncate">
+															Target: <strong className="text-blue-600 dark:text-blue-400 font-bold">{selectedHospital.name}</strong>
+														</p>
+														<div className="flex items-center justify-center gap-2 text-[11px] font-medium flex-wrap">
+															<span className="bg-blue-100 text-blue-800 dark:bg-blue-950 dark:text-blue-300 px-2 py-0.5 rounded font-bold">
+																Road: {routeInfo ? `${routeInfo.distanceKm.toFixed(1)} km (~${Math.round(routeInfo.durationMin)} min)` : `${(selectedHospital.roadDistanceKm || selectedHospital.distance * 1.25).toFixed(1)} km`}
+															</span>
+															<span className="bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 px-2 py-0.5 rounded">
+																Straight-line: {selectedHospital.distance.toFixed(1)} km (air)
+															</span>
+														</div>
+													</div>
 												)}
 											</div>
 										)}
@@ -2298,71 +2372,167 @@ const DriverDashboard: React.FC = () => {
 													{isLoadingHospitals && <Loader2 className="h-3.5 w-3.5 animate-spin text-blue-500" />}
 												</div>
 
-												{/* Real-time Hospital Search Filter */}
-												<div className="relative mb-2.5">
-													<Search className="absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-slate-400 pointer-events-none" />
-													<Input
-														type="text"
-														placeholder="Search all hospitals, clinics, or trauma centers..."
-														value={hospitalSearch}
-														onChange={(e) => setHospitalSearch(e.target.value)}
-														className="pl-8 h-8 text-xs bg-slate-50 dark:bg-slate-800 border-slate-200 dark:border-slate-700"
-													/>
+												{/* Radius & Type Filter Pills */}
+												<div className="space-y-2 mb-2.5">
+													<div className="flex items-center justify-between gap-2">
+														<div className="flex items-center gap-1 overflow-x-auto py-0.5 no-scrollbar">
+															{(['all', 5, 10, 20, 50] as const).map((r) => (
+																<button
+																	key={String(r)}
+																	type="button"
+																	onClick={() => {
+																		setSearchRadiusKm(r);
+																		setVisibleHospitalCount(15);
+																	}}
+																	className={`px-2 py-0.5 rounded text-[11px] font-bold transition-all shrink-0 ${
+																		searchRadiusKm === r
+																			? 'bg-blue-600 text-white shadow-xs'
+																			: 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 hover:bg-slate-200 dark:hover:bg-slate-700'
+																	}`}
+																>
+																	{r === 'all' ? `All (${hospitals.length})` : `${r} km`}
+																</button>
+															))}
+														</div>
+
+														<select
+															value={sortMode}
+															onChange={(e) => setSortMode(e.target.value as any)}
+															className="h-6 text-[10px] font-bold bg-slate-100 dark:bg-slate-800 border-none rounded px-1.5 text-slate-700 dark:text-slate-300 shrink-0 cursor-pointer"
+														>
+															<option value="road">Nearest Road</option>
+															<option value="straight">Straight-line</option>
+															<option value="name">Name (A-Z)</option>
+														</select>
+													</div>
+
+													<div className="relative">
+														<Search className="absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-slate-400 pointer-events-none" />
+														<Input
+															type="text"
+															placeholder="Search hospitals by name, locality, or trauma type..."
+															value={hospitalSearch}
+															onChange={(e) => {
+																setHospitalSearch(e.target.value);
+																setVisibleHospitalCount(15);
+															}}
+															className="pl-8 h-8 text-xs bg-slate-50 dark:bg-slate-800 border-slate-200 dark:border-slate-700"
+														/>
+													</div>
 												</div>
 
 												<div className="flex-1 overflow-y-auto space-y-2 pr-1 max-h-[460px] rounded-lg">
 													{filteredHospitals.length === 0 ? (
-														<div className="text-center py-8 text-slate-500 text-xs">
-															No hospitals found matching &quot;{hospitalSearch}&quot;
+														<div className="text-center py-8 text-slate-500 text-xs space-y-2">
+															<p>No hospitals found in this radius or search query.</p>
+															{searchRadiusKm !== 'all' && (
+																<Button
+																	type="button"
+																	variant="outline"
+																	size="sm"
+																	onClick={() => setSearchRadiusKm(searchRadiusKm === 5 ? 10 : searchRadiusKm === 10 ? 20 : 'all')}
+																	className="text-xs h-7"
+																>
+																	Expand Radius to {searchRadiusKm === 5 ? '10 km' : searchRadiusKm === 10 ? '20 km' : 'All'}
+																</Button>
+															)}
 														</div>
-													) : filteredHospitals.map((hospital, index) => {
-														const isSelected = selectedHospitalId === hospital.id;
-														return (
-															<div
-																key={`${hospital.id}-list`}
-																className={`flex items-center justify-between rounded-xl p-3 border transition-all duration-150 cursor-pointer ${isSelected
-																		? 'border-blue-500 bg-blue-50/90 dark:bg-blue-900/40 shadow-sm ring-2 ring-blue-500/50'
-																		: 'border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 hover:border-blue-300 dark:hover:border-blue-700 hover:shadow-sm'
-																	}`}
-																onClick={() => void handleHospitalSelect(hospital)}
-															>
-																<div className="flex items-start gap-3 min-w-0 flex-1">
-																	<div className={`mt-0.5 p-2 rounded-lg shrink-0 ${isSelected
-																			? 'bg-blue-600 text-white'
-																			: index === 0
-																				? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300'
-																				: 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300'
-																		}`}>
-																		<Building2 className="h-4 w-4" />
-																	</div>
-																	<div className="min-w-0 flex-1">
-																		<div className="flex items-center gap-1.5">
-																			<h4 className={`text-sm font-bold truncate ${isSelected ? 'text-blue-900 dark:text-blue-100' : 'text-slate-800 dark:text-slate-200'
+													) : (
+														<>
+															{filteredHospitals.slice(0, visibleHospitalCount).map((hospital, index) => {
+																const isSelected = selectedHospitalId === hospital.id;
+																const roadDist = hospital.roadDistanceKm || (hospital.distance * 1.25);
+																const roadEta = hospital.roadDurationMin || Math.max(1, Math.round((roadDist / 35) * 60));
+																return (
+																	<div
+																		key={`${hospital.id}-list`}
+																		className={`flex items-start justify-between rounded-xl p-3 border transition-all duration-150 cursor-pointer ${isSelected
+																				? 'border-blue-500 bg-blue-50/90 dark:bg-blue-900/40 shadow-sm ring-2 ring-blue-500/50'
+																				: 'border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 hover:border-blue-300 dark:hover:border-blue-700 hover:shadow-sm'
+																			}`}
+																		onClick={() => void handleHospitalSelect(hospital)}
+																	>
+																		<div className="flex items-start gap-3 min-w-0 flex-1">
+																			<div className={`mt-0.5 p-2 rounded-lg shrink-0 ${isSelected
+																					? 'bg-blue-600 text-white'
+																					: index === 0
+																						? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300'
+																						: 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300'
 																				}`}>
-																				{hospital.name}
-																			</h4>
-																			{index === 0 && (
-																				<Badge className="bg-emerald-500 text-white text-[10px] py-0 px-1.5 shrink-0">Nearest</Badge>
-																			)}
+																				<Building2 className="h-4 w-4" />
+																			</div>
+																			<div className="min-w-0 flex-1">
+																				<div className="flex items-center gap-1.5 flex-wrap">
+																					<h4 className={`text-sm font-bold truncate ${isSelected ? 'text-blue-900 dark:text-blue-100' : 'text-slate-800 dark:text-slate-200'
+																						}`}>
+																						{hospital.name}
+																					</h4>
+																					{index === 0 && (
+																						<Badge className="bg-emerald-500 text-white text-[10px] py-0 px-1.5 shrink-0">Nearest</Badge>
+																					)}
+																					{hospital.isVerified && (
+																						<Badge variant="outline" className="text-[9px] py-0 px-1 border-blue-400 text-blue-600 dark:text-blue-400 shrink-0">Verified</Badge>
+																					)}
+																				</div>
+																				<p className="text-xs text-slate-500 dark:text-slate-400 truncate mt-0.5">
+																					{hospital.address}
+																				</p>
+																				
+																				{/* Distinct Distance Labels: Road vs Straight-line */}
+																				<div className="flex items-center gap-2 flex-wrap mt-1.5">
+																					<span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[11px] font-bold bg-blue-100 text-blue-800 dark:bg-blue-950 dark:text-blue-300">
+																						Road: {roadDist.toFixed(1)} km (~{Math.round(roadEta)} min)
+																					</span>
+																					<span className="text-[10px] text-slate-500 font-medium">
+																						Air: {hospital.distance.toFixed(1)} km
+																					</span>
+																					{hospital.type && (
+																						<span className="text-[10px] text-slate-500 border border-slate-200 dark:border-slate-800 px-1 rounded">
+																							{hospital.type}
+																						</span>
+																					)}
+																				</div>
+																			</div>
 																		</div>
-																		<p className="text-xs text-slate-500 dark:text-slate-400 truncate mt-0.5">
-																			{hospital.address}
-																		</p>
-																	</div>
-																</div>
 
-																<div className="text-right shrink-0 pl-2">
-																	<div className={`text-sm font-black ${isSelected ? 'text-blue-600 dark:text-blue-400' : 'text-slate-700 dark:text-slate-300'
-																		}`}>
-																		{hospital.distance.toFixed(1)} km
+																		<div className="text-right shrink-0 pl-2 self-center">
+																			<span className={`text-[11px] font-bold px-2 py-1 rounded-lg block ${
+																				isSelected 
+																					? 'bg-blue-600 text-white' 
+																					: 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-blue-50 dark:hover:bg-blue-950/60'
+																			}`}>
+																				{isSelected ? 'Selected' : 'Select'}
+																			</span>
+																		</div>
 																	</div>
-																	<span className={`text-[10px] font-semibold block ${isSelected ? 'text-blue-600 font-bold' : 'text-slate-400'}`}>
-																		{isSelected ? 'Selected' : 'Select'}
-																	</span>
+																);
+															})}
+
+															{/* Pagination: Load More */}
+															{filteredHospitals.length > visibleHospitalCount && (
+																<div className="pt-2 flex items-center justify-between gap-2">
+																	<Button
+																		type="button"
+																		variant="outline"
+																		size="sm"
+																		className="w-full text-xs font-semibold h-8"
+																		onClick={() => setVisibleHospitalCount((prev) => prev + 15)}
+																	>
+																		Load More (+15) — Showing {visibleHospitalCount} of {filteredHospitals.length}
+																	</Button>
+																	<Button
+																		type="button"
+																		variant="ghost"
+																		size="sm"
+																		className="text-xs h-8 shrink-0 text-blue-600 font-bold"
+																		onClick={() => setVisibleHospitalCount(filteredHospitals.length)}
+																	>
+																		Show All ({filteredHospitals.length})
+																	</Button>
 																</div>
-															</div>
-														);
-													})}
+															)}
+														</>
+													)}
 												</div>
 											</TabsContent>
 

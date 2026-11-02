@@ -85,3 +85,4 @@ async def test_route_deviation_detection_triggers():
         assert result["severity"] in {"MEDIUM", "HIGH"}
         mock_db.ambulance_violations.insert_one.assert_called_once()
         mock_broadcast.assert_called_once()
+
