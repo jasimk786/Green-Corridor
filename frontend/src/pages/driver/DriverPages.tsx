@@ -208,29 +208,33 @@ const FitRoute: React.FC<{ coords: [number, number][] }> = ({ coords }) => {
   return null;
 };
 
-const FitAllPoints: React.FC<{ pos: [number, number] | null, junctions: any[] }> = ({ pos, junctions }) => {
+const FitNearbyHospitals: React.FC<{ pos: [number, number] | null; hospitals: NearbyHosp[] }> = ({ pos, hospitals }) => {
   const map = useMap();
   useEffect(() => {
-    if (junctions.length === 0) {
-      if (pos) map.panTo(pos, { animate: true });
-      return;
-    }
-    const points: [number, number][] = [];
-    if (pos) points.push(pos);
-    junctions.forEach(j => {
-      Object.values(j.approaches || {}).forEach((appr: any) => {
-        const lat = Number(appr.latitude);
-        const lng = Number(appr.longitude);
-        if (Number.isFinite(lat) && Number.isFinite(lng)) points.push([lat, lng]);
-      });
+    if (!pos) return;
+
+    // Filter valid hospitals near driver (non-zero coordinates, within 20km)
+    const validNearbyHospitals = hospitals.filter(
+      (h) =>
+        Number.isFinite(h.latitude) &&
+        Number.isFinite(h.longitude) &&
+        !(h.latitude === 0 && h.longitude === 0) &&
+        Math.abs(h.latitude) <= 90 &&
+        Math.abs(h.longitude) <= 180 &&
+        (h.distance === undefined || h.distance <= 20)
+    );
+
+    const points: [number, number][] = [pos];
+    validNearbyHospitals.slice(0, 4).forEach((h) => {
+      points.push([h.latitude, h.longitude]);
     });
-    
+
     if (points.length > 1) {
-      map.fitBounds(L.latLngBounds(points), { padding: [40, 40], maxZoom: 15, animate: true });
-    } else if (points.length === 1) {
-      map.panTo(points[0], { animate: true });
+      map.fitBounds(L.latLngBounds(points), { padding: [50, 50], maxZoom: 15, animate: true });
+    } else {
+      map.setView(pos, 14, { animate: true });
     }
-  }, [map, pos, junctions]);
+  }, [map, pos, hospitals]);
   return null;
 };
 
@@ -347,10 +351,10 @@ export const DriverHospitals: React.FC = () => {
           <CardContent className="p-0 relative z-0 isolate">
             <style>{`.leaflet-container{height:70vh;width:100%}`}</style>
             <MapCompass />
-            <MapContainer center={mapCenter} zoom={13} scrollWheelZoom>
+            <MapContainer center={mapCenter} zoom={14} scrollWheelZoom>
               <TileLayer attribution='&copy; OpenStreetMap contributors' url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png" />
               
-              {!route && <FitAllPoints pos={pos} junctions={junctions} />}
+              {!route && <FitNearbyHospitals pos={pos} hospitals={hospitals} />}
 
               {/* Driver position */}
               <Marker position={pos} icon={ambIcon}><Popup>Your Location</Popup></Marker>
@@ -367,11 +371,14 @@ export const DriverHospitals: React.FC = () => {
                   {Object.entries(j.approaches ?? {}).map(([dir, appr]: [string, any]) => {
                     const lat = Number(appr.latitude);
                     const lng = Number(appr.longitude);
-                    if (!Number.isFinite(lat) || !Number.isFinite(lng)) {
-                      console.error("Invalid coordinates for junction", j.junction_id, dir, appr);
+                    // Filter out invalid or zero coordinates (e.g. 0,0 Null Island)
+                    if (!Number.isFinite(lat) || !Number.isFinite(lng) || (lat === 0 && lng === 0) || Math.abs(lat) > 90 || Math.abs(lng) > 180) {
                       return null;
                     }
-                    console.log("Rendering marker for", j.junction_id, dir, lat, lng);
+                    // Only render signals within 25km of current position
+                    if (pos && haversineKm(pos[0], pos[1], lat, lng) > 25) {
+                      return null;
+                    }
                     return (
                       <Marker
                         key={`junc-${j._id || j.id || j.junction_id}-${dir}`}
