@@ -24,14 +24,31 @@ router = APIRouter(tags=["Onboarding"])
 
 
 def _role(request: Request) -> str:
-    return str(getattr(request.state, "role", ""))
+    r = str(getattr(request.state, "role", "")).strip().lower().replace("_", "-")
+    if r in {"supervisor", "tmc-supervisor"}:
+        return "tmc-supervisor"
+    if r in {"operator", "tmc-operator"}:
+        return "tmc-operator"
+    return r
 
 
 def _require(request: Request, roles: set[str]) -> None:
     current = _role(request)
+    raw = str(getattr(request.state, "role", "")).strip().lower()
     if not getattr(request.state, "user_id", None):
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Authentication required")
-    if current not in roles:
+
+    expanded_roles = set(roles)
+    if "tmc-operator" in roles or "tmc-supervisor" in roles:
+        expanded_roles.add("tmc")
+    if "tmc-supervisor" in roles:
+        expanded_roles.update({"tmc_supervisor", "supervisor", "tmc-supervisor"})
+    if "tmc-operator" in roles:
+        expanded_roles.update({"tmc_operator", "operator", "tmc-operator"})
+    if "medical-officer" in roles:
+        expanded_roles.update({"medical_officer", "doctor", "medical-officer"})
+
+    if current not in expanded_roles and raw not in expanded_roles:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Insufficient permissions")
 
 

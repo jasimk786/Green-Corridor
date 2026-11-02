@@ -89,6 +89,7 @@ const App = () => (
             <Route path="/tmc/map" element={<ProtectedRoute allowedRoles={['tmc']}><DashboardLayout role="tmc"><TmcMap /></DashboardLayout></ProtectedRoute>} />
             <Route path="/tmc/ambulances" element={<ProtectedRoute allowedRoles={['tmc']}><DashboardLayout role="tmc"><TmcAmbulances /></DashboardLayout></ProtectedRoute>} />
             <Route path="/tmc/hospitals" element={<ProtectedRoute allowedRoles={['tmc']}><DashboardLayout role="tmc"><TmcHospitals /></DashboardLayout></ProtectedRoute>} />
+            <Route path="/tmc/medical-officers" element={<ProtectedRoute allowedRoles={['tmc']}><DashboardLayout role="tmc"><AdminMedicalOfficers /></DashboardLayout></ProtectedRoute>} />
             <Route path="/tmc/junctions" element={<ProtectedRoute allowedRoles={['tmc']}><DashboardLayout role="tmc"><TmcJunctions /></DashboardLayout></ProtectedRoute>} />
             <Route path="/tmc/signals" element={<ProtectedRoute allowedRoles={['tmc']}><DashboardLayout role="tmc"><TmcSignals /></DashboardLayout></ProtectedRoute>} />
             <Route path="/tmc/corridors" element={<ProtectedRoute allowedRoles={['tmc']}><DashboardLayout role="tmc"><TmcCorridors /></DashboardLayout></ProtectedRoute>} />

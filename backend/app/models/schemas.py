@@ -1,4 +1,4 @@
-from pydantic import BaseModel, EmailStr, Field
+from pydantic import BaseModel, EmailStr, Field, field_validator
 from typing import Optional
 
 
@@ -64,6 +64,13 @@ class MedicalOfficerCreateSchema(BaseModel):
     phone: Optional[str] = None
     password: Optional[str] = None
     sendTo: Optional[EmailStr] = None
+
+    @field_validator("sendTo", "hospitalId", "hospitalName", "phone", "password", mode="before")
+    @classmethod
+    def empty_str_to_none(cls, v):
+        if isinstance(v, str) and not v.strip():
+            return None
+        return v
 
 
 class DriverApprovalSchema(BaseModel):

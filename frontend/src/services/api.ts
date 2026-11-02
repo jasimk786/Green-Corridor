@@ -16,6 +16,7 @@ import {
   User,
   ProblemStatement,
   ProblemStatementInput,
+  OnboardingState,
 } from '@/types';
 
 let configuredBaseUrl = (import.meta.env.VITE_API_BASE_URL || '').trim();
@@ -72,6 +73,21 @@ export const authApi = {
 
   changePassword: async (newPassword: string): Promise<any> => {
     const response = await api.post('/auth/change-password', { newPassword });
+    return response.data;
+  },
+
+  getOnboardingState: async (): Promise<OnboardingState> => {
+    const response = await api.get<OnboardingState>('/auth/onboarding');
+    return response.data;
+  },
+
+  updateOnboardingState: async (data: Partial<OnboardingState>): Promise<OnboardingState> => {
+    const response = await api.post<OnboardingState>('/auth/onboarding', data);
+    return response.data;
+  },
+
+  resetOnboardingState: async (): Promise<{ message: string }> => {
+    const response = await api.post<{ message: string }>('/auth/onboarding/reset');
     return response.data;
   },
 

@@ -35,53 +35,56 @@ import {
 import type { LucideIcon } from 'lucide-react';
 import { Sheet, SheetContent, SheetTrigger, SheetTitle } from '@/components/ui/sheet';
 
+
 interface SidebarItem {
   name: string;
   href: string;
   icon: LucideIcon;
   badge?: string;
+  dataTour?: string;
 }
 
 const roleNav: Record<string, SidebarItem[]> = {
   'medical-officer': [
-    { name: 'Dashboard', href: '/medical-officer', icon: LayoutDashboard },
-    { name: 'Hospital Details', href: '/medical-officer/hospital', icon: Building2 },
-    { name: 'Ambulances', href: '/medical-officer/ambulances', icon: Ambulance },
+    { name: 'Dashboard', href: '/medical-officer', icon: LayoutDashboard, dataTour: 'mo-overview' },
+    { name: 'Hospital Details', href: '/medical-officer/hospital', icon: Building2, dataTour: 'mo-hospital' },
+    { name: 'Ambulances', href: '/medical-officer/ambulances', icon: Ambulance, dataTour: 'mo-ambulances' },
     { name: 'Drivers', href: '/medical-officer/drivers', icon: Users },
     { name: 'Live Map', href: '/medical-officer/map', icon: MapPin },
-    { name: 'Emergency Alerts', href: '/medical-officer/alerts', icon: AlertTriangle },
-    { name: 'Patient Trips', href: '/medical-officer/trips', icon: Navigation },
+    { name: 'Emergency Alerts', href: '/medical-officer/alerts', icon: AlertTriangle, dataTour: 'mo-alerts' },
+    { name: 'Patient Trips', href: '/medical-officer/trips', icon: Navigation, dataTour: 'mo-trips' },
     { name: 'Audit Logs', href: '/medical-officer/audit', icon: FileText },
   ],
   'driver': [
-    { name: 'Dashboard', href: '/driver', icon: LayoutDashboard },
-    { name: 'Live Map', href: '/driver/map', icon: MapPin },
-    { name: 'Hospitals', href: '/driver/hospitals', icon: Building2 },
-    { name: 'Emergency Priority', href: '/driver/emergency', icon: AlertTriangle },
+    { name: 'Dashboard', href: '/driver', icon: LayoutDashboard, dataTour: 'driver-overview' },
+    { name: 'Live Map', href: '/driver/map', icon: MapPin, dataTour: 'driver-map' },
+    { name: 'Hospitals', href: '/driver/hospitals', icon: Building2, dataTour: 'driver-hospitals' },
+    { name: 'Emergency Priority', href: '/driver/emergency', icon: AlertTriangle, dataTour: 'driver-controls' },
     { name: 'Current Trip', href: '/driver/trip', icon: Navigation },
     { name: 'Trip History', href: '/driver/history', icon: History },
     { name: 'Notifications', href: '/driver/notifications', icon: Bell },
   ],
   'tmc': [
-    { name: 'Dashboard', href: '/tmc', icon: LayoutDashboard },
-    { name: 'Traffic Map', href: '/tmc/map', icon: MapPin },
+    { name: 'Dashboard', href: '/tmc', icon: LayoutDashboard, dataTour: 'tmc-overview' },
+    { name: 'Traffic Map', href: '/tmc/map', icon: MapPin, dataTour: 'tmc-map' },
     { name: 'Ambulances', href: '/tmc/ambulances', icon: Ambulance },
     { name: 'Hospitals', href: '/tmc/hospitals', icon: Building2 },
+    { name: 'Medical Officers', href: '/tmc/medical-officers', icon: Stethoscope },
     { name: 'Junctions', href: '/tmc/junctions', icon: Radio },
-    { name: 'Signals', href: '/tmc/signals', icon: Signal },
+    { name: 'Signals', href: '/tmc/signals', icon: Signal, dataTour: 'tmc-signals' },
     { name: 'Corridors', href: '/tmc/corridors', icon: Route },
     { name: 'Traffic Alerts', href: '/tmc/alerts', icon: AlertTriangle },
-    { name: 'Reports', href: '/tmc/reports', icon: BarChart3 },
+    { name: 'Reports', href: '/tmc/reports', icon: BarChart3, dataTour: 'tmc-reports' },
     { name: 'Activity Log', href: '/tmc/activity-log', icon: FileText },
   ],
   'admin': [
-    { name: 'Dashboard', href: '/admin', icon: LayoutDashboard },
-    { name: 'Hospitals', href: '/admin/hospitals', icon: Building2 },
-    { name: 'Medical Officers', href: '/admin/medical-officers', icon: Stethoscope },
-    { name: 'Ambulances', href: '/admin/ambulances', icon: Ambulance },
+    { name: 'Dashboard', href: '/admin', icon: LayoutDashboard, dataTour: 'admin-overview' },
+    { name: 'Hospitals', href: '/admin/hospitals', icon: Building2, dataTour: 'admin-hospitals' },
+    { name: 'Medical Officers', href: '/admin/medical-officers', icon: Stethoscope, dataTour: 'admin-officers' },
+    { name: 'Ambulances', href: '/admin/ambulances', icon: Ambulance, dataTour: 'admin-ambulances' },
     { name: 'Drivers', href: '/admin/drivers', icon: Users },
-    { name: 'TMC Users', href: '/admin/tmc-users', icon: ShieldCheck },
-    { name: 'Live Monitoring', href: '/admin/monitoring', icon: Activity },
+    { name: 'TMC Users', href: '/admin/tmc-users', icon: ShieldCheck, dataTour: 'admin-tmc' },
+    { name: 'Live Monitoring', href: '/admin/monitoring', icon: Activity, dataTour: 'admin-monitoring' },
     { name: 'Emergencies', href: '/admin/emergencies', icon: AlertTriangle },
     { name: 'Trips', href: '/admin/trips', icon: Navigation },
     { name: 'Reports', href: '/admin/reports', icon: BarChart3 },
@@ -227,6 +230,7 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ children, role
                 <Link
                   key={item.name}
                   to={item.href}
+                  data-tour={item.dataTour}
                   title={isCollapsed ? item.name : undefined}
                   className={`group flex items-center px-3 py-2.5 text-sm font-medium rounded-lg transition-all duration-150 ${
                     isActive
@@ -335,6 +339,7 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ children, role
                         <Link
                           key={item.name}
                           to={item.href}
+                          data-tour={item.dataTour}
                           onClick={() => setMobileOpen(false)}
                           className={`flex items-center px-3.5 py-2.5 text-sm font-medium rounded-lg transition-all duration-150 ${
                             isActive
