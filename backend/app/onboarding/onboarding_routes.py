@@ -438,30 +438,49 @@ async def remove_medical_officer(user_id: str, payload: TmcRemovalSchema, reques
         raise HTTPException(status_code=404, detail="Medical officer not found")
     reason = payload.reason.strip()
     now = datetime.utcnow()
-    await db.medical_officers.update_one(
-        {"_id": user["_id"]},
-        {"$set": {"status": "REMOVED", "removalReason": reason, "removedAt": now, "updatedAt": now}},
-    )
+    username = user.get("username")
+    update_data = {
+        "status": "REMOVED",
+        "is_active": False,
+        "removalReason": reason,
+        "removedAt": now,
+        "updatedAt": now,
+    }
+    await db.medical_officers.update_one({"_id": user["_id"]}, {"$set": update_data})
+    await db.users.update_one({"_id": user["_id"]}, {"$set": update_data})
+    if username:
+        await db.medical_officers.update_many({"username": username}, {"$set": update_data})
+        await db.users.update_many({"username": username}, {"$set": update_data})
+
     await db.audit_logs.insert_one({
         "module": "Medical Officers",
         "action": "REMOVE",
         "userId": str(getattr(request.state, "user_id", "")),
         "targetUserId": str(user.get("_id")),
-        "targetUsername": user.get("username"),
+        "targetUsername": username,
         "reason": reason,
         "timestamp": now,
     })
 
     # Send removal notification email to the officer's registered email
     email_sent = False
-    email_dest = user.get("email")
-    removed_by_name = getattr(request.state, "name", None) or getattr(request.state, "username", None) or "System Administrator"
+    email_dest = (
+        user.get("email")
+        or user.get("contactEmail")
+        or user.get("contact_email")
+        or user.get("sendTo")
+    )
+    if not email_dest and username:
+        other_doc = await db.users.find_one({"username": username}) or await db.medical_officers.find_one({"username": username})
+        if other_doc:
+            email_dest = other_doc.get("email") or other_doc.get("contactEmail") or other_doc.get("sendTo")
+    removed_by_name = getattr(request.state, "name", None) or getattr(request.state, "username", None) or "TMC Operations Command"
     if email_dest:
         try:
             email_sent = await send_removal_email(
                 to=email_dest,
-                name=user.get("name") or user.get("username") or "Medical Officer",
-                username=user.get("username") or "",
+                name=user.get("name") or username or "Medical Officer",
+                username=username or "",
                 role="medical-officer",
                 reason=reason,
                 removed_by=str(removed_by_name)

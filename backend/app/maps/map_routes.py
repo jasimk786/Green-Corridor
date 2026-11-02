@@ -53,7 +53,12 @@ async def nearby_hospitals(latitude: float, longitude: float):
             "longitude": float(h_lng) if h_lng else longitude,
             "distance": dist,
             "duration": dur,
+            "distance_km": dist,
+            "estimated_duration": dur,
             "isVerified": item.get("status") == "VERIFIED",
+            "phone": item.get("phone") or item.get("contactNumber") or "108",
+            "traumaLevel": item.get("traumaLevel") or "Emergency Care",
+            "icuAvailable": item.get("icuAvailable", True),
         })
 
     result.sort(key=lambda x: x["distance"] if x["distance"] is not None else 999999)

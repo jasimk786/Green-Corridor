@@ -29,6 +29,9 @@ const TmcHospitals: React.FC = () => {
   const [error, setError] = useState('');
   const [isLoading, setIsLoading] = useState(true);
   const [isWorking, setIsWorking] = useState(false);
+  const [removingOfficer, setRemovingOfficer] = useState<TmcUser | null>(null);
+  const [removalReason, setRemovalReason] = useState('');
+  const [isRemoving, setIsRemoving] = useState(false);
 
   // Check if current user has supervisor or admin privileges
   const isSupervisor =
@@ -174,31 +177,34 @@ const TmcHospitals: React.FC = () => {
     }
   };
 
-  const removeMedicalOfficer = async (medicalOfficer: TmcUser) => {
-    const reason = window.prompt(`Why are you removing ${medicalOfficer.username}?\n\nA notification email will be sent to their registered email (${medicalOfficer.email}).`);
-    if (reason === null) return;
-    if (reason.trim().length < 3) {
-      setError('Removal reason must be at least 3 characters.');
-      return;
-    }
-    if (!window.confirm(`Are you sure you want to remove ${medicalOfficer.name || medicalOfficer.username}?\n\nReason: "${reason.trim()}"\n\nThis will revoke their access and send a notification to ${medicalOfficer.email}.`)) {
-      return;
-    }
+  const promptRemoveOfficer = (medicalOfficer: TmcUser) => {
+    setRemovingOfficer(medicalOfficer);
+    setRemovalReason('');
     setError('');
-    setIsWorking(true);
+  };
+
+  const handleConfirmRemoval = async () => {
+    if (!removingOfficer || removalReason.trim().length < 3) return;
+    setIsRemoving(true);
+    setError('');
     try {
-      const result = await onboardingApi.removeMedicalOfficer(medicalOfficer.id, reason.trim());
+      const result = await onboardingApi.removeMedicalOfficer(removingOfficer.id, removalReason.trim());
       setMedicalOfficers((current) =>
-        current.map((item) => (item.id === medicalOfficer.id ? { ...item, status: 'REMOVED' } : item))
+        current.map((item) => (item.id === removingOfficer.id ? { ...item, status: 'REMOVED' } : item))
       );
       const emailInfo = (result as any).emailSent
-        ? ` Notification sent to ${(result as any).emailSentTo || medicalOfficer.email}.`
-        : ' Notification email could not be sent.';
-      toast({ title: 'Account Removed', description: `${medicalOfficer.username} has been removed.${emailInfo}` });
+        ? ` Official removal notice dispatched to ${(result as any).emailSentTo || removingOfficer.email}.`
+        : ` Notification email could not be delivered.`;
+      toast({
+        title: 'Account Access Revoked',
+        description: `${removingOfficer.username} has been removed.${emailInfo}`,
+      });
+      setRemovingOfficer(null);
+      setRemovalReason('');
     } catch (requestError) {
       setError(extractErrorMessage(requestError));
     } finally {
-      setIsWorking(false);
+      setIsRemoving(false);
     }
   };
 
@@ -514,24 +520,32 @@ const TmcHospitals: React.FC = () => {
                       </p>
                     </div>
                     <div className="flex items-center gap-2 shrink-0">
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="outline"
-                        disabled={isWorking || mo.status === 'REMOVED'}
-                        onClick={() => void resetMedicalOfficerPassword(mo)}
-                      >
-                        Reset Password
-                      </Button>
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="destructive"
-                        disabled={isWorking || mo.status === 'REMOVED'}
-                        onClick={() => void removeMedicalOfficer(mo)}
-                      >
-                        Remove
-                      </Button>
+                      {mo.status === 'REMOVED' ? (
+                        <span className="px-2.5 py-1 text-xs font-semibold rounded-full bg-rose-100 dark:bg-rose-950/70 text-rose-700 dark:text-rose-400 border border-rose-200 dark:border-rose-900/50">
+                          Revoked
+                        </span>
+                      ) : (
+                        <>
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            disabled={isWorking || isRemoving}
+                            onClick={() => void resetMedicalOfficerPassword(mo)}
+                          >
+                            Reset Password
+                          </Button>
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="destructive"
+                            disabled={isWorking || isRemoving}
+                            onClick={() => promptRemoveOfficer(mo)}
+                          >
+                            Remove
+                          </Button>
+                        </>
+                      )}
                     </div>
                   </div>
                 ))}
@@ -539,6 +553,90 @@ const TmcHospitals: React.FC = () => {
             )}
           </CardContent>
         </Card>
+      )}
+
+      {/* Dedicated Removal Reason & Confirmation Modal */}
+      {removingOfficer && (
+        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4 animate-in fade-in">
+          <div className="bg-white dark:bg-slate-900 rounded-2xl max-w-lg w-full border border-slate-200 dark:border-slate-800 shadow-2xl overflow-hidden animate-in zoom-in-95 duration-200">
+            <div className="p-6 space-y-4">
+              <div className="flex items-center gap-3">
+                <div className="p-2.5 rounded-xl bg-rose-100 dark:bg-rose-950/60 text-rose-600 dark:text-rose-400">
+                  <AlertCircle className="h-6 w-6" />
+                </div>
+                <div>
+                  <h3 className="text-lg font-bold text-slate-900 dark:text-slate-100">
+                    Revoke Medical Officer Access
+                  </h3>
+                  <p className="text-xs text-slate-500">
+                    An official revocation email will be dispatched to their registered email address.
+                  </p>
+                </div>
+              </div>
+
+              <div className="rounded-xl bg-slate-50 dark:bg-slate-800/60 p-3.5 border border-slate-200 dark:border-slate-800 text-sm space-y-1.5">
+                <p className="text-slate-700 dark:text-slate-300">
+                  <span className="font-semibold text-slate-500 text-xs uppercase tracking-wider">Officer:</span>{' '}
+                  <span className="font-bold text-slate-900 dark:text-slate-100">{removingOfficer.name || removingOfficer.username}</span>
+                </p>
+                <p className="text-slate-700 dark:text-slate-300">
+                  <span className="font-semibold text-slate-500 text-xs uppercase tracking-wider">Registered Email:</span>{' '}
+                  <span className="font-mono text-blue-600 dark:text-blue-400 font-semibold">{removingOfficer.email}</span>
+                </p>
+                <p className="text-slate-700 dark:text-slate-300">
+                  <span className="font-semibold text-slate-500 text-xs uppercase tracking-wider">Assigned Hospital:</span>{' '}
+                  <span>{removingOfficer.hospitalName || 'General Emergency'}</span>
+                </p>
+              </div>
+
+              <div className="space-y-2">
+                <Label htmlFor="removal-reason" className="text-sm font-semibold text-slate-800 dark:text-slate-200">
+                  Reason for Account Removal <span className="text-rose-500">*</span>
+                </Label>
+                <textarea
+                  id="removal-reason"
+                  rows={3}
+                  value={removalReason}
+                  onChange={(e) => setRemovalReason(e.target.value)}
+                  placeholder="Enter specific reason (e.g., Transfer to another regional center, tenure completed, administrative policy violation)..."
+                  className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 p-3 text-sm focus:outline-none focus:ring-2 focus:ring-rose-500/50"
+                  autoFocus
+                />
+                <p className="text-xs text-slate-500">
+                  This reason will be included in the formal notification email sent to <strong className="text-slate-700 dark:text-slate-300">{removingOfficer.email}</strong>.
+                </p>
+              </div>
+
+              <div className="flex items-center justify-end gap-3 pt-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  disabled={isRemoving}
+                  onClick={() => {
+                    setRemovingOfficer(null);
+                    setRemovalReason('');
+                  }}
+                >
+                  Cancel
+                </Button>
+                <Button
+                  type="button"
+                  variant="destructive"
+                  disabled={isRemoving || removalReason.trim().length < 3}
+                  onClick={handleConfirmRemoval}
+                >
+                  {isRemoving ? (
+                    <>
+                      <RefreshCw className="h-4 w-4 mr-2 animate-spin" /> Revoking & Sending Email...
+                    </>
+                  ) : (
+                    'Confirm Removal & Send Email'
+                  )}
+                </Button>
+              </div>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );
