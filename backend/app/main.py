@@ -7,7 +7,8 @@ from dotenv import load_dotenv
 load_dotenv(Path(__file__).resolve().parents[1] / '.env')
 load_dotenv()
 
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
+import json
 from fastapi.middleware.cors import CORSMiddleware
 from app.auth.auth_routes import router as auth_router, legacy_router as auth_legacy_router
 from app.junction_routes import router as junction_router
@@ -206,3 +207,113 @@ async def ambulance_hardware_update(payload: dict):
         "recordedAt": now_iso,
         "activeTripLinked": active_trip is not None,
     }
+
+
+@app.websocket("/ws/ambulance")
+async def websocket_ambulance_endpoint(websocket: WebSocket):
+    """
+    Bi-directional real-time WebSocket connection for ESP32 Ambulance Hardware.
+    Streams GPS coordinates, speed, heading, and emergency triggers continuously.
+    """
+    await websocket.accept()
+    logger.info("Ambulance ESP32 hardware connected via WebSocket (/ws/ambulance)")
+    try:
+        from app.realtime.event_broadcaster import broadcaster
+        while True:
+            data_str = await websocket.receive_text()
+            if not data_str:
+                continue
+            try:
+                payload = json.loads(data_str)
+            except Exception:
+                continue
+
+            device_id = str(payload.get("id") or "ESP32-AMB-001")
+            is_emergency = bool(payload.get("emergency", False))
+            lat = payload.get("lat")
+            lon = payload.get("lon")
+            speed = float(payload.get("speed", 0.0) or 0.0)
+            heading = int(payload.get("heading", 0) or 0)
+            now_iso = datetime.utcnow().isoformat()
+
+            # Update device state in MongoDB
+            await db.devices.update_one(
+                {"deviceId": device_id},
+                {
+                    "$set": {
+                        "deviceId": device_id,
+                        "type": "Ambulance Unit (ESP32 WebSocket)",
+                        "status": "online",
+                        "emergencyMode": is_emergency,
+                        "lastCommunication": now_iso,
+                        "latitude": lat,
+                        "longitude": lon,
+                        "speed": speed,
+                        "heading": heading,
+                    }
+                },
+                upsert=True,
+            )
+
+            # Link with active emergency trip if ongoing
+            active_trip = await db.trips.find_one({"status": "ACTIVE"})
+            trip_id = str(active_trip["_id"]) if active_trip else None
+
+            if active_trip and lat is not None and lon is not None:
+                update_fields = {
+                    "lastLocationUpdate": now_iso,
+                    "hardwareDeviceId": device_id,
+                    "currentLocation": {"latitude": lat, "longitude": lon},
+                    "latitude": lat,
+                    "longitude": lon,
+                }
+
+                await db.trip_locations.insert_one({
+                    "tripId": trip_id,
+                    "latitude": lat,
+                    "longitude": lon,
+                    "timestamp": int(datetime.utcnow().timestamp() * 1000),
+                    "source": "esp32-websocket",
+                })
+
+                if is_emergency:
+                    update_fields["emergencyActive"] = True
+                    update_fields["emergencyLastAlertAt"] = now_iso
+                    update_fields["emergencyLastReason"] = "ESP32 hardware emergency button (WebSocket)"
+
+                await db.trips.update_one({"_id": active_trip["_id"]}, {"$set": update_fields})
+
+                # Broadcast live location instantly to all connected dashboards on Vercel
+                await broadcaster.broadcast("ambulance_location", {
+                    "tripId": trip_id,
+                    "latitude": lat,
+                    "longitude": lon,
+                    "speed": speed,
+                    "heading": heading,
+                    "emergencyMode": is_emergency,
+                    "timestamp": now_iso,
+                })
+
+                if is_emergency:
+                    await broadcaster.broadcast("emergency_alert", {
+                        "tripId": trip_id,
+                        "reason": "Ambulance hardware physical emergency toggle",
+                        "timestamp": now_iso,
+                    })
+
+                # Acknowledge back to ESP32
+                await websocket.send_text(json.dumps({
+                    "status": "ok",
+                    "corridor_active": True,
+                    "trip_id": trip_id,
+                }))
+            else:
+                await websocket.send_text(json.dumps({
+                    "status": "ok",
+                    "corridor_active": False,
+                }))
+
+    except WebSocketDisconnect:
+        logger.info("Ambulance ESP32 hardware disconnected from WebSocket.")
+    except Exception as e:
+        logger.warning(f"Ambulance WebSocket stream error: {e}")
