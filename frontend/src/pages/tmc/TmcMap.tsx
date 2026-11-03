@@ -27,6 +27,7 @@ const normalIcon = makeIcon('#2563eb', 'A');
 const emergencyIcon = makeIcon('#dc2626', '!');
 const hospitalIcon = makeIcon('#16a34a', 'H');
 const signalIcon = makeIcon('#f59e0b', 'S');
+const activeGreenCorridorIcon = makeIcon('#10b981', '⚡');
 const currentLocationIcon = makeIcon('#7c3aed', 'You');
 
 const FitBounds: React.FC<{ points: [number, number][] }> = ({ points }) => {
@@ -144,6 +145,14 @@ export const TmcMap: React.FC = () => {
   const [notifications, setNotifications] = useState<{ id: string; msg: string; at: number }[]>([]);
   const [signals, setSignals] = useState<MapSignal[]>([]);
   const [junctions, setJunctions] = useState<any[]>([]);
+  const [corridorStates, setCorridorStates] = useState<Record<string, {
+    state: string;
+    approachDirection: string;
+    lights: Record<string, string>;
+    buzzerActive: boolean;
+    ambulanceId: string;
+    distanceM: number;
+  }>>({});
   const [loadError, setLoadError] = useState('');
   const [lastUpdated, setLastUpdated] = useState<Date | null>(null);
   const [currentLocation, setCurrentLocation] = useState<[number, number] | null>(null);
@@ -235,10 +244,57 @@ export const TmcMap: React.FC = () => {
       ].slice(0, 20));
     });
 
+    const unsubCorridorPriority = realtimeService.subscribe('corridor:priority_updated', (data: any) => {
+      if (!data || !data.currentJunctionId) return;
+      setCorridorStates(prev => ({
+        ...prev,
+        [data.currentJunctionId]: {
+          state: data.signalState,
+          approachDirection: data.approachDirection,
+          lights: data.signalLights,
+          buzzerActive: data.buzzerActive,
+          ambulanceId: data.ambulanceId,
+          distanceM: data.distanceToNextJunctionM,
+        }
+      }));
+    });
+
+    const unsubCorridorCleared = realtimeService.subscribe('corridor:junction_cleared', (data: any) => {
+      if (!data || !data.clearedJunctionId) return;
+      setCorridorStates(prev => {
+        const next = { ...prev };
+        delete next[data.clearedJunctionId];
+        return next;
+      });
+      setNotifications(prev => [
+        {
+          id: `clear-${data.clearedJunctionId}-${Date.now()}`,
+          msg: `Corridor Cleared: Junction ${data.clearedJunctionName || data.clearedJunctionId} passed by ${data.ambulanceId || 'ambulance'}. Traffic restored.`,
+          at: Date.now(),
+        },
+        ...prev,
+      ].slice(0, 20));
+    });
+
+    const unsubCorridorConflict = realtimeService.subscribe('corridor:conflict_detected', (data: any) => {
+      if (!data) return;
+      setNotifications(prev => [
+        {
+          id: `conflict-${Date.now()}`,
+          msg: `⚠️ Priority Conflict: ${data.message || 'Multiple ambulances approaching intersection'}`,
+          at: Date.now(),
+        },
+        ...prev,
+      ].slice(0, 20));
+    });
+
     return () => {
       unsubLocation();
       unsubRoute();
       unsubArrival();
+      unsubCorridorPriority();
+      unsubCorridorCleared();
+      unsubCorridorConflict();
     };
   }, []);
 
@@ -502,25 +558,72 @@ export const TmcMap: React.FC = () => {
           {signals.map((signal) => <Marker key={signal.id} position={[signal.latitude, signal.longitude]} icon={signalIcon}><Popup><div className="text-sm"><p className="font-semibold flex items-center gap-1"><Signal className="h-4 w-4 text-amber-500" />{signal.name || 'Traffic signal'}</p><p>Status: {signal.status || 'Unknown'}</p><p className="font-mono text-xs">{signal.id}</p></div></Popup></Marker>)}
         {/* Junction markers and activation radius */}
         {junctions.map((j) => {
+          const jId = String(j.junction_id || j.id || j._id);
+          const activeCorridor = corridorStates[jId] || corridorStates[j.name] || corridorStates[j.junction_id];
           const approachEntries = Object.entries(j.approaches ?? {});
-          const markers = approachEntries.map(([key, appr]: [string, any]) => (
-            <Marker
-              key={`${j.id}-${key}`}
-              position={[appr.latitude, appr.longitude]}
-              icon={signalIcon}
-            >
-              <Popup>
-                <div className="text-sm">
-                  <p className="font-semibold">Junction {j.name || j.junction_id}</p>
-                  <p>Approach: {key}</p>
-                  <p className="font-mono text-xs">{appr.latitude.toFixed(6)}, {appr.longitude.toFixed(6)}</p>
-                </div>
-              </Popup>
-            </Marker>
-          ));
-          const first = approachEntries[0]?.[1];
+          const radius = Number(j.activation_radius_m || 500);
+
+          // Calculate center of junction from approaches
+          let centerLat = Number(j.latitude);
+          let centerLng = Number(j.longitude);
+          if ((!centerLat || !centerLng) && approachEntries.length > 0) {
+            const lats = approachEntries.map(([_, a]: [string, any]) => Number(a.latitude)).filter(Number.isFinite);
+            const lngs = approachEntries.map(([_, a]: [string, any]) => Number(a.longitude)).filter(Number.isFinite);
+            if (lats.length > 0 && lngs.length > 0) {
+              centerLat = lats.reduce((a, b) => a + b, 0) / lats.length;
+              centerLng = lngs.reduce((a, b) => a + b, 0) / lngs.length;
+            }
+          }
+
+          const markers = approachEntries.map(([key, appr]: [string, any]) => {
+            const isApproachingKey = activeCorridor && activeCorridor.approachDirection.toLowerCase() === key.toLowerCase();
+            return (
+              <Marker
+                key={`${j.id || jId}-${key}`}
+                position={[appr.latitude, appr.longitude]}
+                icon={isApproachingKey ? activeGreenCorridorIcon : signalIcon}
+              >
+                <Popup>
+                  <div className="text-sm">
+                    <p className="font-semibold flex items-center justify-between gap-1">
+                      <span>Junction {j.name || j.junction_id}</span>
+                      {activeCorridor && (
+                        <Badge className="bg-emerald-600 text-white text-[9px] px-1 py-0">
+                          CORRIDOR ACTIVE
+                        </Badge>
+                      )}
+                    </p>
+                    <p>Approach: <strong className="uppercase">{key}</strong> {isApproachingKey ? '★ (GREEN+BLUE PRIORITY)' : ''}</p>
+                    {activeCorridor && (
+                      <div className="mt-1.5 p-2 bg-slate-900 text-white rounded text-xs space-y-0.5">
+                        <p className="font-mono text-emerald-400">Ambulance: {activeCorridor.ambulanceId}</p>
+                        <p className="font-mono text-slate-300">Distance: {Math.round(activeCorridor.distanceM)}m</p>
+                        <p className="font-mono text-amber-400">Buzzer: {activeCorridor.buzzerActive ? 'ACTIVE (85dB)' : 'OFF'}</p>
+                        <p className="font-mono text-xs text-slate-400">State: {activeCorridor.state}</p>
+                      </div>
+                    )}
+                    <p className="font-mono text-xs text-slate-500 mt-1">{appr.latitude.toFixed(6)}, {appr.longitude.toFixed(6)}</p>
+                  </div>
+                </Popup>
+              </Marker>
+            );
+          });
+
           return (
-            <React.Fragment key={j.id}>
+            <React.Fragment key={j.id || jId}>
+              {Number.isFinite(centerLat) && Number.isFinite(centerLng) && (
+                <LeafletCircle
+                  center={[centerLat, centerLng]}
+                  radius={radius}
+                  pathOptions={{
+                    color: activeCorridor ? '#10b981' : '#64748b',
+                    fillColor: activeCorridor ? '#10b981' : '#94a3b8',
+                    fillOpacity: activeCorridor ? 0.25 : 0.08,
+                    weight: activeCorridor ? 3 : 1,
+                    dashArray: activeCorridor ? undefined : '4, 4',
+                  }}
+                />
+              )}
               {markers}
             </React.Fragment>
           );

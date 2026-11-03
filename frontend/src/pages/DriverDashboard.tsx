@@ -7,7 +7,7 @@ import { Badge } from '@/components/ui/badge';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
 import { useToast } from '@/hooks/use-toast';
-import { Ambulance, MapPin, Clock, AlertTriangle, X, LogOut, Loader2, RefreshCw, Building2, Stethoscope, CheckCircle2, Radio, Activity, ShieldCheck, Copy, Check, ChevronDown, ChevronUp, Navigation, Volume2, VolumeX, Search } from 'lucide-react';
+import { Ambulance, MapPin, Clock, AlertTriangle, X, LogOut, Loader2, RefreshCw, Building2, Stethoscope, CheckCircle2, Radio, Activity, ShieldCheck, Copy, Check, ChevronDown, ChevronUp, Navigation, Volume2, VolumeX, Search, Zap, Split } from 'lucide-react';
 import { Input } from '@/components/ui/input';
 import { realtimeService } from '@/services/realtimeService';
 import { CornerUpRight, CornerUpLeft, ArrowUp, Flag, Milestone } from 'lucide-react';
@@ -18,6 +18,40 @@ import 'leaflet/dist/leaflet.css';
 import { MapCompass } from '@/components/MapCompass';
 
 const DEFAULT_CENTER: [number, number] = [12.2958, 76.6394];
+
+export interface CorridorJunction {
+	junction_id: string;
+	name: string;
+	cleared: boolean;
+	approach_direction: string;
+}
+
+export interface CorridorProgress {
+	tripId: string;
+	ambulanceId: string;
+	currentJunctionId: string;
+	currentJunctionName: string;
+	distanceToNextJunctionM: number;
+	preemptionThresholdM: number;
+	approachDirection: string;
+	signalState: string;
+	signalLights: { north: string; east: string; south: string; west: string };
+	buzzerActive: boolean;
+	priorityStatus: 'PRIORITY_ACTIVE' | 'WAITING' | 'NORMAL';
+	conflictStatus: string;
+	isRerouteRecommended: boolean;
+	conflictMessage?: string;
+	junctionSequence?: CorridorJunction[];
+}
+
+export interface ConflictAlert {
+	junctionId: string;
+	controllingAmbulanceId: string;
+	waitingAmbulanceId: string;
+	waitTimeSeconds: number;
+	rerouteRecommended: boolean;
+	message: string;
+}
 
 interface NearbyHospital {
 	id: string;
@@ -902,6 +936,10 @@ const DriverDashboard: React.FC = () => {
 	const [tripStartedAtMs, setTripStartedAtMs] = useState<number | null>(null);
 
 	// Misuse & Violation Monitoring States
+		const [corridorProgress, setCorridorProgress] = useState<CorridorProgress | null>(null);
+	const [conflictAlert, setConflictAlert] = useState<ConflictAlert | null>(null);
+	const lastPreemptJunctionRef = useRef<string | null>(null);
+
 	const [deviationWarning, setDeviationWarning] = useState<{
 		alertType: string;
 		severity: string;
@@ -941,6 +979,44 @@ const DriverDashboard: React.FC = () => {
 					description: `Signal priority cleared at ${data.junctionName || 'approaching intersection'}.`,
 				});
 				speakDriverAlert(`Green corridor priority cleared at junction.`);
+			}
+		});
+
+		const unsubCorridorPriority = realtimeService.subscribe('corridor:priority_updated', (data: any) => {
+			if (data && (!activeTripId || data.tripId === activeTripId)) {
+				setCorridorProgress(data);
+				if (data.priorityStatus === 'PRIORITY_ACTIVE' && data.distanceToNextJunctionM <= (data.preemptionThresholdM || 500)) {
+					if (lastPreemptJunctionRef.current !== data.currentJunctionId) {
+						lastPreemptJunctionRef.current = data.currentJunctionId;
+						speakDriverAlert(`Signal preemption active at ${data.currentJunctionName}. ${data.approachDirection} approach green.`);
+					}
+				}
+			}
+		});
+
+		const unsubJunctionCleared = realtimeService.subscribe('corridor:junction_cleared', (data: any) => {
+			if (data && (!activeTripId || data.tripId === activeTripId)) {
+				toast({
+					title: 'Junction Cleared',
+					description: `${data.clearedJunctionName || 'Intersection'} passed. Normal traffic cycle restored.`,
+				});
+				speakDriverAlert(`${data.clearedJunctionName || 'Intersection'} cleared. Moving to next corridor target.`);
+			}
+		});
+
+		const unsubConflict = realtimeService.subscribe('corridor:conflict_detected', (data: any) => {
+			if (data) {
+				setConflictAlert(data);
+				speakDriverAlert(`Traffic conflict detected at intersection.`);
+			}
+		});
+
+		const unsubRouteRecalc = realtimeService.subscribe('corridor:route_recalculated', (data: any) => {
+			if (data && (!activeTripId || data.tripId === activeTripId)) {
+				toast({
+					title: 'Corridor Route Updated',
+					description: `Junction sequence refreshed with ${data.newJunctionsCount} intersections.`,
+				});
 			}
 		});
 
@@ -988,6 +1064,10 @@ const DriverDashboard: React.FC = () => {
 		return () => {
 			unsubArrival();
 			unsubCorridor();
+			unsubCorridorPriority();
+			unsubJunctionCleared();
+			unsubConflict();
+			unsubRouteRecalc();
 			unsubDeviation();
 			unsubDiversion();
 			unsubStop();
@@ -1317,6 +1397,9 @@ const DriverDashboard: React.FC = () => {
 			);
 			setActiveTripId(null);
 			setStartedHospitalId(null);
+			setCorridorProgress(null);
+			setConflictAlert(null);
+			lastPreemptJunctionRef.current = null;
 			localStorage.removeItem('activeTripId');
 			setTripMonitorState((prev) => ({
 				...prev,
@@ -1898,6 +1981,9 @@ const DriverDashboard: React.FC = () => {
 			);
 			setActiveTripId(null);
 			setStartedHospitalId(null);
+			setCorridorProgress(null);
+			setConflictAlert(null);
+			lastPreemptJunctionRef.current = null;
 			localStorage.removeItem('activeTripId');
 			setTripMonitorState((prev) => ({
 				...prev,
@@ -2071,6 +2157,173 @@ const DriverDashboard: React.FC = () => {
 													</div>
 												)}
 											</div>
+
+											{/* 3. Live Intelligent Corridor HUD (500m Preemption & Junction State Machine) */}
+											{corridorProgress && corridorProgress.currentJunctionName && (
+												<div className="bg-slate-950/95 text-white backdrop-blur-md rounded-2xl p-3.5 shadow-2xl border border-emerald-500/40 space-y-2.5">
+													{/* Junction Header & Live Approach */}
+													<div className="flex items-center justify-between">
+														<div className="flex items-center gap-2">
+															<div className={`p-1.5 rounded-lg flex items-center justify-center ${
+																corridorProgress.signalState === 'EMERGENCY_ACTIVE'
+																	? 'bg-emerald-500 text-white animate-pulse'
+																	: corridorProgress.signalState === 'AMBULANCE_CROSSING'
+																	? 'bg-cyan-500 text-slate-950'
+																	: corridorProgress.priorityStatus === 'WAITING'
+																	? 'bg-amber-500 text-slate-950'
+																	: 'bg-blue-600 text-white'
+															}`}>
+																<Zap className="h-4 w-4 stroke-[2.5]" />
+															</div>
+															<div>
+																<div className="text-[10px] uppercase font-bold text-slate-400 tracking-wider flex items-center gap-1.5">
+																	<span>Next Junction</span>
+																	<Badge variant="outline" className={`text-[9px] px-1.5 py-0 font-bold uppercase border ${
+																		corridorProgress.distanceToNextJunctionM <= (corridorProgress.preemptionThresholdM || 500)
+																			? 'border-emerald-400 text-emerald-400 bg-emerald-950/50'
+																			: 'border-slate-600 text-slate-400'
+																	}`}>
+																		{corridorProgress.approachDirection} Approach
+																	</Badge>
+																</div>
+																<div className="font-extrabold text-sm text-white truncate max-w-[200px] sm:max-w-[260px]">
+																	{corridorProgress.currentJunctionName}
+																</div>
+															</div>
+														</div>
+
+														<div className="text-right">
+															<div className={`text-base font-black font-mono ${
+																corridorProgress.distanceToNextJunctionM <= (corridorProgress.preemptionThresholdM || 500)
+																	? 'text-emerald-400 animate-pulse'
+																	: 'text-white'
+															}`}>
+																{corridorProgress.distanceToNextJunctionM > 1000
+																	? `${(corridorProgress.distanceToNextJunctionM / 1000).toFixed(1)} km`
+																	: `${Math.round(corridorProgress.distanceToNextJunctionM)} m`}
+															</div>
+															<div className="text-[9px] text-slate-400 uppercase font-semibold">
+																{corridorProgress.distanceToNextJunctionM <= (corridorProgress.preemptionThresholdM || 500)
+																	? 'Preempted (<=500m)'
+																	: 'To Activation'}
+															</div>
+														</div>
+													</div>
+
+													{/* 4-Direction Signal Heads Live State */}
+													<div className="bg-slate-900/90 rounded-xl p-2.5 border border-slate-800">
+														<div className="flex items-center justify-between mb-1.5">
+															<span className="text-[10px] uppercase font-bold text-slate-400">
+																Hardware Signal State ({corridorProgress.signalState.replace(/_/g, ' ')})
+															</span>
+															<span className={`text-[9px] font-bold px-1.5 py-0.5 rounded ${
+																corridorProgress.buzzerActive
+																	? 'bg-red-500/20 text-red-400 border border-red-500/40 animate-pulse'
+																	: 'bg-slate-800 text-slate-400'
+															}`}>
+																Buzzer: {corridorProgress.buzzerActive ? 'ON (85dB)' : 'OFF'}
+															</span>
+														</div>
+
+														<div className="grid grid-cols-4 gap-1.5 text-center text-[10px]">
+															{(['north', 'east', 'south', 'west'] as const).map((dir) => {
+																const isApproach = corridorProgress.approachDirection.toLowerCase() === dir;
+																const lightVal = (corridorProgress.signalLights as any)?.[dir] || (isApproach && corridorProgress.signalState === 'EMERGENCY_ACTIVE' ? 'GREEN_BLUE' : 'RED');
+																const isGreenBlue = lightVal.includes('GREEN');
+																return (
+																	<div
+																		key={dir}
+																		className={`p-1.5 rounded-lg border flex flex-col items-center justify-center transition-all ${
+																			isApproach
+																				? 'border-blue-400 bg-blue-950/40'
+																				: 'border-slate-800 bg-slate-950/60'
+																		}`}
+																	>
+																		<span className="text-[9px] uppercase font-extrabold text-slate-300">
+																			{dir.slice(0, 1).toUpperCase()} {isApproach ? '★' : ''}
+																		</span>
+																		<div className="flex items-center gap-1 mt-1">
+																			<span
+																				className={`h-2.5 w-2.5 rounded-full shadow-sm ${
+																					isGreenBlue
+																						? 'bg-emerald-400 shadow-emerald-400/80 animate-ping'
+																						: 'bg-red-500 shadow-red-500/80'
+																				}`}
+																			/>
+																			<span className={`text-[8px] font-mono font-bold ${
+																				isGreenBlue ? 'text-emerald-300' : 'text-red-400'
+																			}`}>
+																				{isGreenBlue ? 'GRN+BLU' : 'RED'}
+																			</span>
+																		</div>
+																	</div>
+																);
+															})}
+														</div>
+													</div>
+
+													{/* Multi-Ambulance Conflict Arbitration Banner */}
+													{(corridorProgress.priorityStatus === 'WAITING' || corridorProgress.isRerouteRecommended || conflictAlert) && (
+														<div className="bg-amber-950/80 border border-amber-500/60 rounded-xl p-2.5 space-y-1.5 animate-in slide-in-from-top-1">
+															<div className="flex items-center justify-between">
+																<div className="flex items-center gap-1.5 text-amber-300 font-bold text-xs">
+																	<AlertTriangle className="h-4 w-4 shrink-0 text-amber-400" />
+																	<span>Multi-Ambulance Priority Arbitration</span>
+																</div>
+																<Badge className="bg-amber-500 text-slate-950 text-[9px] font-extrabold">
+																	{corridorProgress.priorityStatus === 'WAITING' ? 'IN QUEUE' : 'CONFLICT'}
+																</Badge>
+															</div>
+															<p className="text-[11px] text-amber-200">
+																{corridorProgress.conflictMessage || conflictAlert?.message || 'Another emergency vehicle has active priority at this intersection.'}
+															</p>
+															{corridorProgress.isRerouteRecommended && (
+																<Button
+																	size="sm"
+																	onClick={() => {
+																		if (currentPosition && selectedHospital) {
+																			void triggerAutomaticReroute(currentPosition, selectedHospital);
+																		}
+																	}}
+																	disabled={isRerouting}
+																	className="w-full bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs h-7 mt-1 shadow"
+																>
+																	{isRerouting ? <RefreshCw className="h-3 w-3 mr-1.5 animate-spin" /> : <Split className="h-3 w-3 mr-1.5" />}
+																	Recalculate Faster Avoidance Route
+																</Button>
+															)}
+														</div>
+													)}
+
+													{/* Junction Progression Stepper */}
+													{corridorProgress.junctionSequence && corridorProgress.junctionSequence.length > 0 && (
+														<div className="flex items-center gap-1.5 overflow-x-auto py-1 scrollbar-none text-[10px]">
+															{corridorProgress.junctionSequence.map((seq, sIdx) => {
+																const isCurrent = seq.junction_id === corridorProgress.currentJunctionId;
+																return (
+																	<div
+																		key={seq.junction_id || sIdx}
+																		className={`flex items-center gap-1 px-2 py-1 rounded-md shrink-0 border ${
+																			seq.cleared
+																				? 'bg-slate-900 text-slate-400 border-slate-800'
+																				: isCurrent
+																				? 'bg-emerald-950/80 text-emerald-300 border-emerald-500/60 font-bold ring-1 ring-emerald-500/40'
+																				: 'bg-slate-950 text-slate-400 border-slate-800'
+																		}`}
+																	>
+																		{seq.cleared ? (
+																			<Check className="h-3 w-3 text-slate-400" />
+																		) : (
+																			<span className="h-2 w-2 rounded-full bg-emerald-400 shrink-0" />
+																		)}
+																		<span className="truncate max-w-[80px]">{seq.name}</span>
+																	</div>
+																);
+															})}
+														</div>
+													)}
+												</div>
+											)}
 										</div>
 									)}
 

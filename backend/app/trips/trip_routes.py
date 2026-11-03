@@ -24,6 +24,7 @@ from app.utils.serializers import doc_to_dict
 from app.models.schemas import AuditLog, AuditSearchFilters, AuditLogCreate
 from app.realtime.event_broadcaster import broadcaster
 from app.services.misuse_detection_service import MisuseDetectionService
+from app.services.corridor_intelligence_service import CorridorIntelligenceService, SignalState
 
 router = APIRouter(prefix="/api/trip", tags=["Trip Management"])
 
@@ -197,6 +198,8 @@ class LocationUpdatePayload(BaseModel):
     tripId: str = Field(..., description="Active trip ID")
     latitude: float = Field(..., description="Current latitude")
     longitude: float = Field(..., description="Current longitude")
+    heading: Optional[int] = Field(0, description="Compass heading in degrees (0-360)")
+    speedKmh: Optional[float] = Field(None, description="Current speed in km/h")
     timestamp: Optional[int] = Field(None, description="GPS timestamp in milliseconds")
     gpsAccuracyM: Optional[float] = Field(None, description="GPS accuracy in meters")
     batteryLevel: Optional[float] = Field(None, description="Device battery percentage")
@@ -558,6 +561,20 @@ async def location_update(payload: LocationUpdatePayload, request: Request):
             }}
         )
 
+        # Real-time Route-Aware Corridor Intelligence & Signal Preemption
+        corridor_info = None
+        try:
+            h_deg = int(payload.heading or 0)
+            corridor_info = await CorridorIntelligenceService.evaluate_ambulance_progress(
+                trip=active_trip,
+                latitude=payload.latitude,
+                longitude=payload.longitude,
+                speed_kmh=live_speed_kmh,
+                heading=h_deg
+            )
+        except Exception as ci_err:
+            print(f"Corridor intelligence evaluation error: {ci_err}")
+
         # Smart Ambulance Misuse & Deviation Detection
         try:
             await MisuseDetectionService.analyze_location_update(
@@ -689,6 +706,11 @@ async def end_trip(payload: TripEndPayload, request: Request):
     if isinstance(started_at, datetime):
         total_duration_min = max(1, int((now - started_at).total_seconds() / 60.0))
 
+    try:
+        await CorridorIntelligenceService.handle_route_deviation(str(oid), [])
+    except Exception as ce:
+        print(f"Error releasing junctions on trip end: {ce}")
+
     await db.trips.update_one(
         {"_id": oid},
         {"$set": {
@@ -732,6 +754,11 @@ async def cancel_trip(payload: TripEndPayload, request: Request):
     query = {"_id": oid, "status": "ACTIVE"}
     if role == "driver":
         query["driverId"] = str(user_id)
+
+    try:
+        await CorridorIntelligenceService.handle_route_deviation(str(oid), [])
+    except Exception as ce:
+        print(f"Error releasing junctions on trip cancel: {ce}")
 
     res = await db.trips.update_one(
         query,

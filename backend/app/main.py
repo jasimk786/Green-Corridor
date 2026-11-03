@@ -201,11 +201,27 @@ async def ambulance_hardware_update(payload: dict):
 
         await db.trips.update_one({"_id": active_trip["_id"]}, {"$set": update_fields})
 
+        # Evaluate Corridor Intelligence & Preemption
+        corridor_status = None
+        if lat is not None and lon is not None:
+            try:
+                from app.services.corridor_intelligence_service import CorridorIntelligenceService
+                corridor_status = await CorridorIntelligenceService.evaluate_ambulance_progress(
+                    trip=active_trip,
+                    latitude=float(lat),
+                    longitude=float(lon),
+                    speed_kmh=float(payload.get("speed", 0.0) or 0.0),
+                    heading=int(payload.get("heading", 0) or 0)
+                )
+            except Exception as ce:
+                logger.error("Corridor intelligence error on HTTP hardware update: %s", ce)
+
     return {
         "status": "success",
         "emergency": is_emergency,
         "recordedAt": now_iso,
         "activeTripLinked": active_trip is not None,
+        "corridorStatus": corridor_status,
     }
 
 
@@ -301,11 +317,32 @@ async def websocket_ambulance_endpoint(websocket: WebSocket):
                         "timestamp": now_iso,
                     })
 
-                # Acknowledge back to ESP32
+                # Evaluate Corridor Intelligence & 500m Preemption
+                corridor_res = {}
+                try:
+                    from app.services.corridor_intelligence_service import CorridorIntelligenceService
+                    corridor_res = await CorridorIntelligenceService.evaluate_ambulance_progress(
+                        trip=active_trip,
+                        latitude=lat,
+                        longitude=lon,
+                        speed_kmh=speed,
+                        heading=heading
+                    )
+                except Exception as ce:
+                    logger.error("Corridor intelligence error on WebSocket update: %s", ce)
+
+                # Acknowledge back to ESP32 with live corridor instruction
                 await websocket.send_text(json.dumps({
                     "status": "ok",
                     "corridor_active": True,
                     "trip_id": trip_id,
+                    "current_junction": corridor_res.get("currentJunctionName"),
+                    "distance_to_next_m": corridor_res.get("distanceToNextJunctionM"),
+                    "approach": corridor_res.get("approachDirection"),
+                    "signal_state": corridor_res.get("signalState"),
+                    "lights": corridor_res.get("signalLights"),
+                    "priority_status": corridor_res.get("priorityStatus"),
+                    "conflict_status": corridor_res.get("conflictStatus"),
                 }))
             else:
                 await websocket.send_text(json.dumps({

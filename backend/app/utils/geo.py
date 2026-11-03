@@ -50,3 +50,6 @@ def nearest_distance_to_route(point: Tuple[float, float], route_coords: List[Tup
         if d < min_dist:
             min_dist = d
     return min_dist
+
+
+calculate_distance_km = haversine
