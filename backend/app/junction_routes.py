@@ -84,7 +84,26 @@ async def update_junction(junction_id: str, payload: JunctionIn, request: Reques
 @router.delete("/{junction_id}", summary="Delete a junction")
 async def delete_junction(junction_id: str, request: Request):
     _require_tmc(request)
-    result = await db.junctions.delete_one({"junction_id": junction_id})
+    from bson import ObjectId
+    query = {"junction_id": junction_id}
+    if ObjectId.is_valid(junction_id):
+        query = {"$or": [{"junction_id": junction_id}, {"_id": ObjectId(junction_id)}]}
+    result = await db.junctions.delete_one(query)
     if result.deleted_count == 0:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Junction not found")
     return {"status": "deleted", "junction_id": junction_id}
+
+@router.patch("/{junction_id}/toggle", summary="Toggle junction active status")
+async def toggle_junction_status(junction_id: str, request: Request):
+    _require_tmc(request)
+    from bson import ObjectId
+    query = {"junction_id": junction_id}
+    if ObjectId.is_valid(junction_id):
+        query = {"$or": [{"junction_id": junction_id}, {"_id": ObjectId(junction_id)}]}
+    junc = await db.junctions.find_one(query)
+    if not junc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Junction not found")
+    new_status = not junc.get("active", True)
+    await db.junctions.update_one(query, {"$set": {"active": new_status}})
+    updated = await db.junctions.find_one(query)
+    return doc_to_dict(updated)

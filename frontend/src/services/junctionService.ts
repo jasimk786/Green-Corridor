@@ -41,4 +41,8 @@ export const junctionApi = {
     const response = await api.delete<{ status: string; junction_id: string }>(`/junctions/${junctionId}`);
     return response.data;
   },
+  toggleStatus: async (junctionId: string): Promise<Junction> => {
+    const response = await api.patch<Junction>(`/junctions/${junctionId}/toggle`);
+    return response.data;
+  },
 };
