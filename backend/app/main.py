@@ -87,6 +87,8 @@ from app.problem_statement_routes import router as problem_statement_router
 app.include_router(problem_statement_router)
 from app.realtime.event_broadcaster import router as realtime_router
 app.include_router(realtime_router)
+from app.health_routes import router as health_router
+app.include_router(health_router)
 
 
 @app.on_event("startup")
@@ -115,6 +117,21 @@ async def startup_event():
         logger.info("Green Corridor database indexes initialized successfully!")
     except Exception as e:
         logger.warning(f"Database index creation deferred on startup: {e}")
+
+    # Launch System Health background watchdog loop (runs every 3.0 seconds)
+    async def _health_watchdog_loop():
+        from app.services.system_health_service import SystemHealthService
+        while True:
+            try:
+                await asyncio.sleep(3.0)
+                await SystemHealthService.run_health_watchdog()
+            except asyncio.CancelledError:
+                break
+            except Exception as w_err:
+                logger.error("Health watchdog error: %s", w_err)
+
+    asyncio.create_task(_health_watchdog_loop())
+    logger.info("Green Corridor System Health Watchdog started!")
     logger.info("Green Corridor Backend started successfully!")
 
 

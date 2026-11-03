@@ -288,6 +288,18 @@ export const TmcMap: React.FC = () => {
       ].slice(0, 20));
     });
 
+    const unsubPriorityIncident = realtimeService.subscribe('tmc:priority_incident', (data: any) => {
+      if (!data) return;
+      setNotifications(prev => [
+        {
+          id: `priority-inc-${Date.now()}`,
+          msg: `🚨 ${data.severity}: ${data.type.replace(/_/g, ' ')} - ${data.description}`,
+          at: Date.now(),
+        },
+        ...prev,
+      ].slice(0, 20));
+    });
+
     return () => {
       unsubLocation();
       unsubRoute();
@@ -295,6 +307,7 @@ export const TmcMap: React.FC = () => {
       unsubCorridorPriority();
       unsubCorridorCleared();
       unsubCorridorConflict();
+      unsubPriorityIncident();
     };
   }, []);
 

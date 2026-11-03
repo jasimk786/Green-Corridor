@@ -255,6 +255,8 @@ class CorridorIntelligenceService:
         if is_emergency and has_priority:
             # Stage A: Approaching within Preemption Radius (<= 500m)
             if dist_m <= radius_m and current_signal_state in {SignalState.NORMAL, SignalState.PREPARING}:
+                from app.services.system_health_service import SystemHealthService
+                await SystemHealthService.capture_previous_signal_state(j_id, j_state.get("lights", {}))
                 await cls._transition_junction_state(
                     junction_id=j_id,
                     new_state=SignalState.EMERGENCY_ACTIVE,
@@ -263,9 +265,17 @@ class CorridorIntelligenceService:
                     approach_dir=target_dir
                 )
                 current_signal_state = SignalState.EMERGENCY_ACTIVE
+                await SystemHealthService.record_trip_timeline(
+                    trip_id=trip_id,
+                    event_name="PREEMPTION_ACTIVE",
+                    severity="INFO",
+                    description=f"Green Corridor priority active at {next_junc['name']} ({target_dir.upper()} approach)",
+                    metadata={"junction_id": j_id, "distance_m": round(dist_m, 1)}
+                )
 
             # Stage B: Ambulance Crossing (<= 85m from junction center)
             elif dist_m <= CROSSING_THRESHOLD_M and current_signal_state == SignalState.EMERGENCY_ACTIVE:
+                from app.services.system_health_service import SystemHealthService
                 await cls._transition_junction_state(
                     junction_id=j_id,
                     new_state=SignalState.AMBULANCE_CROSSING,
@@ -274,6 +284,13 @@ class CorridorIntelligenceService:
                     approach_dir=target_dir
                 )
                 current_signal_state = SignalState.AMBULANCE_CROSSING
+                await SystemHealthService.record_trip_timeline(
+                    trip_id=trip_id,
+                    event_name="AMBULANCE_CROSSING",
+                    severity="INFO",
+                    description=f"Ambulance is crossing junction {next_junc['name']}",
+                    metadata={"junction_id": j_id, "distance_m": round(dist_m, 1)}
+                )
 
             # Stage C: GPS-Based Clearance (Vehicle crossed and moved > 120m past junction)
             elif (
@@ -319,6 +336,24 @@ class CorridorIntelligenceService:
                     "clearedJunctionName": next_junc["name"],
                     "timestamp": datetime.utcnow().isoformat()
                 })
+
+                # Verify signal restoration with System Health Service
+                from app.services.system_health_service import SystemHealthService
+                await SystemHealthService.verify_signal_restoration(
+                    junction_id=j_id,
+                    ambulance_id=ambulance_id,
+                    trip_id=trip_id,
+                    actual_state=j_state["state"],
+                    actual_lights=j_state["lights"],
+                    expected_state="NORMAL"
+                )
+                await SystemHealthService.record_trip_timeline(
+                    trip_id=trip_id,
+                    event_name="JUNCTION_CLEARED",
+                    severity="INFO",
+                    description=f"Ambulance cleared {next_junc['name']}. Normal traffic signal verified restored.",
+                    metadata={"junction_id": j_id, "cleared_at": datetime.utcnow().isoformat()}
+                )
 
                 # Promote next waiting ambulance if any
                 await cls._release_junction(j_id, trip_id)
