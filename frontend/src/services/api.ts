@@ -272,6 +272,17 @@ export const tripApi = {
     return response.data as { status: string; switchCount?: number; lastSwitchedAt?: string };
   },
 
+  sendEmergencyCommand: async (payload: { ambulance_id: string; emergency: boolean; timestamp?: number; trip_id?: string }) => {
+    const response = await api.post('/trip/emergency-command', payload, { timeout: 7000 });
+    return response.data as {
+      status: 'ACKNOWLEDGED' | 'CONTROLLER_NOT_RESPONDING';
+      message: string;
+      priority_granted: boolean;
+      controller_status?: string;
+      ambulance_id?: string;
+    };
+  },
+
   triggerManualAlert: async (tripId: string, payload?: { reason?: string; latitude?: number; longitude?: number }) => {
     const response = await api.post('/trip/manual-alert', { tripId, ...payload }, { timeout: 8000 });
     return response.data as { status: string; tripId: string; reason?: string };

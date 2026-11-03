@@ -929,6 +929,7 @@ const DriverDashboard: React.FC = () => {
 	const [activeTripId, setActiveTripId] = useState<string | null>(null);
 	const [isEmergencyTriggering, setIsEmergencyTriggering] = useState(false);
 	const [isEmergencyClearing, setIsEmergencyClearing] = useState(false);
+	const [emergencyHardwareStatus, setEmergencyHardwareStatus] = useState<'IDLE' | 'WAITING_ACK' | 'PRIORITY_GRANTED' | 'NOT_RESPONDING'>('IDLE');
 	const [routeSwitchMeta, setRouteSwitchMeta] = useState<RouteSwitchMeta>({ count: 0 });
 	const [tripHistory, setTripHistory] = useState<TripHistoryItem[]>([]);
 	const [activeSteps, setActiveSteps] = useState<NavigationStep[]>([]);
@@ -1755,51 +1756,89 @@ const DriverDashboard: React.FC = () => {
 	};
 
 	const handleEmergencyButtonPress = async () => {
-		if (!activeTripId || isEmergencyTriggering) {
+		if (isEmergencyTriggering) {
 			return;
 		}
 
 		setIsEmergencyTriggering(true);
+		setEmergencyHardwareStatus('WAITING_ACK');
 		try {
+			const ambId = ambulanceInfo?.vehicleNumber || 'AMB001';
 			const pos = latestPositionRef.current;
-			await tripApi.triggerManualAlert(activeTripId, {
-				reason: 'Driver virtual emergency button pressed',
-				latitude: pos?.[0],
-				longitude: pos?.[1],
+
+			// Direct Driver Software -> Render -> Traffic Master ESP32 -> Signal Handshake
+			const res = await tripApi.sendEmergencyCommand({
+				ambulance_id: ambId,
+				emergency: true,
+				timestamp: Date.now(),
+				trip_id: activeTripId || undefined,
 			});
 
-			toast({
-				title: 'Emergency Trigger Sent',
-				description: 'Traffic priority request dispatched. Keep moving safely.',
-			});
-			speakDriverAlert('Emergency priority requested. Proceed carefully.');
+			if (res.status === 'ACKNOWLEDGED' || res.priority_granted) {
+				setEmergencyHardwareStatus('PRIORITY_GRANTED');
+				toast({
+					title: '🚨 Emergency Active',
+					description: 'Signal Priority Granted by Traffic Master ESP32.',
+				});
+				speakDriverAlert('Emergency Active. Signal priority granted.');
+			} else {
+				setEmergencyHardwareStatus('NOT_RESPONDING');
+				toast({
+					title: '⚠️ Traffic Controller Not Responding',
+					description: 'Physical Traffic Master did not acknowledge within 5s. Proceed with caution.',
+					variant: 'destructive',
+				});
+				speakDriverAlert('Warning. Traffic controller not responding.');
+			}
+
+			// Also log in trip if active
+			if (activeTripId) {
+				void tripApi.triggerManualAlert(activeTripId, {
+					reason: 'Driver hardware emergency handshake triggered',
+					latitude: pos?.[0],
+					longitude: pos?.[1],
+				}).catch(() => {});
+			}
 		} catch (_error) {
+			setEmergencyHardwareStatus('NOT_RESPONDING');
 			toast({
-				title: 'Emergency Trigger Failed',
-				description: 'Could not send emergency request. Check network and retry.',
+				title: '⚠️ Traffic Controller Not Responding',
+				description: 'Could not contact Traffic Master. Network timeout.',
 				variant: 'destructive',
 			});
+			speakDriverAlert('Warning. Traffic controller not responding.');
 		} finally {
 			setIsEmergencyTriggering(false);
 		}
 	};
 
 	const handleEmergencyOffButtonPress = async () => {
-		if (!activeTripId || isEmergencyClearing) {
+		if (isEmergencyClearing) {
 			return;
 		}
 
 		setIsEmergencyClearing(true);
 		try {
-			await tripApi.clearManualAlert(activeTripId, {
-				reason: 'Driver cleared emergency from dashboard',
+			const ambId = ambulanceInfo?.vehicleNumber || 'AMB001';
+			await tripApi.sendEmergencyCommand({
+				ambulance_id: ambId,
+				emergency: false,
+				timestamp: Date.now(),
+				trip_id: activeTripId || undefined,
 			});
 
+			setEmergencyHardwareStatus('IDLE');
 			toast({
 				title: 'Emergency Cleared',
-				description: 'Priority override turned off.',
+				description: 'Traffic signals restored to normal cycle.',
 			});
 			speakDriverAlert('Emergency cleared. Continue normal route.');
+
+			if (activeTripId) {
+				void tripApi.clearManualAlert(activeTripId, {
+					reason: 'Driver cleared emergency from dashboard',
+				}).catch(() => {});
+			}
 		} catch (_error) {
 			toast({
 				title: 'Emergency Clear Failed',
@@ -2524,6 +2563,34 @@ const DriverDashboard: React.FC = () => {
 														)}
 													</div>
 												</div>
+
+												{/* Hardware Handshake Real-Time Status */}
+												{emergencyHardwareStatus === 'PRIORITY_GRANTED' && (
+													<div className="p-3 rounded-xl bg-emerald-500/20 border-2 border-emerald-500 text-emerald-300 font-black text-xs flex items-center justify-between shadow-lg animate-in fade-in slide-in-from-top-1">
+														<div className="flex items-center gap-2">
+															<span className="h-3 w-3 rounded-full bg-emerald-400 animate-ping shrink-0" />
+															<span>🚨 Emergency Active — Signal Priority Granted</span>
+														</div>
+														<Badge className="bg-emerald-600 text-white font-mono text-[9px]">ACK RECEIVED</Badge>
+													</div>
+												)}
+
+												{emergencyHardwareStatus === 'NOT_RESPONDING' && (
+													<div className="p-3 rounded-xl bg-red-500/20 border-2 border-red-500 text-red-300 font-black text-xs flex items-center justify-between shadow-lg animate-in shake">
+														<div className="flex items-center gap-2">
+															<AlertTriangle className="h-4 w-4 text-red-400 shrink-0" />
+															<span>⚠️ Traffic Controller Not Responding</span>
+														</div>
+														<Badge variant="destructive" className="font-mono text-[9px]">NO ACK (5s)</Badge>
+													</div>
+												)}
+
+												{emergencyHardwareStatus === 'WAITING_ACK' && (
+													<div className="p-2.5 rounded-xl bg-amber-500/20 border border-amber-500 text-amber-300 font-bold text-xs flex items-center gap-2 animate-pulse">
+														<Loader2 className="h-4 w-4 animate-spin text-amber-400" />
+														<span>Dispatching Emergency to Traffic Master ESP32... Awaiting Physical ACK</span>
+													</div>
+												)}
 
 												{/* Priority & Complete Trip Controls */}
 												<div className="grid grid-cols-2 gap-2 pt-1">

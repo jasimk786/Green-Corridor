@@ -30,6 +30,7 @@ PUBLIC_ROUTES = [
     "/api/problem-statements",
     "/api/emergency/ambulance/update",
     "/api/trip/hardware-button",
+    "/api/trip/emergency-command",
 ]
 
 

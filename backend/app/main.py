@@ -8,6 +8,10 @@ load_dotenv(Path(__file__).resolve().parents[1] / '.env')
 load_dotenv()
 
 from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
+import asyncio
+from pydantic import BaseModel
+from typing import Dict, Optional, Any
+import uuid
 import json
 from fastapi.middleware.cors import CORSMiddleware
 from app.auth.auth_routes import router as auth_router, legacy_router as auth_legacy_router
@@ -371,3 +375,163 @@ async def websocket_ambulance_endpoint(websocket: WebSocket):
         logger.info("Ambulance ESP32 hardware disconnected from WebSocket.")
     except Exception as e:
         logger.warning(f"Ambulance WebSocket stream error: {e}")
+
+
+# =====================================================================
+# TRAFFIC MASTER ESP32 WEBSOCKET & EMERGENCY HARDWARE HANDSHAKE
+# =====================================================================
+active_traffic_masters: Dict[str, WebSocket] = {}
+pending_emergency_acks: Dict[str, asyncio.Future] = {}
+
+
+@app.websocket("/ws/traffic-master")
+async def websocket_traffic_master_endpoint(websocket: WebSocket):
+    """
+    Persistent bi-directional WebSocket connection for physical Traffic Master ESP32.
+    - Receives live controller registration and state acknowledgements.
+    - Pushes real-time EMERGENCY preemption commands to change physical LED signals and buzzer.
+    """
+    await websocket.accept()
+    controller_id = f"TM-{uuid.uuid4().hex[:4].upper()}"
+    active_traffic_masters[controller_id] = websocket
+    logger.info("Traffic Master ESP32 connected: %s (/ws/traffic-master)", controller_id)
+
+    try:
+        # Send initial connection confirmation
+        await websocket.send_text(json.dumps({
+            "type": "CONNECTION_ESTABLISHED",
+            "controller_id": controller_id,
+            "status": "ONLINE"
+        }))
+
+        while True:
+            data_str = await websocket.receive_text()
+            if not data_str:
+                continue
+
+            try:
+                msg = json.loads(data_str)
+            except Exception:
+                continue
+
+            msg_type = msg.get("type")
+            amb_id = str(msg.get("ambulance_id") or "ANY")
+
+            # Check if this is an EMERGENCY_ACK from physical ESP32
+            if msg_type in {"EMERGENCY_ACK", "PRIORITY_ACK"}:
+                logger.info("Received EMERGENCY_ACK from Traffic Master for ambulance: %s", amb_id)
+                # Resolve pending future for this ambulance if waiting
+                if amb_id in pending_emergency_acks and not pending_emergency_acks[amb_id].done():
+                    pending_emergency_acks[amb_id].set_result(msg)
+                # Also resolve generic future if waiting on "ANY"
+                if "ANY" in pending_emergency_acks and not pending_emergency_acks["ANY"].done():
+                    pending_emergency_acks["ANY"].set_result(msg)
+
+            elif msg_type == "HEARTBEAT":
+                await websocket.send_text(json.dumps({
+                    "type": "HEARTBEAT_ACK",
+                    "time": datetime.utcnow().isoformat()
+                }))
+
+    except WebSocketDisconnect:
+        logger.info("Traffic Master ESP32 disconnected: %s", controller_id)
+    except Exception as e:
+        logger.warning("Traffic Master WebSocket error (%s): %s", controller_id, e)
+    finally:
+        active_traffic_masters.pop(controller_id, None)
+
+
+class EmergencyCommandPayload(BaseModel):
+    ambulance_id: str = "AMB001"
+    emergency: bool = True
+    timestamp: Optional[int] = None
+    trip_id: Optional[str] = None
+
+
+@app.post("/api/trip/emergency-command")
+async def handle_emergency_command(payload: EmergencyCommandPayload):
+    """
+    Direct Driver Software -> Render -> Traffic Master ESP32 -> Signal -> ACK Flow.
+    1. Validates ambulance ID.
+    2. Broadcasts emergency command to connected physical Traffic Master ESP32(s).
+    3. Awaits physical acknowledgement (EMERGENCY_ACK) up to 5.0 seconds.
+    4. Returns exact physical status to Driver Software.
+    """
+    amb_id = payload.ambulance_id.strip() or "AMB001"
+    now_ts = payload.timestamp or int(datetime.utcnow().timestamp() * 1000)
+
+    # Check if any Traffic Master ESP32 is currently connected
+    if not active_traffic_masters:
+        logger.warning("No Traffic Master ESP32 connected to backend (/ws/traffic-master)")
+        return {
+            "status": "CONTROLLER_NOT_RESPONDING",
+            "message": "Traffic Controller Not Responding (No ESP32 connected)",
+            "priority_granted": False,
+            "emergency": payload.emergency,
+            "ambulance_id": amb_id,
+            "timestamp": now_ts,
+        }
+
+    # Prepare command for ESP32
+    command = {
+        "type": "EMERGENCY" if payload.emergency else "EMERGENCY_CLEAR",
+        "ambulance_id": amb_id,
+        "emergency": payload.emergency,
+        "timestamp": now_ts,
+    }
+
+    # Create a Future to wait for physical ACK from ESP32
+    loop = asyncio.get_running_loop()
+    ack_future = loop.create_future()
+    pending_emergency_acks[amb_id] = ack_future
+
+    try:
+        # Send command to all connected Traffic Masters
+        command_json = json.dumps(command)
+        dead_controllers = []
+        for c_id, ws in list(active_traffic_masters.items()):
+            try:
+                await ws.send_text(command_json)
+                logger.info("Dispatched emergency command to Traffic Master %s: %s", c_id, command_json)
+            except Exception as e:
+                logger.warning("Failed sending command to %s: %s", c_id, e)
+                dead_controllers.append(c_id)
+
+        for c_id in dead_controllers:
+            active_traffic_masters.pop(c_id, None)
+
+        if not active_traffic_masters:
+            return {
+                "status": "CONTROLLER_NOT_RESPONDING",
+                "message": "Traffic Controller Not Responding",
+                "priority_granted": False,
+                "emergency": payload.emergency,
+                "ambulance_id": amb_id,
+                "timestamp": now_ts,
+            }
+
+        # Await physical acknowledgement with a 5.0 second timeout
+        try:
+            ack_msg = await asyncio.wait_for(ack_future, timeout=5.0)
+            logger.info("Physical ACK verified from ESP32: %s", ack_msg)
+            return {
+                "status": "ACKNOWLEDGED",
+                "message": "Signal Priority Granted",
+                "priority_granted": True,
+                "controller_status": ack_msg.get("status", "EMERGENCY_ACTIVE"),
+                "ambulance_id": amb_id,
+                "timestamp": now_ts,
+            }
+        except asyncio.TimeoutError:
+            logger.warning("Traffic Master ESP32 did not acknowledge within 5.0s timeout")
+            return {
+                "status": "CONTROLLER_NOT_RESPONDING",
+                "message": "Traffic Controller Not Responding",
+                "priority_granted": False,
+                "emergency": payload.emergency,
+                "ambulance_id": amb_id,
+                "timestamp": now_ts,
+            }
+
+    finally:
+        pending_emergency_acks.pop(amb_id, None)
