@@ -2667,6 +2667,68 @@ const DriverDashboard: React.FC = () => {
 														</div>
 													</div>
 												)}
+
+												{/* Direct Hardware Handshake Test Buttons (Standby Mode) */}
+												<div className="pt-2 mt-2 border-t border-slate-200 dark:border-slate-800 space-y-2">
+													{emergencyHardwareStatus === 'PRIORITY_GRANTED' && (
+														<div className="p-2.5 rounded-xl bg-emerald-500/20 border-2 border-emerald-500 text-emerald-300 font-black text-xs flex items-center justify-between shadow-lg animate-in fade-in">
+															<div className="flex items-center gap-2">
+																<span className="h-2.5 w-2.5 rounded-full bg-emerald-400 animate-ping shrink-0" />
+																<span>🚨 Emergency Active — Signal Priority Granted</span>
+															</div>
+															<Badge className="bg-emerald-600 text-white font-mono text-[9px]">ACK RECEIVED</Badge>
+														</div>
+													)}
+
+													{emergencyHardwareStatus === 'NOT_RESPONDING' && (
+														<div className="p-2.5 rounded-xl bg-red-500/20 border-2 border-red-500 text-red-300 font-black text-xs flex items-center justify-between shadow-lg animate-in shake">
+															<div className="flex items-center gap-2">
+																<AlertTriangle className="h-4 w-4 text-red-400 shrink-0" />
+																<span>⚠️ Traffic Controller Not Responding</span>
+															</div>
+															<Badge variant="destructive" className="font-mono text-[9px]">NO ACK (5s)</Badge>
+														</div>
+													)}
+
+													{emergencyHardwareStatus === 'WAITING_ACK' && (
+														<div className="p-2 rounded-xl bg-amber-500/20 border border-amber-500 text-amber-300 font-bold text-xs flex items-center gap-2 animate-pulse">
+															<Loader2 className="h-4 w-4 animate-spin text-amber-400" />
+															<span>Dispatching to Traffic Master ESP32... Awaiting Physical ACK</span>
+														</div>
+													)}
+
+													<div className="grid grid-cols-2 gap-2">
+														<Button
+															size="sm"
+															variant="destructive"
+															className="w-full font-bold h-9 bg-red-600 hover:bg-red-700 text-white text-xs shadow-sm"
+															onClick={handleEmergencyButtonPress}
+															disabled={isEmergencyTriggering || isEmergencyClearing}
+														>
+															{isEmergencyTriggering ? (
+																<Loader2 className="h-4 w-4 animate-spin" />
+															) : (
+																<>
+																	<AlertTriangle className="h-3.5 w-3.5 mr-1" />
+																	EMERGENCY ON
+																</>
+															)}
+														</Button>
+														<Button
+															size="sm"
+															variant="outline"
+															className="w-full font-bold h-9 text-xs border-slate-300 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800"
+															onClick={handleEmergencyOffButtonPress}
+															disabled={isEmergencyTriggering || isEmergencyClearing}
+														>
+															{isEmergencyClearing ? (
+																<Loader2 className="h-4 w-4 animate-spin" />
+															) : (
+																'EMERGENCY OFF'
+															)}
+														</Button>
+													</div>
+												</div>
 											</div>
 										)}
 									</div>
