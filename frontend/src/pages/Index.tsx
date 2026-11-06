@@ -1,3 +1,4 @@
+import { PrivacyPolicyModal, TermsOfServiceModal } from '@/components/LegalModals';
 import { Link } from 'react-router-dom';
 import { useEffect, useState } from 'react';
 import { AmbulanceIntro } from '@/components/AmbulanceIntro';
@@ -62,6 +63,9 @@ const FeatureCard = ({ icon: Icon, title, desc, tag }: { icon: React.ElementType
 );
 
 const Index = () => {
+  const [privacyOpen, setPrivacyOpen] = useState(false);
+  const [termsOpen, setTermsOpen] = useState(false);
+
   const { user } = useAuth();
   const { toast } = useToast();
   const [pendingDrivers, setPendingDrivers] = useState<Driver[]>([]);
@@ -732,6 +736,8 @@ const Index = () => {
               <a href="#how-it-works" className="hover:text-blue-600 dark:hover:text-blue-400 transition-colors">How It Works</a>
               <a href="#features" className="hover:text-blue-600 dark:hover:text-blue-400 transition-colors">Features</a>
               <a href="#contact" className="hover:text-blue-600 dark:hover:text-blue-400 transition-colors">Contact</a>
+              <button type="button" onClick={() => setPrivacyOpen(true)} className="hover:text-blue-600 dark:hover:text-blue-400 transition-colors">Privacy Policy</button>
+              <button type="button" onClick={() => setTermsOpen(true)} className="hover:text-blue-600 dark:hover:text-blue-400 transition-colors">Terms of Service</button>
               <Link to="/login" className="font-semibold text-blue-600 dark:text-blue-400 hover:underline">Portal Sign In →</Link>
             </div>
           </div>
@@ -744,6 +750,8 @@ const Index = () => {
             </div>
           </div>
         </div>
+        <PrivacyPolicyModal isOpen={privacyOpen} onClose={() => setPrivacyOpen(false)} />
+        <TermsOfServiceModal isOpen={termsOpen} onClose={() => setTermsOpen(false)} />
       </footer>
     </div>
     </>

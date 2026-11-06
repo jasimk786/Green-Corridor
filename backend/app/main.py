@@ -1,3 +1,4 @@
+from contextlib import asynccontextmanager
 import os
 import logging
 from pathlib import Path
@@ -31,12 +32,67 @@ import logging
 logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(name)s - %(levelname)s - %(message)s')
 logger = logging.getLogger(__name__)
 
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    logger.info("Starting Green Corridor Backend...")
+    try:
+        await db.users.create_index("email", unique=True)
+        for coll in [db.admins, db.tmc_users, db.medical_officers, db.drivers]:
+            await coll.create_index("email", unique=True, sparse=True)
+            await coll.create_index("username", unique=True, sparse=True)
+
+        await db.drivers.create_index("driverId", unique=True, sparse=True)
+
+        await db.trips.create_index([("status", 1), ("startedAt", -1)])
+        await db.trip_locations.create_index([("tripId", 1), ("timestamp", -1)])
+        await db.users.create_index("username", unique=True, sparse=True)
+        await db.users.create_index("driverId", unique=True, sparse=True)
+        try:
+            await db.hospitals.create_index("registrationNumber", unique=True, sparse=True)
+        except Exception:
+            try:
+                await db.hospitals.drop_index("registrationNumber_1")
+                await db.hospitals.create_index("registrationNumber", unique=True, sparse=True)
+            except Exception:
+                pass
+        logger.info("Green Corridor database indexes initialized successfully!")
+    except Exception as e:
+        logger.warning(f"Database index creation deferred on startup: {e}")
+
+    # Launch System Health background watchdog loop (runs every 3.0 seconds)
+    watchdog_task = None
+    async def _health_watchdog_loop():
+        from app.services.system_health_service import SystemHealthService
+        while True:
+            try:
+                await asyncio.sleep(3.0)
+                await SystemHealthService.run_health_watchdog()
+            except asyncio.CancelledError:
+                break
+            except Exception as w_err:
+                logger.error("Health watchdog error: %s", w_err)
+
+    watchdog_task = asyncio.create_task(_health_watchdog_loop())
+    logger.info("Green Corridor System Health Watchdog started!")
+    logger.info("Green Corridor Backend started successfully!")
+
+    yield
+
+    if watchdog_task and not watchdog_task.done():
+        watchdog_task.cancel()
+        try:
+            await watchdog_task
+        except asyncio.CancelledError:
+            pass
+    logger.info("Green Corridor Backend shutdown complete.")
+
 app = FastAPI(
     title="Green Corridor Backend",
     description="Smart Traffic Management System for Emergency Vehicles.",
     version="1.0.0",
     docs_url="/docs",
-    redoc_url="/redoc"
+    redoc_url="/redoc",
+    lifespan=lifespan
 )
 
 origins = [
@@ -95,48 +151,7 @@ from app.health_routes import router as health_router
 app.include_router(health_router)
 
 
-@app.on_event("startup")
-async def startup_event():
-    logger.info("Starting Green Corridor Backend...")
-    try:
-        await db.users.create_index("email", unique=True)
-        for coll in [db.admins, db.tmc_users, db.medical_officers, db.drivers]:
-            await coll.create_index("email", unique=True, sparse=True)
-            await coll.create_index("username", unique=True, sparse=True)
-
-        await db.drivers.create_index("driverId", unique=True, sparse=True)
-
-        await db.trips.create_index([("status", 1), ("startedAt", -1)])
-        await db.trip_locations.create_index([("tripId", 1), ("timestamp", -1)])
-        await db.users.create_index("username", unique=True, sparse=True)
-        await db.users.create_index("driverId", unique=True, sparse=True)
-        try:
-            await db.hospitals.create_index("registrationNumber", unique=True, sparse=True)
-        except Exception:
-            try:
-                await db.hospitals.drop_index("registrationNumber_1")
-                await db.hospitals.create_index("registrationNumber", unique=True, sparse=True)
-            except Exception:
-                pass
-        logger.info("Green Corridor database indexes initialized successfully!")
-    except Exception as e:
-        logger.warning(f"Database index creation deferred on startup: {e}")
-
-    # Launch System Health background watchdog loop (runs every 3.0 seconds)
-    async def _health_watchdog_loop():
-        from app.services.system_health_service import SystemHealthService
-        while True:
-            try:
-                await asyncio.sleep(3.0)
-                await SystemHealthService.run_health_watchdog()
-            except asyncio.CancelledError:
-                break
-            except Exception as w_err:
-                logger.error("Health watchdog error: %s", w_err)
-
-    asyncio.create_task(_health_watchdog_loop())
-    logger.info("Green Corridor System Health Watchdog started!")
-    logger.info("Green Corridor Backend started successfully!")
+# Startup and background tasks now handled via FastAPI lifespan
 
 
 @app.get("/", tags=["Health"])

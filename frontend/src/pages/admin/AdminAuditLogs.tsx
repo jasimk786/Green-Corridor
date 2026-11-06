@@ -1,3 +1,5 @@
+import { TableSkeleton } from '@/components/loading/SkeletonLoader';
+import { InfiniteScroll } from '@/components/loading/InfiniteScroll';
 import React, { useEffect, useState } from 'react';
 import { RefreshCw, Search } from 'lucide-react';
 import { adminExtApi } from '@/services/api';
@@ -24,6 +26,7 @@ const AdminAuditLogs: React.FC = () => {
   const [isLoading, setIsLoading] = useState(true);
   const [search, setSearch] = useState('');
   const [error, setError] = useState('');
+  const [displayCount, setDisplayCount] = useState(25);
 
   const load = async () => {
     setIsLoading(true);
@@ -40,6 +43,11 @@ const AdminAuditLogs: React.FC = () => {
   };
 
   useEffect(() => { void load(); }, []);
+
+  const hasMore = displayCount < filtered.length;
+  const loadMore = async () => {
+    setDisplayCount(prev => Math.min(prev + 20, filtered.length));
+  };
 
   const filtered = logs.filter((l) => {
     if (!search) return true;
@@ -76,7 +84,9 @@ const AdminAuditLogs: React.FC = () => {
           <CardTitle>{isLoading ? 'Loading...' : `${filtered.length} log${filtered.length !== 1 ? 's' : ''}`}</CardTitle>
         </CardHeader>
         <CardContent>
-          {filtered.length === 0 && !isLoading ? (
+          {isLoading ? (
+            <TableSkeleton rows={8} columns={7} />
+          ) : filtered.length === 0 ? (
             <p className="py-8 text-center text-sm text-muted-foreground">No audit logs found.</p>
           ) : (
             <div className="overflow-x-auto">
@@ -93,7 +103,7 @@ const AdminAuditLogs: React.FC = () => {
                   </TableRow>
                 </TableHeader>
                 <TableBody>
-                  {filtered.map((log) => (
+                  {filtered.slice(0, displayCount).map((log) => (
                     <TableRow key={log.id}>
                       <TableCell className="whitespace-nowrap text-xs">
                         {log.timestamp ? new Date(log.timestamp).toLocaleString() : '—'}
@@ -113,6 +123,14 @@ const AdminAuditLogs: React.FC = () => {
                 </TableBody>
               </Table>
             </div>
+          )}
+          {!isLoading && filtered.length > 0 && (
+            <InfiniteScroll
+              hasMore={hasMore}
+              isLoading={false}
+              onLoadMore={loadMore}
+              endMessage={`Showing all ${filtered.length} audit logs`}
+            />
           )}
         </CardContent>
       </Card>

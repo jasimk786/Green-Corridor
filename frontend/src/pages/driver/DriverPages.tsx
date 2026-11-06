@@ -1,3 +1,4 @@
+import { PullToRefresh } from '@/components/loading/PullToRefresh';
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import React, { useEffect, useState } from 'react';
 import { AlertTriangle, Building2, CheckCircle2, Clock, History, Loader2, Navigation, Search, ShieldCheck } from 'lucide-react';
@@ -480,6 +481,18 @@ export const DriverHospitals: React.FC = () => {
             </div>
           </div>
 
+          <PullToRefresh
+            onRefresh={async () => {
+              if (pos) {
+                try {
+                  const data = await fetchHospitalsNear(pos[0], pos[1]);
+                  setHospitals(data);
+                } catch (e) {
+                  console.error(e);
+                }
+              }
+            }}
+          >
           <div className="space-y-2 overflow-y-auto pr-1 flex-1 rounded-lg">
             {filteredHospitals.length === 0 ? (
               <div className="py-12 text-center text-sm text-muted-foreground border rounded-lg bg-slate-50 dark:bg-slate-900/30">
@@ -581,6 +594,7 @@ export const DriverHospitals: React.FC = () => {
               </>
             )}
           </div>
+          </PullToRefresh>
         </div>
 
         {/* Map View */}

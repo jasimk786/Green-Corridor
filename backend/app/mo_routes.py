@@ -45,6 +45,11 @@ async def get_mo_hospitals(request: Request):
 @router.put("/hospitals/{hospital_id}")
 async def update_mo_hospital(hospital_id: str, request: Request):
     _require_mo(request)
+    user_hospital_id = getattr(request.state, "hospital_id", None)
+    user_role = getattr(request.state, "role", None)
+    # IDOR Prevention: Medical Officers may only modify their assigned hospital profile
+    if user_role != "admin" and user_hospital_id and str(user_hospital_id) != str(hospital_id):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied: Cannot modify another hospital's profile")
     # Get JSON payload
     data = await request.json()
     

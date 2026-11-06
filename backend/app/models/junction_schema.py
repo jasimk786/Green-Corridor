@@ -1,4 +1,4 @@
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ConfigDict
 from typing import Dict
 
 class Approach(BaseModel):
@@ -16,8 +16,8 @@ class JunctionSchema(BaseModel):
         ..., description="Mapping of directions (north/east/south/west) to their signal configuration"
     )
 
-    class Config:
-        schema_extra = {
+    model_config = ConfigDict(
+        json_schema_extra={
             "example": {
                 "junction_id": "JUNC-001",
                 "name": "Main Junction",
@@ -31,3 +31,4 @@ class JunctionSchema(BaseModel):
                 }
             }
         }
+    )

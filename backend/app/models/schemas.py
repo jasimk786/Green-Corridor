@@ -1,4 +1,4 @@
-from pydantic import BaseModel, EmailStr, Field, field_validator
+from pydantic import BaseModel, EmailStr, Field, field_validator, ConfigDict
 from typing import Optional
 
 
@@ -90,8 +90,7 @@ class UserOut(BaseModel):
     createdAt: Optional[str]
     updatedAt: Optional[str]
 
-    class Config:
-        orm_mode = True
+    model_config = ConfigDict(from_attributes=True)
 
 
 # Audit Log Models
@@ -107,8 +106,7 @@ class AuditLog(BaseModel):
     ip_address: Optional[str] = None
     success: bool = True
 
-    class Config:
-        orm_mode = True
+    model_config = ConfigDict(from_attributes=True)
 
 
 class AuditSearchFilters(BaseModel):

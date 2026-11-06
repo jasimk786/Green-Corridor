@@ -169,3 +169,4 @@ export const ProfileSkeleton: React.FC<{ className?: string }> = ({ className })
 };
 
 export default SkeletonLoader;
+

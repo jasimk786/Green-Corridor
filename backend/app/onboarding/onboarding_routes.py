@@ -93,8 +93,10 @@ async def tmc_stats(request: Request):
     _require(request, {"tmc-operator", "tmc-supervisor"})
     return {
         "activeEmergencies": await db.trips.count_documents({"status": "ACTIVE"}),
-        "ambulances": await db.users.count_documents({"role": "driver", "status": {"$in": ["ACTIVE", "APPROVED"]}}),
-        "ambulances": await db.drivers.count_documents({"status": {"$in": ["ACTIVE", "APPROVED"]}}),
+        "ambulances": max(
+            await db.drivers.count_documents({"status": {"$in": ["ACTIVE", "APPROVED"]}}),
+            await db.users.count_documents({"role": "driver", "status": {"$in": ["ACTIVE", "APPROVED"]}})
+        ),
         "signals": await db.devices.count_documents({"type": {"$regex": "signal", "$options": "i"}}),
         "alerts": await db.audit_logs.count_documents({"module": {"$in": ["Emergency", "Alert"]}}),
     }

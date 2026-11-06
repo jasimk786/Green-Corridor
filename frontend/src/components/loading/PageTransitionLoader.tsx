@@ -43,3 +43,4 @@ export const PageTransitionLoader: React.FC<PageTransitionLoaderProps> = ({
 };
 
 export default PageTransitionLoader;
+

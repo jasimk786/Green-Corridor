@@ -70,3 +70,4 @@ export const FullScreenLoader: React.FC<FullScreenLoaderProps> = ({
 };
 
 export default FullScreenLoader;
+

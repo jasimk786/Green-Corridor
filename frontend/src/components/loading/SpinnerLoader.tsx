@@ -53,3 +53,4 @@ export const SpinnerLoader: React.FC<SpinnerLoaderProps> = ({
 };
 
 export default SpinnerLoader;
+
