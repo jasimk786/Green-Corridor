@@ -29,6 +29,7 @@ import { realtimeService } from '@/services/realtimeService';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { StatsGridSkeleton } from '@/components/loading/SkeletonLoader';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
@@ -191,8 +192,8 @@ const AdminMonitoring: React.FC = () => {
           )}
         </div>
         <div className="flex items-center gap-2">
-          <Button variant="outline" size="sm" onClick={() => void loadData()} disabled={isLoading}>
-            <RefreshCw className={`h-4 w-4 mr-2 ${isLoading ? 'animate-spin' : ''}`} />
+          <Button variant="outline" size="sm" onClick={() => void loadData()} isLoading={isLoading} loadingText="Verifying...">
+            <RefreshCw className="h-4 w-4 mr-2" />
             Sync Diagnostics
           </Button>
         </div>

@@ -6,6 +6,7 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
+import { TableSkeleton } from '@/components/loading/SkeletonLoader';
 
 interface LiveAmb {
   tripId: string; driverName?: string; ambulanceNumber?: string; destination?: string;
@@ -75,8 +76,8 @@ export const TmcAmbulances: React.FC = () => {
           <Badge variant="secondary" className="text-base px-4 py-2">
             <Ambulance className="h-4 w-4 mr-2" />{ambulances.length} Active
           </Badge>
-          <Button variant="outline" size="sm" onClick={() => void load()} disabled={isLoading}>
-            <RefreshCw className={`h-4 w-4 mr-2 ${isLoading ? 'animate-spin' : ''}`} />
+          <Button variant="outline" size="sm" onClick={() => void load()} isLoading={isLoading} loadingText="Refreshing...">
+            <RefreshCw className="h-4 w-4 mr-2" />
             Refresh
           </Button>
         </div>
@@ -85,7 +86,9 @@ export const TmcAmbulances: React.FC = () => {
       <Card>
         <CardHeader><CardTitle>Active Fleet</CardTitle></CardHeader>
         <CardContent>
-          {ambulances.length === 0 && !isLoading ? (
+          {isLoading && ambulances.length === 0 ? (
+            <TableSkeleton rows={4} cols={8} hasHeader={false} className="border-0 shadow-none rounded-none" />
+          ) : ambulances.length === 0 ? (
             <p className="py-8 text-center text-sm text-muted-foreground">No active ambulances right now.</p>
           ) : (
             <div className="overflow-x-auto">

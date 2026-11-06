@@ -3,6 +3,7 @@ import { Navigate, useLocation } from 'react-router-dom';
 import { useAuth } from '@/contexts/AuthContext';
 import { UserRole } from '@/types';
 import { ForcePasswordChange } from './ForcePasswordChange';
+import { FullScreenLoader } from '@/components/loading/FullScreenLoader';
 
 interface ProtectedRouteProps {
   children: React.ReactNode;
@@ -26,12 +27,10 @@ const ProtectedRoute: React.FC<ProtectedRouteProps> = ({ children, allowedRoles 
 
   if (isLoading) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-background">
-        <div className="flex flex-col items-center gap-4">
-          <div className="h-12 w-12 animate-spin rounded-full border-4 border-primary border-t-transparent" />
-          <p className="text-muted-foreground">Loading...</p>
-        </div>
-      </div>
+      <FullScreenLoader
+        message="Authenticating session..."
+        submessage="Verifying credentials & corridor access permissions"
+      />
     );
   }
 

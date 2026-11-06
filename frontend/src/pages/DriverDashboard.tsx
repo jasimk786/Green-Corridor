@@ -9,6 +9,7 @@ import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
 import { useToast } from '@/hooks/use-toast';
 import { Ambulance, MapPin, Clock, AlertTriangle, X, LogOut, Loader2, RefreshCw, Building2, Stethoscope, CheckCircle2, Radio, Activity, ShieldCheck, Copy, Check, ChevronDown, ChevronUp, Navigation, Volume2, VolumeX, Search, Zap, Split } from 'lucide-react';
 import { Input } from '@/components/ui/input';
+import { ListSkeleton } from '@/components/loading/SkeletonLoader';
 import { realtimeService } from '@/services/realtimeService';
 import { CornerUpRight, CornerUpLeft, ArrowUp, Flag, Milestone } from 'lucide-react';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
@@ -2804,7 +2805,9 @@ const DriverDashboard: React.FC = () => {
 												</div>
 
 												<div className="flex-1 overflow-y-auto space-y-2 pr-1 max-h-[460px] rounded-lg">
-													{filteredHospitals.length === 0 ? (
+													{isLoadingHospitals && hospitals.length === 0 ? (
+														<ListSkeleton count={4} />
+													) : filteredHospitals.length === 0 ? (
 														<div className="text-center py-8 text-slate-500 text-xs space-y-2">
 															<p>No hospitals found in this radius or search query.</p>
 															{searchRadiusKm !== 'all' && (

@@ -6,6 +6,7 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
+import { TableSkeleton, SkeletonLoader } from '@/components/loading/SkeletonLoader';
 
 interface Hospital {
   id: string;
@@ -212,10 +213,7 @@ const AdminHospitals: React.FC = () => {
 
         <CardContent className="p-0">
           {isLoading ? (
-            <div className="py-16 text-center text-sm text-slate-500">
-              <RefreshCw className="h-6 w-6 animate-spin mx-auto text-blue-500 mb-2" />
-              Loading hospital directory...
-            </div>
+            <TableSkeleton rows={5} cols={6} hasHeader={false} className="border-0 shadow-none rounded-none" />
           ) : filteredHospitals.length === 0 ? (
             <div className="py-16 text-center px-4">
               <Building2 className="h-10 w-10 text-slate-300 dark:text-slate-600 mx-auto mb-3" />

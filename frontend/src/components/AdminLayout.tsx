@@ -34,7 +34,9 @@ const AdminLayout: React.FC<AdminLayoutProps> = ({ children }) => {
       {/* Mobile Header */}
       <header className="fixed top-0 left-0 right-0 z-50 flex h-16 items-center justify-between bg-sidebar px-4 lg:hidden">
         <div className="flex items-center gap-3">
-          <Ambulance className="h-6 w-6 text-sidebar-foreground" />
+          <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-white dark:bg-slate-800 p-1 shadow-sm ring-1 ring-slate-200 dark:ring-slate-700">
+            <img src="/logo-icon.png" alt="Green Corridor" className="h-full w-full object-contain" />
+          </div>
           <span className="text-lg font-semibold text-sidebar-foreground">Green Corridor</span>
         </div>
         <Button
@@ -57,8 +59,8 @@ const AdminLayout: React.FC<AdminLayoutProps> = ({ children }) => {
         <div className="flex h-full flex-col">
           {/* Logo */}
           <div className="hidden lg:flex h-20 items-center gap-3 px-6 border-b border-sidebar-border">
-            <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-sidebar-accent">
-              <Ambulance className="h-5 w-5 text-sidebar-foreground" />
+            <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-white dark:bg-slate-800 p-1.5 shadow-sm ring-1 ring-slate-200 dark:ring-slate-700">
+              <img src="/logo-icon.png" alt="Green Corridor" className="h-full w-full object-contain" />
             </div>
             <div>
               <h1 className="text-lg font-semibold text-sidebar-foreground">Green Corridor</h1>

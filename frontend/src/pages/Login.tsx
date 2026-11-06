@@ -196,12 +196,12 @@ const Login: React.FC = () => {
               </CardContent>
 
               <CardFooter className="flex flex-col gap-3">
-                <Button type="submit" className="w-full" size="lg" disabled={isLoading}>
-                  {isLoading ? (
-                    <><div className="h-4 w-4 mr-2 animate-spin rounded-full border-2 border-primary-foreground border-t-transparent" />Authenticating...</>
-                  ) : (
-                    <><ShieldCheck className="mr-2 h-4 w-4" />Sign In</>
-                  )}
+                <Button type="submit" className="w-full" size="lg" isLoading={isLoading} loadingText="Authenticating...">
+
+
+
+                  <ShieldCheck className="mr-2 h-4 w-4" />Sign In
+
                 </Button>
                 <Button
                   type="button"

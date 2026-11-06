@@ -287,7 +287,7 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ children, role
         {/* Mobile Header */}
         <header className="flex h-16 items-center justify-between bg-white/95 dark:bg-slate-900/95 backdrop-blur-md px-4 border-b border-slate-200 dark:border-slate-800 shadow-sm z-20 md:hidden shrink-0">
           <div className="flex items-center min-w-0">
-            <div className="flex items-center justify-center w-8 h-8 rounded-lg bg-blue-600/10 text-blue-600 mr-2 shrink-0">
+            <div className="flex items-center justify-center w-8 h-8 rounded-lg bg-white dark:bg-slate-800 ring-1 ring-slate-200 dark:ring-slate-700 shadow-sm mr-2 shrink-0">
               <img src="/logo-icon.png" alt="Green Corridor" className="w-full h-full object-contain p-0.5" />
             </div>
             <div className="flex flex-col min-w-0">

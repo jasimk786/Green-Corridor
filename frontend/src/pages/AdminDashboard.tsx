@@ -7,6 +7,7 @@ import { DashboardLayout } from '@/components/layouts/DashboardLayout';
 import { adminApi, adminExtApi } from '@/services/api';
 import { Badge } from '@/components/ui/badge';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { StatsGridSkeleton } from '@/components/loading/SkeletonLoader';
 
 interface RecordItem { id?: string; name?: string; email?: string; phone?: string; address?: string; registrationNumber?: string; status?: string; role?: string; module?: string; action?: string; timestamp?: string; createdAt?: string; hospitalId?: string; hospitalName?: string; }
 interface Metric { label: string; value: number; icon: LucideIcon; color: string; }
@@ -77,21 +78,25 @@ const AdminDashboard: React.FC = () => {
           </div>
         </div>
 
-        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-          {metrics.map(({ label, value, icon: Icon, color }) => (
-            <Card key={label} className="border-slate-200 dark:border-slate-800 shadow-sm hover:shadow-md transition-shadow">
-              <CardContent className="flex items-center gap-4 p-6">
-                <div className={`p-3 rounded-xl bg-slate-50 dark:bg-slate-900 ring-1 ring-inset ring-slate-200 dark:ring-slate-800 ${color.replace('text-', 'text-')}`}>
-                  <Icon className={`h-6 w-6 ${color}`} />
-                </div>
-                <div>
-                  <p className="text-sm font-medium text-slate-500 dark:text-slate-400">{label}</p>
-                  <p className="text-3xl font-bold text-slate-900 dark:text-slate-100">{isLoading ? '—' : value}</p>
-                </div>
-              </CardContent>
-            </Card>
-          ))}
-        </div>
+        {isLoading ? (
+          <StatsGridSkeleton count={8} />
+        ) : (
+          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            {metrics.map(({ label, value, icon: Icon, color }) => (
+              <Card key={label} className="border-slate-200 dark:border-slate-800 shadow-sm hover:shadow-md transition-shadow">
+                <CardContent className="flex items-center gap-4 p-6">
+                  <div className={`p-3 rounded-xl bg-slate-50 dark:bg-slate-900 ring-1 ring-inset ring-slate-200 dark:ring-slate-800 ${color.replace('text-', 'text-')}`}>
+                    <Icon className={`h-6 w-6 ${color}`} />
+                  </div>
+                  <div>
+                    <p className="text-sm font-medium text-slate-500 dark:text-slate-400">{label}</p>
+                    <p className="text-3xl font-bold text-slate-900 dark:text-slate-100">{value}</p>
+                  </div>
+                </CardContent>
+              </Card>
+            ))}
+          </div>
+        )}
 
         <div className="grid gap-6 lg:grid-cols-2">
           <Card className="border-slate-200 dark:border-slate-800 shadow-sm">

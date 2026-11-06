@@ -48,16 +48,20 @@ import { TmcDashboard } from "./pages/tmc/TmcDashboard";
 import AdminDrivers from "./pages/admin/AdminDrivers";
 import LiveTracking from "./pages/LiveTracking";
 import AdminDevices from "./pages/AdminDevices";
+import { ProgressBar } from "@/components/loading/ProgressBar";
+import { LoadingProvider } from "@/contexts/LoadingContext";
 
 const queryClient = new QueryClient();
 
 const App = () => (
   <QueryClientProvider client={queryClient}>
     <AuthProvider>
-      <TooltipProvider>
+      <LoadingProvider>
+        <TooltipProvider>
         <Toaster />
         <Sonner />
         <BrowserRouter>
+          <ProgressBar />
           <Routes>
             {/* Public Routes */}
             <Route path="/" element={<><TopNav /><Index /></>} />
@@ -131,6 +135,7 @@ const App = () => (
           </Routes>
         </BrowserRouter>
       </TooltipProvider>
+      </LoadingProvider>
     </AuthProvider>
   </QueryClientProvider>
 );

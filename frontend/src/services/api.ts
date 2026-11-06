@@ -35,14 +35,22 @@ api.interceptors.request.use(
     config.headers['ngrok-skip-browser-warning'] = 'true';
     const token = localStorage.getItem('token');
     if (token) config.headers.Authorization = `Bearer ${token}`;
+    if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('gc-api-start'));
     return config;
   },
-  (error) => Promise.reject(error)
+  (error) => {
+    if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('gc-api-end'));
+    return Promise.reject(error);
+  }
 );
 
 api.interceptors.response.use(
-  (response) => response,
+  (response) => {
+    if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('gc-api-end'));
+    return response;
+  },
   (error: AxiosError) => {
+    if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('gc-api-end'));
     if (error.response?.status === 401) {
       const url = error.config?.url || '';
       if (!url.includes('/auth/login') && !url.includes('/auth/me') && !url.includes('/auth/signup') && !window.location.pathname.includes('/login')) {
