@@ -44,11 +44,6 @@ const AdminAuditLogs: React.FC = () => {
 
   useEffect(() => { void load(); }, []);
 
-  const hasMore = displayCount < filtered.length;
-  const loadMore = async () => {
-    setDisplayCount(prev => Math.min(prev + 20, filtered.length));
-  };
-
   const filtered = logs.filter((l) => {
     if (!search) return true;
     const q = search.toLowerCase();
@@ -59,6 +54,11 @@ const AdminAuditLogs: React.FC = () => {
       (l.role || '').toLowerCase().includes(q)
     );
   });
+
+  const hasMore = displayCount < filtered.length;
+  const loadMore = async () => {
+    setDisplayCount(prev => Math.min(prev + 20, filtered.length));
+  };
 
   return (
     <div className="space-y-6">
@@ -85,7 +85,7 @@ const AdminAuditLogs: React.FC = () => {
         </CardHeader>
         <CardContent>
           {isLoading ? (
-            <TableSkeleton rows={8} columns={7} />
+            <TableSkeleton rows={8} cols={7} />
           ) : filtered.length === 0 ? (
             <p className="py-8 text-center text-sm text-muted-foreground">No audit logs found.</p>
           ) : (

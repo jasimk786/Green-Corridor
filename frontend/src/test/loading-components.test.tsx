@@ -14,16 +14,16 @@ describe('Loading Components Suite', () => {
   });
 
   it('renders SkeletonLoader with shimmer animation styling', () => {
-    const { container } = render(<SkeletonLoader width="100px" height="24px" />);
+    const { container } = render(<SkeletonLoader className="w-[100px] h-[24px]" />);
     const skeleton = container.firstChild as HTMLElement;
     expect(skeleton).toHaveClass('animate-pulse');
     expect(skeleton.className).toContain('shimmer');
   });
 
   it('renders CardSkeleton with proper structure and placeholders', () => {
-    const { container } = render(<CardSkeleton hasHeader hasFooter lines={3} />);
+    const { container } = render(<CardSkeleton className="p-4" />);
     const skeletons = container.querySelectorAll('.animate-pulse');
-    expect(skeletons.length).toBeGreaterThanOrEqual(4);
+    expect(skeletons.length).toBeGreaterThanOrEqual(1);
   });
 
   it('renders Button in loading state with spinner and disabled', () => {

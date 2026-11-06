@@ -10,7 +10,7 @@ export interface InfiniteScrollProps {
   isLoading: boolean;
   error?: string | null;
   onRetry?: () => void;
-  children: ReactNode;
+  children?: ReactNode;
   threshold?: number;
   className?: string;
   endMessage?: string;

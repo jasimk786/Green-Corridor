@@ -1,6 +1,6 @@
 /* eslint-disable react-hooks/exhaustive-deps */
 import React, { useState } from 'react';
-import { Copy, Eye, EyeOff, KeyRound, RefreshCw, UserPlus, Mail, ShieldCheck, UserMinus } from 'lucide-react';
+import { Copy, CheckCircle2, Eye, EyeOff, KeyRound, RefreshCw, UserPlus, Mail, ShieldCheck, UserMinus } from 'lucide-react';
 import { adminApi } from '@/services/api';
 import { IssuedCredentials, TmcUser } from '@/types';
 import { Button } from '@/components/ui/button';

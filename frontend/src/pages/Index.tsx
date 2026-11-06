@@ -15,7 +15,7 @@ import {
   Ambulance, Shield, MapPin, Clock, Users, ArrowRight, Radio,
   Route as RouteIcon, UserCheck, UserX, Mail, Phone, FileText,
   Car, Activity, Zap, Globe, ChevronRight, Star, HeartPulse,
-  Building2, Siren, CheckCircle2, Send, HelpCircle, PhoneCall,
+  Building2, Siren, CheckCircle2, Check, Send, HelpCircle, PhoneCall,
   AlertTriangle, Navigation, ShieldCheck
 } from 'lucide-react';
 
