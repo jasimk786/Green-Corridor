@@ -718,12 +718,12 @@ const Index = () => {
         <div className="max-w-6xl mx-auto space-y-8">
           <div className="flex flex-col md:flex-row items-center justify-between gap-6">
             <div className="flex items-center gap-3">
-              <div className="h-9 w-9 rounded-xl bg-blue-600 text-white flex items-center justify-center shadow-md">
-                <Ambulance className="h-5 w-5" />
+              <div className="h-10 w-10 rounded-xl bg-white dark:bg-slate-800 flex items-center justify-center shadow-md p-1 ring-1 ring-slate-200 dark:ring-slate-700">
+                <img src="/logo-icon.png" alt="Green Corridor Logo" className="h-full w-full object-contain" />
               </div>
               <div>
                 <span className="font-bold text-slate-900 dark:text-slate-100 text-base">Green Corridor</span>
-                <span className="block text-[10px] uppercase font-semibold text-slate-500">Smart Emergency Traffic Network</span>
+                <span className="block text-[10px] uppercase font-semibold text-slate-500">Saving seconds, securing lives.</span>
               </div>
             </div>
 

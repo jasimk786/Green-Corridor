@@ -27,8 +27,8 @@ const TopNav: React.FC = () => {
 
         {/* Logo */}
         <Link to="/" className="flex items-center gap-3 group shrink-0">
-          <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-blue-600/10 dark:bg-blue-500/10 group-hover:bg-blue-600/20 dark:group-hover:bg-blue-500/20 transition-colors duration-200 ring-1 ring-inset ring-blue-500/20">
-            <Ambulance className="h-5 w-5 text-blue-600 dark:text-blue-400" />
+          <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-white dark:bg-slate-800 shadow-sm ring-1 ring-slate-200 dark:ring-slate-700/80 p-1 group-hover:scale-105 transition-transform duration-200">
+            <img src="/logo-icon.png" alt="Green Corridor Logo" className="h-full w-full object-contain" />
           </div>
           <div className="flex flex-col">
             <span className="text-lg font-bold text-slate-900 dark:text-slate-100 tracking-tight leading-tight flex items-center gap-1.5">

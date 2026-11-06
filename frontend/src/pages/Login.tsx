@@ -89,8 +89,8 @@ const Login: React.FC = () => {
       <div className="hidden lg:flex lg:w-1/2 gradient-hero items-center justify-center p-12">
         <div className="max-w-md text-center">
           <div className="mb-8 flex justify-center">
-            <div className="rounded-full bg-white/10 p-6 backdrop-blur-sm">
-              <Ambulance className="h-16 w-16 text-white" />
+            <div className="rounded-2xl bg-white p-5 shadow-2xl">
+              <img src="/logo-icon.png" alt="Green Corridor" className="h-20 w-20 object-contain drop-shadow-md" />
             </div>
           </div>
           <h1 className="mb-4 text-4xl font-bold text-white">Green Corridor</h1>
@@ -112,8 +112,8 @@ const Login: React.FC = () => {
       <div className="flex w-full lg:w-1/2 items-center justify-center p-6 sm:p-12 overflow-y-auto">
         <Card className="w-full max-w-md shadow-medium animate-fade-in">
           <CardHeader className="space-y-1 text-center">
-            <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-full bg-primary/10 lg:hidden">
-              <Ambulance className="h-7 w-7 text-primary" />
+            <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-white p-2 shadow-sm ring-1 ring-slate-200 lg:hidden">
+              <img src="/logo-icon.png" alt="Green Corridor" className="h-9 w-9 object-contain" />
             </div>
             <CardTitle className="text-2xl font-bold">System Portal</CardTitle>
             <CardDescription>Select your role and authenticate to continue</CardDescription>
