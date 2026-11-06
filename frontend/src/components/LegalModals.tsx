@@ -128,3 +128,4 @@ export const TermsOfServiceModal: React.FC<LegalModalProps> = ({ isOpen, onClose
     </Dialog>
   );
 };
+
