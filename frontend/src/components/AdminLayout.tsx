@@ -42,6 +42,7 @@ const AdminLayout: React.FC<AdminLayoutProps> = ({ children }) => {
         <Button
           variant="ghost"
           size="icon"
+          aria-label="Toggle navigation menu"
           onClick={() => setIsSidebarOpen(!isSidebarOpen)}
           className="text-sidebar-foreground hover:bg-sidebar-accent"
         >

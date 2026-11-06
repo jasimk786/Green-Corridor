@@ -79,7 +79,7 @@ const AdminMonitoring: React.FC = () => {
     const unsubAlert = realtimeService.subscribe('system:incident_alert', (newInc: Incident) => {
       setIncidents(prev => [newInc, ...prev.filter(i => i.incident_id !== newInc.incident_id)]);
       toast({
-        title: `🚨 ${newInc.severity}: ${newInc.type.replace(/_/g, ' ')}`,
+        title: `${newInc.severity}: ${newInc.type.replace(/_/g, ' ')}`,
         description: newInc.description,
         variant: newInc.severity === 'CRITICAL' ? 'destructive' : 'default',
       });
@@ -486,7 +486,7 @@ const AdminMonitoring: React.FC = () => {
                         <td className="p-3"><Badge className="bg-emerald-500/20 text-emerald-700 border-none">{j.ts}</Badge></td>
                         <td className="p-3 font-mono">{j.state}</td>
                         <td className="p-3 font-mono">{j.drops} dropped</td>
-                        <td className="p-3"><span className="text-emerald-600 font-bold">✓ {j.rest}</span></td>
+                        <td className="p-3"><span className="text-emerald-600 font-bold"><CheckCircle2 className="h-3.5 w-3.5 inline mr-1" /> {j.rest}</span></td>
                         <td className="p-3 text-right"><Badge className="bg-emerald-600 text-white font-bold">{j.status}</Badge></td>
                       </tr>
                     ))}
@@ -545,11 +545,11 @@ const AdminMonitoring: React.FC = () => {
                             <Badge variant="outline">STANDBY</Badge>
                           )}
                         </td>
-                        <td className="p-3"><span className="text-emerald-600 font-bold">✓ HEALTHY</span></td>
-                        <td className="p-3"><span className="text-emerald-600 font-bold">✓ {amb.gps}</span></td>
-                        <td className="p-3"><span className="text-emerald-600 font-bold">✓ {amb.emergency_button}</span></td>
-                        <td className="p-3"><span className="text-emerald-600 font-bold">✓ {amb.lora}</span></td>
-                        <td className="p-3"><span className="text-emerald-600 font-bold">✓ {amb.websocket}</span></td>
+                        <td className="p-3"><span className="text-emerald-600 font-bold"><CheckCircle2 className="h-3.5 w-3.5 inline mr-1" /> HEALTHY</span></td>
+                        <td className="p-3"><span className="text-emerald-600 font-bold"><CheckCircle2 className="h-3.5 w-3.5 inline mr-1" /> {amb.gps}</span></td>
+                        <td className="p-3"><span className="text-emerald-600 font-bold"><CheckCircle2 className="h-3.5 w-3.5 inline mr-1" /> {amb.emergency_button}</span></td>
+                        <td className="p-3"><span className="text-emerald-600 font-bold"><CheckCircle2 className="h-3.5 w-3.5 inline mr-1" /> {amb.lora}</span></td>
+                        <td className="p-3"><span className="text-emerald-600 font-bold"><CheckCircle2 className="h-3.5 w-3.5 inline mr-1" /> {amb.websocket}</span></td>
                         <td className="p-3 font-mono font-bold text-emerald-600">{amb.battery_level ? `${amb.battery_level}%` : '92%'}</td>
                         <td className="p-3 font-semibold">{amb.destination?.name || 'Apollo BGS Hospital'}</td>
                       </tr>

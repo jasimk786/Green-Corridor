@@ -43,10 +43,10 @@ export interface Notification {
 }
 
 export const severityIcons: Record<NotificationSeverity, string> = {
-  critical: "⚠️",
-  high: "🔶",
-  medium: "🔔",
-  low: "ℹ️",
+  critical: "alert-triangle",
+  high: "alert-circle",
+  medium: "bell",
+  low: "info",
 };
 
 export const severityColors: Record<NotificationSeverity, string> = {

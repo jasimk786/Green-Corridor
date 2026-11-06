@@ -6,7 +6,7 @@ import { junctionApi } from '@/services/junctionService';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Card, CardContent } from '@/components/ui/card';
-import { AlertCircle, Ambulance, Bell, Hospital, Loader2, MapPin, RefreshCw, Signal, CheckCircle2, AlertTriangle, Radio, Navigation, ShieldAlert, WifiOff } from 'lucide-react';
+import { AlertCircle, Ambulance, Bell, Hospital, Loader2, MapPin, RefreshCw, Signal, Siren, Star, CheckCircle2, AlertTriangle, Radio, Navigation, ShieldAlert, WifiOff } from 'lucide-react';
 import { realtimeService } from '@/services/realtimeService';
 import { MapCompass } from '@/components/MapCompass';
 import { MapContainer, Marker, Polyline, Popup, TileLayer, useMap, Circle as LeafletCircle } from 'react-leaflet';
@@ -27,7 +27,7 @@ const normalIcon = makeIcon('#2563eb', 'A');
 const emergencyIcon = makeIcon('#dc2626', '!');
 const hospitalIcon = makeIcon('#16a34a', 'H');
 const signalIcon = makeIcon('#f59e0b', 'S');
-const activeGreenCorridorIcon = makeIcon('#10b981', '⚡');
+const activeGreenCorridorIcon = makeIcon('#10b981', '<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2" fill="white"/></svg>');
 const currentLocationIcon = makeIcon('#7c3aed', 'You');
 
 const FitBounds: React.FC<{ points: [number, number][] }> = ({ points }) => {
@@ -120,7 +120,7 @@ const AnimatedAmbulanceMarker: React.FC<{ ambulance: LiveAmb; icon: L.DivIcon }>
           {ambulance.destination && <p>To: {ambulance.destination}</p>}
           <p>Traffic: {ambulance.trafficLevel || 'low'}{ambulance.redSignals ? ` · ${ambulance.redSignals} red signals` : ''}</p>
           {ambulance.routeDistanceKm !== undefined && <p>{ambulance.routeDistanceKm.toFixed(2)} km · ETA {ambulance.routeEtaMin !== undefined ? `${Math.round(ambulance.routeEtaMin)} min` : '—'}</p>}
-          {ambulance.isEmergency && <p className="text-destructive font-medium">⚠ Emergency Active</p>}
+          {ambulance.isEmergency && <p className="text-destructive font-medium flex items-center gap-1"><Siren className="h-3.5 w-3.5 animate-pulse inline" /> Emergency Active</p>}
         </div>
       </Popup>
     </Marker>
@@ -218,7 +218,7 @@ export const TmcMap: React.FC = () => {
       setNotifications(prev => [
         {
           id: `reroute-${data.tripId}-${Date.now()}`,
-          msg: `⚠ ${data.ambulanceNumber || 'Ambulance'} rerouted: ${data.reason || 'Traffic congestion'}`,
+          msg: `${data.ambulanceNumber || 'Ambulance'} rerouted: ${data.reason || 'Traffic congestion'}`,
           at: Date.now(),
         },
         ...prev,
@@ -281,7 +281,7 @@ export const TmcMap: React.FC = () => {
       setNotifications(prev => [
         {
           id: `conflict-${Date.now()}`,
-          msg: `⚠️ Priority Conflict: ${data.message || 'Multiple ambulances approaching intersection'}`,
+          msg: `Priority Conflict: ${data.message || 'Multiple ambulances approaching intersection'}`,
           at: Date.now(),
         },
         ...prev,
@@ -293,7 +293,7 @@ export const TmcMap: React.FC = () => {
       setNotifications(prev => [
         {
           id: `priority-inc-${Date.now()}`,
-          msg: `🚨 ${data.severity}: ${data.type.replace(/_/g, ' ')} - ${data.description}`,
+          msg: `${data.severity}: ${data.type.replace(/_/g, ' ')} - ${data.description}`,
           at: Date.now(),
         },
         ...prev,
@@ -606,7 +606,7 @@ export const TmcMap: React.FC = () => {
                         </Badge>
                       )}
                     </p>
-                    <p>Approach: <strong className="uppercase">{key}</strong> {isApproachingKey ? '★ (GREEN+BLUE PRIORITY)' : ''}</p>
+                    <p>Approach: <strong className="uppercase">{key}</strong> {isApproachingKey ? <span className="inline-flex items-center text-emerald-600 font-bold ml-1"><Star className="h-3.5 w-3.5 inline text-amber-500 fill-amber-500 mr-1" /> (GREEN+BLUE PRIORITY)</span> : null}</p>
                     {activeCorridor && (
                       <div className="mt-1.5 p-2 bg-slate-900 text-white rounded text-xs space-y-0.5">
                         <p className="font-mono text-emerald-400">Ambulance: {activeCorridor.ambulanceId}</p>

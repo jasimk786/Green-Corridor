@@ -7,7 +7,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from '@/components/ui/card';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
-import { Ambulance, ShieldCheck, AlertCircle, Shield, Car, Stethoscope, Activity } from 'lucide-react';
+import { Ambulance, Zap, ShieldCheck, AlertCircle, Shield, Car, Stethoscope, Activity } from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
 import { UserRole } from '@/types';
 
@@ -210,7 +210,7 @@ const Login: React.FC = () => {
                   className="w-full text-xs text-muted-foreground hover:text-foreground border-dashed"
                   onClick={handleQuickFill}
                 >
-                  ⚡ Fill Test Credentials ({activeRole})
+                  <Zap className="h-4 w-4 mr-1.5 inline" /> Fill Test Credentials ({activeRole})
                 </Button>
               </CardFooter>
             </form>

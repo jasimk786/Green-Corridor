@@ -7,7 +7,7 @@ import { Badge } from '@/components/ui/badge';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
 import { useToast } from '@/hooks/use-toast';
-import { Ambulance, MapPin, Clock, AlertTriangle, X, LogOut, Loader2, RefreshCw, Building2, Stethoscope, CheckCircle2, Radio, Activity, ShieldCheck, Copy, Check, ChevronDown, ChevronUp, Navigation, Volume2, VolumeX, Search, Zap, Split } from 'lucide-react';
+import { Ambulance, MapPin, Clock, AlertTriangle, X, LogOut, Loader2, RefreshCw, Building2, Stethoscope, CheckCircle2, Radio, Activity, ShieldCheck, Siren, Copy, Check, ChevronDown, ChevronUp, Navigation, Volume2, VolumeX, Search, Zap, Split } from 'lucide-react';
 import { Input } from '@/components/ui/input';
 import { ListSkeleton } from '@/components/loading/SkeletonLoader';
 import { realtimeService } from '@/services/realtimeService';
@@ -1778,14 +1778,14 @@ const DriverDashboard: React.FC = () => {
 			if (res.status === 'ACKNOWLEDGED' || res.priority_granted) {
 				setEmergencyHardwareStatus('PRIORITY_GRANTED');
 				toast({
-					title: '🚨 Emergency Active',
+					title: 'Emergency Active',
 					description: 'Signal Priority Granted by Traffic Master ESP32.',
 				});
 				speakDriverAlert('Emergency Active. Signal priority granted.');
 			} else {
 				setEmergencyHardwareStatus('NOT_RESPONDING');
 				toast({
-					title: '⚠️ Traffic Controller Not Responding',
+					title: 'Traffic Controller Not Responding',
 					description: 'Physical Traffic Master did not acknowledge within 5s. Proceed with caution.',
 					variant: 'destructive',
 				});
@@ -1803,7 +1803,7 @@ const DriverDashboard: React.FC = () => {
 		} catch (_error) {
 			setEmergencyHardwareStatus('NOT_RESPONDING');
 			toast({
-				title: '⚠️ Traffic Controller Not Responding',
+				title: 'Traffic Controller Not Responding',
 				description: 'Could not contact Traffic Master. Network timeout.',
 				variant: 'destructive',
 			});
@@ -2280,7 +2280,7 @@ const DriverDashboard: React.FC = () => {
 																		}`}
 																	>
 																		<span className="text-[9px] uppercase font-extrabold text-slate-300">
-																			{dir.slice(0, 1).toUpperCase()} {isApproach ? '★' : ''}
+																			{dir.slice(0, 1).toUpperCase()} {isApproach ? <Star className="h-2.5 w-2.5 inline text-amber-400 fill-amber-400 ml-0.5" /> : null}
 																		</span>
 																		<div className="flex items-center gap-1 mt-1">
 																			<span
@@ -2570,7 +2570,7 @@ const DriverDashboard: React.FC = () => {
 													<div className="p-3 rounded-xl bg-emerald-500/20 border-2 border-emerald-500 text-emerald-300 font-black text-xs flex items-center justify-between shadow-lg animate-in fade-in slide-in-from-top-1">
 														<div className="flex items-center gap-2">
 															<span className="h-3 w-3 rounded-full bg-emerald-400 animate-ping shrink-0" />
-															<span>🚨 Emergency Active — Signal Priority Granted</span>
+															<span className="flex items-center gap-1.5"><Siren className="h-3.5 w-3.5 text-emerald-400 shrink-0" /> Emergency Active — Signal Priority Granted</span>
 														</div>
 														<Badge className="bg-emerald-600 text-white font-mono text-[9px]">ACK RECEIVED</Badge>
 													</div>
@@ -2580,7 +2580,7 @@ const DriverDashboard: React.FC = () => {
 													<div className="p-3 rounded-xl bg-red-500/20 border-2 border-red-500 text-red-300 font-black text-xs flex items-center justify-between shadow-lg animate-in shake">
 														<div className="flex items-center gap-2">
 															<AlertTriangle className="h-4 w-4 text-red-400 shrink-0" />
-															<span>⚠️ Traffic Controller Not Responding</span>
+															<span>Traffic Controller Not Responding</span>
 														</div>
 														<Badge variant="destructive" className="font-mono text-[9px]">NO ACK (5s)</Badge>
 													</div>
@@ -2675,7 +2675,7 @@ const DriverDashboard: React.FC = () => {
 														<div className="p-2.5 rounded-xl bg-emerald-500/20 border-2 border-emerald-500 text-emerald-300 font-black text-xs flex items-center justify-between shadow-lg animate-in fade-in">
 															<div className="flex items-center gap-2">
 																<span className="h-2.5 w-2.5 rounded-full bg-emerald-400 animate-ping shrink-0" />
-																<span>🚨 Emergency Active — Signal Priority Granted</span>
+																<span className="flex items-center gap-1.5"><Siren className="h-3.5 w-3.5 text-emerald-400 shrink-0" /> Emergency Active — Signal Priority Granted</span>
 															</div>
 															<Badge className="bg-emerald-600 text-white font-mono text-[9px]">ACK RECEIVED</Badge>
 														</div>
@@ -2685,7 +2685,7 @@ const DriverDashboard: React.FC = () => {
 														<div className="p-2.5 rounded-xl bg-red-500/20 border-2 border-red-500 text-red-300 font-black text-xs flex items-center justify-between shadow-lg animate-in shake">
 															<div className="flex items-center gap-2">
 																<AlertTriangle className="h-4 w-4 text-red-400 shrink-0" />
-																<span>⚠️ Traffic Controller Not Responding</span>
+																<span>Traffic Controller Not Responding</span>
 															</div>
 															<Badge variant="destructive" className="font-mono text-[9px]">NO ACK (5s)</Badge>
 														</div>

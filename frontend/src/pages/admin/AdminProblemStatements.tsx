@@ -170,7 +170,7 @@ export const AdminProblemStatements: React.FC = () => {
     try {
       await problemStatementApi.update(statement.id || statement.code, { max_limit: desired });
       toast({
-        title: 'Limit Successfully Updated! 🎯',
+        title: 'Limit Successfully Updated!',
         description: `${statement.code} acceptance limit set to ${desired} teams.`,
       });
       await loadStatements();
@@ -252,13 +252,13 @@ export const AdminProblemStatements: React.FC = () => {
         team_domain: simTeamDomain,
       });
       toast({
-        title: 'Selection Successful! 🎉',
+        title: 'Selection Successful!',
         description: res.message,
       });
       await loadStatements();
     } catch (err: any) {
       toast({
-        title: 'Selection Rejected ⚠️',
+        title: 'Selection Rejected',
         description: err?.response?.data?.detail || err?.message,
         variant: 'destructive',
       });
@@ -408,7 +408,7 @@ export const AdminProblemStatements: React.FC = () => {
       setTestResults([...steps]);
 
       toast({
-        title: 'All 7 Test Cases Passed! ✅',
+        title: 'All 7 Test Cases Passed!',
         description: 'Domain checking and acceptance limits function with 0 errors.',
       });
       await loadStatements();

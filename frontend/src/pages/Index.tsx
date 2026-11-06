@@ -246,7 +246,7 @@ const Index = () => {
                 </div>
                 <div className="flex justify-between items-center">
                   <span className="text-slate-400">Preempted Signals</span>
-                  <span className="text-white font-medium">8 / 8 Green Cleared ✓</span>
+                  <span className="text-white font-medium">8 / 8 Green Cleared <Check className="inline h-3.5 w-3.5 text-emerald-400 ml-1" /></span>
                 </div>
                 <div className="flex justify-between items-center">
                   <span className="text-slate-400">Corridor Speed</span>
