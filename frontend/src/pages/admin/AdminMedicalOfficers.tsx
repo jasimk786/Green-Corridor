@@ -239,10 +239,7 @@ const AdminMedicalOfficers: React.FC = () => {
             <RefreshCw className={`h-4 w-4 mr-2 ${isLoading ? 'animate-spin' : ''}`} />
             Refresh
           </Button>
-          <Button size="sm" onClick={handleOpenDialog} className="bg-blue-600 hover:bg-blue-700 text-white shadow-sm">
-            <UserPlus className="h-4 w-4 mr-2" />
-            Add Medical Officer
-          </Button>
+
         </div>
       </div>
 
