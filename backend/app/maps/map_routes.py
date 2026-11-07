@@ -32,7 +32,8 @@ async def nearby_hospitals(
     Return all nearby hospitals with accurate straight-line (Haversine)
     and road driving metrics, supporting radius filtering and multi-provider discovery.
     """
-    docs = await db.hospitals.find({"status": {"$ne": "REJECTED"}}).to_list(length=300)
+    all_docs = await db.hospitals.find({}).to_list(length=500)
+    docs = [d for d in all_docs if str(d.get("status", "")).upper() not in {"REJECTED", "DELETED"}]
     result = []
     seen_names = set()
     search_term = search.strip().lower() if search else None

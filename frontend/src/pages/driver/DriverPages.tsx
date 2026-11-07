@@ -12,6 +12,7 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import { useToast } from '@/hooks/use-toast';
 import { MapCompass } from '@/components/MapCompass';
+import { REGISTERED_HOSPITALS } from '@/data/registeredHospitals';
 
 // ── Icons ─────────────────────────────────────────────────────────────────────
 const ambIcon = new L.DivIcon({
@@ -70,17 +71,54 @@ interface OverpassHospital {
 }
 
 function getFallbackHospitals(lat: number, lng: number): NearbyHosp[] {
-  return [
-    { id: 'fallback-1', name: 'City General Hospital', address: '123 Main Road', latitude: lat + 0.014, longitude: lng + 0.009, distance: haversineKm(lat, lng, lat + 0.014, lng + 0.009) },
-    { id: 'fallback-2', name: 'Metro Medical Center', address: '456 Health Avenue', latitude: lat - 0.011, longitude: lng + 0.013, distance: haversineKm(lat, lng, lat - 0.011, lng + 0.013) },
-    { id: 'fallback-3', name: 'Emergency Care Hospital', address: '789 Care Street', latitude: lat + 0.018, longitude: lng - 0.015, distance: haversineKm(lat, lng, lat + 0.018, lng - 0.015) },
-  ].sort((a, b) => a.distance - b.distance);
+  return REGISTERED_HOSPITALS.map((h) => {
+    const dist = haversineKm(lat, lng, h.latitude, h.longitude);
+    const road = Math.round(dist * 1.25 * 10) / 10;
+    return {
+      id: h.id,
+      name: h.name,
+      address: h.address,
+      latitude: h.latitude,
+      longitude: h.longitude,
+      distance: dist,
+      straightLineDistanceKm: dist,
+      roadDistanceKm: road,
+      roadDurationMin: Math.max(1, Math.round((road / 35.0) * 60.0)),
+      isVerified: h.isVerified,
+      phone: h.phone,
+      type: h.type,
+      traumaLevel: h.traumaLevel,
+      source: 'REGISTERED' as const,
+    };
+  }).sort((a, b) => a.distance - b.distance);
 }
 
 async function fetchHospitalsNear(lat: number, lng: number): Promise<NearbyHosp[]> {
   const allHospitals: Map<string, NearbyHosp> = new Map();
 
-  // 1. FAST PATH: Instant query to internal Green Corridor backend database
+  // 1. Seed instantly with all 77 verified registered hospitals of the district
+  REGISTERED_HOSPITALS.forEach((h) => {
+    const dist = haversineKm(lat, lng, h.latitude, h.longitude);
+    const road = Math.round(dist * 1.25 * 10) / 10;
+    allHospitals.set(h.id, {
+      id: h.id,
+      name: h.name,
+      address: h.address,
+      latitude: h.latitude,
+      longitude: h.longitude,
+      distance: dist,
+      straightLineDistanceKm: dist,
+      roadDistanceKm: road,
+      roadDurationMin: Math.max(1, Math.round((road / 35.0) * 60.0)),
+      isVerified: h.isVerified,
+      phone: h.phone,
+      type: h.type,
+      traumaLevel: h.traumaLevel,
+      source: 'REGISTERED',
+    });
+  });
+
+  // 2. Query backend for real-time live availability, status, and enriched facilities
   try {
     const backendHospitals = await mapApi.getNearbyHospitals(lat, lng);
     if (Array.isArray(backendHospitals)) {
@@ -113,134 +151,12 @@ async function fetchHospitalsNear(lat: number, lng: number): Promise<NearbyHosp[
     console.warn('Backend hospital fetch error in DriverPages:', err);
   }
 
-  // 2. Comprehensive OpenStreetMap Nominatim query so EVERY local hospital in a 25km radius is discovered
-  if (allHospitals.size < 120) {
-    try {
-      const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 4000);
-      const delta = 0.22;
-      const nomUrl = `https://nominatim.openstreetmap.org/search?q=hospital&format=json&limit=50&viewbox=${lng - delta},${lat + delta},${lng + delta},${lat - delta}&bounded=1&addressdetails=1`;
-      const r = await fetch(nomUrl, {
-        headers: { Accept: 'application/json' },
-        signal: controller.signal,
-      });
-      clearTimeout(timeoutId);
-
-      if (r.ok) {
-        const elements = await r.json();
-        if (Array.isArray(elements)) {
-          elements.forEach((e: any) => {
-            const elat = parseFloat(e.lat);
-            const elng = parseFloat(e.lon);
-            const name = (e.name || (e.display_name ? e.display_name.split(',')[0] : '')).trim();
-            if (!Number.isNaN(elat) && !Number.isNaN(elng) && !(elat === 0 && elng === 0) && name) {
-              const clean = name.toLowerCase().replace(/[^a-z0-9]/g, '');
-              const alreadyExists = Array.from(allHospitals.values()).some((existing) => {
-                const existClean = existing.name.toLowerCase().replace(/[^a-z0-9]/g, '');
-                return existClean === clean || (clean.length > 5 && existClean.includes(clean)) || (existClean.length > 5 && clean.includes(existClean)) ||
-                  haversineKm(existing.latitude, existing.longitude, elat, elng) < 0.25;
-              });
-              if (!alreadyExists) {
-                allHospitals.set(`osm-${e.place_id || e.osm_id || Math.random()}`, {
-                  id: `osm-${e.place_id || e.osm_id || Math.random()}`,
-                  name,
-                  address: e.display_name || 'Emergency Medical Center',
-                  latitude: elat,
-                  longitude: elng,
-                  distance: haversineKm(lat, lng, elat, elng),
-                  isVerified: false,
-                });
-              }
-            }
-          });
-        }
-      }
-    } catch (_e) {
-      // Non-blocking
-    }
+  if (allHospitals.size === 0) {
+    return getFallbackHospitals(lat, lng);
   }
 
-  const list = Array.from(allHospitals.values()).sort((a, b) => a.distance - b.distance);
-  if (list.length > 0) return list;
-  return getFallbackHospitals(lat, lng);
+  return Array.from(allHospitals.values()).sort((a, b) => a.distance - b.distance);
 }
-
-async function fetchSignalsNear(lat: number, lng: number): Promise<NearbySignal[]> {
-  try {
-    const [signalsData, junctionsData] = await Promise.all([
-      tmcApi.getSignals().catch(e => { console.error("tmcApi.getSignals err", e); return []; }),
-      junctionApi.list().catch(e => { console.error("junctionApi.list err", e); return []; })
-    ]);
-
-    console.log("fetchSignalsNear fetched junctionsData:", junctionsData);
-    console.log("fetchSignalsNear fetched signalsData:", signalsData);
-
-    const items: NearbySignal[] = [];
-
-    // Add standalone signals
-    if (Array.isArray(signalsData)) {
-      signalsData.forEach((s: any) => {
-        const sLat = Number(s.latitude ?? s.location?.latitude);
-        const sLng = Number(s.longitude ?? s.location?.longitude);
-        if (Number.isFinite(sLat) && Number.isFinite(sLng)) {
-          items.push({
-            id: String(s.id || s._id),
-            name: s.name || s.locationName || 'Traffic Signal',
-            latitude: sLat,
-            longitude: sLng,
-            distance: haversineKm(lat, lng, sLat, sLng),
-            status: s.status === 'green' ? 'green' : 'red',
-          });
-        }
-      });
-    }
-
-    // Add signals from junctions
-    junctionsData.forEach((j) => {
-      Object.entries(j.approaches || {}).forEach(([key, appr]: [string, any]) => {
-        const aLat = Number(appr.latitude);
-        const aLng = Number(appr.longitude);
-        if (Number.isFinite(aLat) && Number.isFinite(aLng)) {
-          items.push({
-            id: `${(j as any)._id || j.id || j.junction_id}-${key}`,
-            name: `${j.name || j.junction_id} (${key})`,
-            latitude: aLat,
-            longitude: aLng,
-            distance: haversineKm(lat, lng, aLat, aLng),
-            status: 'red', // Default status unless we have real-time state
-          });
-        }
-      });
-    });
-
-    const sorted = items.sort((a, b) => a.distance - b.distance);
-    console.log("fetchSignalsNear fetched junctionsData:", junctionsData);
-    console.log("fetchSignalsNear returning items:", sorted);
-    return sorted;
-  } catch (e) {
-    console.error('Failed to fetch signals:', e);
-    return [];
-  }
-}
-
-async function fetchRoute(oLat: number, oLng: number, dLat: number, dLng: number): Promise<{ coords: [number, number][]; km: number; min: number } | null> {
-  try {
-    const r = await fetch(`https://router.project-osrm.org/route/v1/driving/${oLng},${oLat};${dLng},${dLat}?overview=full&geometries=geojson`);
-    const d = await r.json();
-    const rt = d?.routes?.[0];
-    if (!rt) return null;
-    return { coords: rt.geometry.coordinates.map((c: [number, number]) => [c[1], c[0]]), km: rt.distance / 1000, min: rt.duration / 60 };
-  } catch { return null; }
-}
-
-const FitRoute: React.FC<{ coords: [number, number][] }> = ({ coords }) => {
-  const map = useMap();
-  useEffect(() => {
-    if (coords.length > 1) map.fitBounds(L.latLngBounds(coords), { padding: [40, 40], maxZoom: 16, animate: true });
-  }, [map, coords]);
-  return null;
-};
-
 const FitNearbyHospitals: React.FC<{ pos: [number, number] | null; hospitals: NearbyHosp[] }> = ({ pos, hospitals }) => {
   const map = useMap();
   useEffect(() => {
@@ -277,14 +193,14 @@ const FitNearbyHospitals: React.FC<{ pos: [number, number] | null; hospitals: Ne
 
 // ── DriverHospitals ───────────────────────────────────────────────────────────
 export const DriverHospitals: React.FC = () => {
-  const [pos, setPos] = useState<[number, number] | null>(null);
-  const [hospitals, setHospitals] = useState<NearbyHosp[]>([]);
+  const [pos, setPos] = useState<[number, number]>([12.2958, 76.6394]);
+  const [hospitals, setHospitals] = useState<NearbyHosp[]>(() => getFallbackHospitals(12.2958, 76.6394));
   const [searchQuery, setSearchQuery] = useState('');
   const [searchRadiusKm, setSearchRadiusKm] = useState<number | 'all'>('all');
   const [sortMode, setSortMode] = useState<'road' | 'straight' | 'name'>('road');
-  const [visibleCount, setVisibleCount] = useState<number>(15);
+  const [visibleCount, setVisibleCount] = useState<number>(50);
   const [junctions, setJunctions] = useState<any[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(false);
   const [selected, setSelected] = useState<NearbyHosp | null>(null);
   const [route, setRoute] = useState<{ coords: [number, number][]; km: number; min: number } | null>(null);
   const [routeLoading, setRouteLoading] = useState(false);
@@ -292,11 +208,7 @@ export const DriverHospitals: React.FC = () => {
   useEffect(() => {
     let watchId: number;
     let intervalId: number;
-
-    if (!navigator.geolocation) {
-      setLoading(false);
-      return;
-    }
+    const defaultCoords: [number, number] = [12.2958, 76.6394];
 
     const updateData = (lat: number, lng: number) => {
       fetchHospitalsNear(lat, lng)
@@ -309,17 +221,29 @@ export const DriverHospitals: React.FC = () => {
         .catch(console.error);
     };
 
-    let firstFix = true;
+    // Load all registered hospitals immediately on mount without GPS blocking
+    updateData(defaultCoords[0], defaultCoords[1]);
+
+    if (!navigator.geolocation) {
+      return;
+    }
+
     watchId = navigator.geolocation.watchPosition(
       async (p) => {
         const coords: [number, number] = [p.coords.latitude, p.coords.longitude];
         setPos(coords);
         setHospitals((current) =>
           current
-            .map((hospital) => ({
-              ...hospital,
-              distance: haversineKm(coords[0], coords[1], hospital.latitude, hospital.longitude),
-            }))
+            .map((hospital) => {
+              const d = haversineKm(coords[0], coords[1], hospital.latitude, hospital.longitude);
+              return {
+                ...hospital,
+                distance: d,
+                straightLineDistanceKm: d,
+                roadDistanceKm: Math.round(d * 1.25 * 10) / 10,
+                roadDurationMin: Math.max(1, Math.round((d * 1.25 / 35.0) * 60.0)),
+              };
+            })
             .sort((a, b) => a.distance - b.distance)
         );
         setSelected((current) =>
@@ -330,28 +254,23 @@ export const DriverHospitals: React.FC = () => {
               }
             : null
         );
-
-        if (firstFix) {
-          firstFix = false;
-          await updateData(coords[0], coords[1]);
-          setLoading(false);
-
-          intervalId = window.setInterval(() => {
-            updateData(coords[0], coords[1]);
-          }, 20000);
-        }
       },
       () => {
-        // Fallback default coordinates if GPS permission is denied/fails
-        const defaultCoords: [number, number] = [12.2958, 76.6394];
         setPos(defaultCoords);
-        updateData(defaultCoords[0], defaultCoords[1]);
-        setLoading(false);
       },
-      { enableHighAccuracy: true, timeout: 10000, maximumAge: 5000 }
+      { enableHighAccuracy: true, timeout: 6000, maximumAge: 5000 }
     );
+
+    intervalId = window.setInterval(() => {
+      setPos((currentPos) => {
+        const active = currentPos || defaultCoords;
+        updateData(active[0], active[1]);
+        return active;
+      });
+    }, 25000);
+
     return () => {
-      navigator.geolocation.clearWatch(watchId);
+      if (watchId !== undefined) navigator.geolocation.clearWatch(watchId);
       if (intervalId) window.clearInterval(intervalId);
     };
   }, []);
@@ -576,9 +495,9 @@ export const DriverHospitals: React.FC = () => {
                       variant="outline"
                       size="sm"
                       className="w-full text-xs font-semibold h-8"
-                      onClick={() => setVisibleCount((prev) => prev + 15)}
+                      onClick={() => setVisibleCount((prev) => prev + 30)}
                     >
-                      Load More (+15) — Showing {visibleCount} of {filteredHospitals.length}
+                      Load More (+30) — Showing {visibleCount} of {filteredHospitals.length}
                     </Button>
                     <Button
                       type="button"

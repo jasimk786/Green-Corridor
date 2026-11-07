@@ -149,10 +149,13 @@ class MisuseDetectionService:
             
             # Query nearby registered hospitals within 1.5km to see if ambulance is approaching a different hospital
             if dist_to_approved_hosp > 2.0:  # If still > 2km from approved hospital
-                other_hospitals = await db.hospitals.find({
-                    "status": {"$ne": "REJECTED"},
-                    "_id": {"$ne": ObjectId(approved_hospital_id) if ObjectId.is_valid(approved_hospital_id) else approved_hospital_id}
-                }).limit(50).to_list(length=50)
+                all_hosp_docs = await db.hospitals.find({}).limit(100).to_list(length=100)
+                approved_str = str(approved_hospital_id)
+                other_hospitals = [
+                    h for h in all_hosp_docs
+                    if str(h.get("status", "")).upper() not in {"REJECTED", "DELETED"}
+                    and str(h.get("_id", "")) != approved_str
+                ]
 
                 for hosp in other_hospitals:
                     h_lat = hosp.get("latitude")

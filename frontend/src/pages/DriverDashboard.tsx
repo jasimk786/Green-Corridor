@@ -17,6 +17,7 @@ import { MapContainer, Marker, Polyline, Popup, TileLayer, useMap, Circle } from
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 import { MapCompass } from '@/components/MapCompass';
+import { REGISTERED_HOSPITALS } from '@/data/registeredHospitals';
 
 const DEFAULT_CENTER: [number, number] = [12.2958, 76.6394];
 
@@ -429,38 +430,56 @@ function calculateDistanceKm(lat1: number, lon1: number, lat2: number, lon2: num
 }
 
 function getFallbackHospitals(lat: number, lng: number): NearbyHospital[] {
-	return [
-		{
-			id: 'fallback-1',
-			name: 'City General Hospital',
-			address: '123 Main Road',
-			latitude: lat + 0.014,
-			longitude: lng + 0.009,
-			distance: calculateDistanceKm(lat, lng, lat + 0.014, lng + 0.009),
-		},
-		{
-			id: 'fallback-2',
-			name: 'Metro Medical Center',
-			address: '456 Health Avenue',
-			latitude: lat - 0.011,
-			longitude: lng + 0.013,
-			distance: calculateDistanceKm(lat, lng, lat - 0.011, lng + 0.013),
-		},
-		{
-			id: 'fallback-3',
-			name: 'Emergency Care Hospital',
-			address: '789 Care Street',
-			latitude: lat + 0.018,
-			longitude: lng - 0.015,
-			distance: calculateDistanceKm(lat, lng, lat + 0.018, lng - 0.015),
-		},
-	].sort((a, b) => a.distance - b.distance);
+	return REGISTERED_HOSPITALS.map((h) => {
+		const straightDist = calculateDistanceKm(lat, lng, h.latitude, h.longitude);
+		const roadDist = roundTo1(straightDist * 1.25);
+		return {
+			id: h.id,
+			name: h.name,
+			address: h.address,
+			latitude: h.latitude,
+			longitude: h.longitude,
+			distance: straightDist,
+			straightLineDistanceKm: straightDist,
+			roadDistanceKm: roadDist,
+			roadDurationMin: Math.max(1, Math.round((roadDist / 35.0) * 60.0)),
+			isVerified: h.isVerified,
+			phone: h.phone,
+			type: h.type,
+			traumaLevel: h.traumaLevel,
+			icuAvailable: h.icuAvailable,
+			source: 'REGISTERED' as const,
+		};
+	}).sort((a, b) => a.distance - b.distance);
 }
 
 async function fetchNearbyHospitals(lat: number, lng: number): Promise<NearbyHospital[]> {
 	const allHospitals: Map<string, NearbyHospital> = new Map();
 
-	// 1. FAST PATH: Instant query to internal Green Corridor backend database
+	// 1. Instantly seed with all 77 verified registered hospitals of the district
+	REGISTERED_HOSPITALS.forEach((h) => {
+		const straightDist = calculateDistanceKm(lat, lng, h.latitude, h.longitude);
+		const roadDist = roundTo1(straightDist * 1.25);
+		allHospitals.set(h.id, {
+			id: h.id,
+			name: h.name,
+			address: h.address,
+			latitude: h.latitude,
+			longitude: h.longitude,
+			distance: straightDist,
+			straightLineDistanceKm: straightDist,
+			roadDistanceKm: roadDist,
+			roadDurationMin: Math.max(1, Math.round((roadDist / 35.0) * 60.0)),
+			isVerified: h.isVerified,
+			phone: h.phone,
+			type: h.type,
+			traumaLevel: h.traumaLevel,
+			icuAvailable: h.icuAvailable,
+			source: 'REGISTERED',
+		});
+	});
+
+	// 2. Query backend for real-time live availability, status, and enriched facilities
 	try {
 		const backendHospitals = await mapApi.getNearbyHospitals(lat, lng);
 		if (Array.isArray(backendHospitals)) {
@@ -494,60 +513,12 @@ async function fetchNearbyHospitals(lat: number, lng: number): Promise<NearbyHos
 		console.warn('Backend hospital fetch error:', err);
 	}
 
-	// 2. Comprehensive regional hospital discovery so EVERY hospital in the city is fetched
-	if (allHospitals.size < 120) {
-		try {
-			const controller = new AbortController();
-			const timeoutId = setTimeout(() => controller.abort(), 4000);
-			const delta = 0.22;
-			const nomUrl = `https://nominatim.openstreetmap.org/search?q=hospital&format=json&limit=50&viewbox=${lng - delta},${lat + delta},${lng + delta},${lat - delta}&bounded=1&addressdetails=1`;
-			const resp = await fetch(nomUrl, {
-				headers: { 'Accept': 'application/json' },
-				signal: controller.signal,
-			});
-			clearTimeout(timeoutId);
-
-			if (resp.ok) {
-				const data = await resp.json();
-				if (Array.isArray(data)) {
-					data.forEach((item: any) => {
-						const iLat = parseFloat(item.lat);
-						const iLng = parseFloat(item.lon);
-						if (!Number.isNaN(iLat) && !Number.isNaN(iLng) && !(iLat === 0 && iLng === 0)) {
-							const rawName = item.name || (item.display_name ? item.display_name.split(',')[0] : 'Hospital');
-							const id = `osm-${item.place_id || item.osm_id || Math.random()}`;
-							const clean = rawName.toLowerCase().replace(/[^a-z0-9]/g, '');
-							const alreadyExists = Array.from(allHospitals.values()).some((existing) => {
-								const existClean = existing.name.toLowerCase().replace(/[^a-z0-9]/g, '');
-								return existClean === clean || (clean.length > 5 && existClean.includes(clean)) || (existClean.length > 5 && clean.includes(existClean));
-							});
-							if (!alreadyExists) {
-								allHospitals.set(id, {
-									id,
-									name: rawName,
-									address: item.display_name || 'Local Healthcare Center',
-									latitude: iLat,
-									longitude: iLng,
-									distance: calculateDistanceKm(lat, lng, iLat, iLng),
-									isVerified: false,
-								});
-							}
-						}
-					});
-				}
-			}
-		} catch (_err) {
-			// Ignore network/timeout
-		}
-	}
-
 	if (allHospitals.size === 0) {
 		return getFallbackHospitals(lat, lng);
 	}
 
 	return Array.from(allHospitals.values()).sort((a, b) => a.distance - b.distance);
 }
-
 async function fetchNearbyTrafficSignals(lat: number, lng: number): Promise<TrafficSignal[]> {
 	try {
 		const junctionsData = await junctionApi.list();
@@ -855,17 +826,17 @@ const DriverDashboard: React.FC = () => {
 	const { user, logout } = useAuth();
 	const { toast } = useToast();
 	const [currentPosition, setCurrentPosition] = useState<[number, number] | null>(null);
-	const [nearbyCenter, setNearbyCenter] = useState<[number, number] | null>(null);
+	const [nearbyCenter, setNearbyCenter] = useState<[number, number]>(DEFAULT_CENTER);
 	const [isLocating, setIsLocating] = useState(true);
 	const [locationMessage, setLocationMessage] = useState<string>('Detecting your location...');
-	const [hospitals, setHospitals] = useState<NearbyHospital[]>([]);
+	const [hospitals, setHospitals] = useState<NearbyHospital[]>(() => getFallbackHospitals(DEFAULT_CENTER[0], DEFAULT_CENTER[1]));
 	const [isLoadingHospitals, setIsLoadingHospitals] = useState(false);
-	const [hospitalMessage, setHospitalMessage] = useState<string>('Loading nearest hospitals...');
+	const [hospitalMessage, setHospitalMessage] = useState<string>('Showing all nearest hospitals');
 	const [hospitalSearch, setHospitalSearch] = useState<string>('');
 	const [searchRadiusKm, setSearchRadiusKm] = useState<number | 'all'>('all');
 	const [hospitalTypeFilter, setHospitalTypeFilter] = useState<string>('ALL');
 	const [sortMode, setSortMode] = useState<'road' | 'straight' | 'name'>('road');
-	const [visibleHospitalCount, setVisibleHospitalCount] = useState<number>(15);
+	const [visibleHospitalCount, setVisibleHospitalCount] = useState<number>(50);
 
 	const filteredHospitals = useMemo(() => {
 		let list = [...hospitals];
@@ -1354,10 +1325,23 @@ const DriverDashboard: React.FC = () => {
 	}, [currentPosition]);
 
 	useEffect(() => {
-		if (!nearbyCenter && currentPosition) {
+		if (currentPosition) {
 			setNearbyCenter(currentPosition);
+			setHospitals((prev) =>
+				prev.map((h) => {
+					const straight = calculateDistanceKm(currentPosition[0], currentPosition[1], h.latitude, h.longitude);
+					const road = roundTo1(straight * 1.25);
+					return {
+						...h,
+						distance: straight,
+						straightLineDistanceKm: straight,
+						roadDistanceKm: road,
+						roadDurationMin: Math.max(1, Math.round((road / 35.0) * 60.0)),
+					};
+				}).sort((a, b) => a.distance - b.distance)
+			);
 		}
-	}, [currentPosition, nearbyCenter]);
+	}, [currentPosition]);
 
 	const mapCenter = currentPosition ?? DEFAULT_CENTER;
 	const nearestHospital = hospitals[0];
@@ -2901,9 +2885,9 @@ const DriverDashboard: React.FC = () => {
 																		variant="outline"
 																		size="sm"
 																		className="w-full text-xs font-semibold h-8"
-																		onClick={() => setVisibleHospitalCount((prev) => prev + 15)}
+																		onClick={() => setVisibleHospitalCount((prev) => prev + 30)}
 																	>
-																		Load More (+15) — Showing {visibleHospitalCount} of {filteredHospitals.length}
+																		Load More (+30) — Showing {visibleHospitalCount} of {filteredHospitals.length}
 																	</Button>
 																	<Button
 																		type="button"
