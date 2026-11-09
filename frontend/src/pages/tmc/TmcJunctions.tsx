@@ -7,25 +7,32 @@ import { Input } from '@/components/ui/input';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Label } from '@/components/ui/label';
 import { Badge } from '@/components/ui/badge';
-import { junctionApi } from '@/services/junctionService';
+import { junctionApi, Junction } from '@/services/junctionService';
+import { realtimeService } from '@/services/realtimeService';
 import {
   AlertCircle,
   AlertTriangle,
   CheckCircle,
   Compass,
+  Cpu,
   Edit,
   GitCommit,
   LayoutGrid,
   List,
   MapPin,
+  Play,
   Plus,
   Power,
   Radio,
   RefreshCw,
   Search,
+  ShieldAlert,
   Signal,
+  Siren,
   Sparkles,
   Trash2,
+  Wifi,
+  WifiOff,
 } from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
 
@@ -39,6 +46,9 @@ interface JunctionForm {
   junction_id: string;
   name: string;
   area: string;
+  latitude: string;
+  longitude: string;
+  hardware_device_id: string;
   activation_radius_m: string;
   active: boolean;
   approaches: Record<string, ApproachForm>;
@@ -46,18 +56,19 @@ interface JunctionForm {
 
 export const TmcJunctions: React.FC = () => {
   const { toast } = useToast();
-  const [junctions, setJunctions] = useState<any[]>([]);
+  const [junctions, setJunctions] = useState<Junction[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [dialogError, setDialogError] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [editing, setEditing] = useState<JunctionForm | null>(null);
   const [isDialogOpen, setIsDialogOpen] = useState(false);
-  
+  const [commandInProgress, setCommandInProgress] = useState<string | null>(null);
+
   // View mode: separate boxes (grid) by default, or table
   const [viewMode, setViewMode] = useState<'boxes' | 'table'>('boxes');
   const [searchQuery, setSearchQuery] = useState('');
-  const [statusFilter, setStatusFilter] = useState<'all' | 'active' | 'disabled'>('all');
+  const [statusFilter, setStatusFilter] = useState<'all' | 'active' | 'disabled' | 'online' | 'emergency'>('all');
 
   const load = async () => {
     setLoading(true);
@@ -74,6 +85,50 @@ export const TmcJunctions: React.FC = () => {
 
   useEffect(() => {
     void load();
+
+    // Subscribe to real-time hardware status synchronization via SSE
+    const unsubStatus = realtimeService.subscribe('junction:status_updated', (eventData: any) => {
+      if (!eventData || !eventData.junction_id) return;
+      setJunctions((prev) =>
+        prev.map((j) => {
+          if (j.junction_id === eventData.junction_id) {
+            return {
+              ...j,
+              status: eventData.status || j.status,
+              operating_mode: eventData.operating_mode || j.operating_mode,
+              reported_states: eventData.reported_states || j.reported_states,
+              device_health: eventData.device_health || j.device_health,
+              last_sequence_num: eventData.last_sequence_num ?? j.last_sequence_num,
+              last_heartbeat: eventData.last_heartbeat || j.last_heartbeat,
+            };
+          }
+          return j;
+        })
+      );
+    });
+
+    const unsubSignal = realtimeService.subscribe('signal:state_changed', (eventData: any) => {
+      if (!eventData || !eventData.junction_id) return;
+      setJunctions((prev) =>
+        prev.map((j) => {
+          if (j.junction_id === eventData.junction_id) {
+            return {
+              ...j,
+              reported_states: eventData.reported_states || j.reported_states,
+              operating_mode: eventData.operating_mode || j.operating_mode,
+              status: eventData.status || j.status,
+              last_sequence_num: eventData.last_sequence_num ?? j.last_sequence_num,
+            };
+          }
+          return j;
+        })
+      );
+    });
+
+    return () => {
+      unsubStatus();
+      unsubSignal();
+    };
   }, []);
 
   const openCreate = () => {
@@ -82,6 +137,9 @@ export const TmcJunctions: React.FC = () => {
       junction_id: `JUNC-${nextNum}`,
       name: '',
       area: 'Central Mysore',
+      latitude: '12.2958',
+      longitude: '76.6394',
+      hardware_device_id: `ESP32-JUNC-${nextNum}`,
       activation_radius_m: '500',
       active: true,
       approaches: {
@@ -100,6 +158,8 @@ export const TmcJunctions: React.FC = () => {
     const jId = editing.junction_id || '001';
     setEditing({
       ...editing,
+      latitude: centerLat.toFixed(6),
+      longitude: centerLng.toFixed(6),
       approaches: {
         north: { signal_id: `SIG-N-${jId}`, latitude: (centerLat + 0.0010).toFixed(6), longitude: centerLng.toFixed(6) },
         east: { signal_id: `SIG-E-${jId}`, latitude: centerLat.toFixed(6), longitude: (centerLng + 0.0010).toFixed(6) },
@@ -109,11 +169,14 @@ export const TmcJunctions: React.FC = () => {
     });
   };
 
-  const openEdit = (junction: any) => {
+  const openEdit = (junction: Junction) => {
     const form: JunctionForm = {
       junction_id: junction.junction_id,
       name: junction.name,
-      area: junction.area,
+      area: junction.area || '',
+      latitude: String(junction.latitude ?? '12.2958'),
+      longitude: String(junction.longitude ?? '76.6394'),
+      hardware_device_id: junction.hardware_device_id || `ESP32-${junction.junction_id}`,
       activation_radius_m: String(junction.activation_radius_m ?? 500),
       active: junction.active ?? true,
       approaches: {
@@ -162,7 +225,7 @@ export const TmcJunctions: React.FC = () => {
   const handleToggleStatus = async (junctionId: string) => {
     try {
       await junctionApi.toggleStatus(junctionId);
-      toast({ title: 'Status Updated', description: 'Traffic junction corridor status toggled.' });
+      toast({ title: 'Status Updated', description: 'Traffic junction corridor participation toggled.' });
       await load();
     } catch (err: any) {
       toast({
@@ -170,6 +233,30 @@ export const TmcJunctions: React.FC = () => {
         description: err?.response?.data?.detail || 'Failed to toggle status.',
         variant: 'destructive',
       });
+    }
+  };
+
+  const handleSafeCommand = async (junctionId: string, command: string, approach: string = 'north') => {
+    setCommandInProgress(junctionId);
+    try {
+      const res = await junctionApi.dispatchCommand(junctionId, {
+        command,
+        approach,
+        duration_sec: 30,
+        reason: 'Authorized Operator TMC Manual Action',
+      });
+      toast({
+        title: 'Command Dispatched',
+        description: res?.message || `Dispatched ${command} to hardware controller.`,
+      });
+    } catch (err: any) {
+      toast({
+        title: 'Command Error',
+        description: err?.response?.data?.detail || 'Failed to dispatch command to hardware.',
+        variant: 'destructive',
+      });
+    } finally {
+      setCommandInProgress(null);
     }
   };
 
@@ -189,6 +276,9 @@ export const TmcJunctions: React.FC = () => {
       junction_id: trimmedId,
       name: trimmedName,
       area: editing.area.trim() || 'Central City',
+      latitude: Number(editing.latitude) || 12.2958,
+      longitude: Number(editing.longitude) || 76.6394,
+      hardware_device_id: editing.hardware_device_id.trim() || `ESP32-${trimmedId}`,
       activation_radius_m: Number(editing.activation_radius_m) || 500,
       active: editing.active,
       approaches: Object.fromEntries(
@@ -210,7 +300,7 @@ export const TmcJunctions: React.FC = () => {
         toast({ title: 'Junction Updated', description: `Junction "${trimmedName}" updated successfully.` });
       } else {
         await junctionApi.create(payload);
-        toast({ title: 'Junction Created', description: `Junction "${trimmedName}" created with 4 approach signals.` });
+        toast({ title: 'Junction Created', description: `Junction "${trimmedName}" registered with ESP32 Device ID.` });
       }
       setIsDialogOpen(false);
       await load();
@@ -244,6 +334,8 @@ export const TmcJunctions: React.FC = () => {
       // 1. Status filter
       if (statusFilter === 'active' && !j.active) return false;
       if (statusFilter === 'disabled' && j.active) return false;
+      if (statusFilter === 'online' && j.status !== 'ONLINE') return false;
+      if (statusFilter === 'emergency' && j.status !== 'EMERGENCY' && j.operating_mode !== 'EMERGENCY_PREEMPTION') return false;
 
       // 2. Search query
       if (searchQuery.trim()) {
@@ -251,10 +343,11 @@ export const TmcJunctions: React.FC = () => {
         const matchesName = (j.name || '').toLowerCase().includes(q);
         const matchesArea = (j.area || '').toLowerCase().includes(q);
         const matchesId = (j.junction_id || '').toLowerCase().includes(q);
+        const matchesDev = (j.hardware_device_id || '').toLowerCase().includes(q);
         const matchesSignal = Object.values(j.approaches || {}).some((appr: any) =>
           (appr?.signal_id || '').toLowerCase().includes(q)
         );
-        return matchesName || matchesArea || matchesId || matchesSignal;
+        return matchesName || matchesArea || matchesId || matchesDev || matchesSignal;
       }
       return true;
     });
@@ -262,9 +355,44 @@ export const TmcJunctions: React.FC = () => {
 
   // Statistics
   const activeCount = useMemo(() => junctions.filter((j) => j.active).length, [junctions]);
-  const totalSignals = useMemo(() => {
-    return junctions.reduce((acc, j) => acc + (j.approaches ? Object.keys(j.approaches).length : 0), 0);
-  }, [junctions]);
+  const onlineCount = useMemo(() => junctions.filter((j) => j.status === 'ONLINE' || j.status === 'EMERGENCY').length, [junctions]);
+
+  const renderStatusBadge = (j: Junction) => {
+    const s = j.status || 'OFFLINE';
+    if (!j.active) {
+      return <Badge variant="outline" className="bg-slate-100 text-slate-500 border-slate-300">DISABLED</Badge>;
+    }
+    if (s === 'EMERGENCY') {
+      return (
+        <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-black bg-rose-600 text-white shadow-sm animate-pulse">
+          <Siren className="h-3 w-3 animate-spin" />
+          EMERGENCY PRIORITY
+        </span>
+      );
+    }
+    if (s === 'ONLINE') {
+      return (
+        <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-bold bg-emerald-100 text-emerald-800 dark:bg-emerald-950/70 dark:text-emerald-300 border border-emerald-300">
+          <span className="h-2 w-2 rounded-full bg-emerald-500 animate-pulse" />
+          ONLINE
+        </span>
+      );
+    }
+    if (s === 'STALE') {
+      return (
+        <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-bold bg-amber-100 text-amber-800 dark:bg-amber-950/70 dark:text-amber-300 border border-amber-300">
+          <AlertTriangle className="h-3 w-3 text-amber-600" />
+          STALE (&gt;15s)
+        </span>
+      );
+    }
+    return (
+      <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-bold bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-400 border border-slate-300">
+        <WifiOff className="h-3 w-3" />
+        OFFLINE
+      </span>
+    );
+  };
 
   return (
     <div className="space-y-6 animate-in fade-in duration-300">
@@ -273,10 +401,10 @@ export const TmcJunctions: React.FC = () => {
         <div>
           <h1 className="text-2xl sm:text-3xl font-black tracking-tight text-slate-900 dark:text-white flex items-center gap-2.5">
             <Signal className="h-7 w-7 text-blue-600 dark:text-blue-400" />
-            Traffic Junctions
+            Traffic Signal Junction Management
           </h1>
           <p className="text-sm text-muted-foreground mt-1">
-            Configure emergency corridor intersections, approach signals, and automatic clearance radius.
+            Real-time physical ESP32 LED synchronization, 4-approach directional states, and safe corridor preemption.
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -284,7 +412,7 @@ export const TmcJunctions: React.FC = () => {
             <RefreshCw className={`h-4 w-4 mr-2 ${loading ? 'animate-spin' : ''}`} /> Refresh
           </Button>
           <Button onClick={openCreate} className="bg-blue-600 hover:bg-blue-700 text-white font-bold shadow-sm">
-            <Plus className="mr-2 h-4 w-4" /> Add Junction
+            <Plus className="mr-2 h-4 w-4" /> Add Traffic Junction
           </Button>
         </div>
       </div>
@@ -294,9 +422,9 @@ export const TmcJunctions: React.FC = () => {
         <Card className="border-slate-200/80 dark:border-slate-800 shadow-xs bg-white dark:bg-slate-900">
           <CardContent className="p-4 flex items-center justify-between">
             <div>
-              <p className="text-xs font-semibold text-slate-500 uppercase tracking-wider">Total Junctions</p>
+              <p className="text-xs font-semibold text-slate-500 uppercase tracking-wider">Total Registered Junctions</p>
               <h3 className="text-2xl font-black text-slate-900 dark:text-white mt-0.5">{junctions.length}</h3>
-              <p className="text-[11px] text-slate-500 mt-0.5">Configured intersections</p>
+              <p className="text-[11px] text-slate-500 mt-0.5">Configured 4-way intersections</p>
             </div>
             <div className="h-10 w-10 rounded-xl bg-blue-50 dark:bg-blue-950 text-blue-600 dark:text-blue-400 flex items-center justify-center">
               <Compass className="h-5 w-5" />
@@ -307,12 +435,12 @@ export const TmcJunctions: React.FC = () => {
         <Card className="border-slate-200/80 dark:border-slate-800 shadow-xs bg-white dark:bg-slate-900">
           <CardContent className="p-4 flex items-center justify-between">
             <div>
-              <p className="text-xs font-semibold text-emerald-600 dark:text-emerald-400 uppercase tracking-wider">Active Corridors</p>
-              <h3 className="text-2xl font-black text-emerald-700 dark:text-emerald-400 mt-0.5">{activeCount}</h3>
-              <p className="text-[11px] text-slate-500 mt-0.5">Ready for auto-clearance</p>
+              <p className="text-xs font-semibold text-emerald-600 dark:text-emerald-400 uppercase tracking-wider">Hardware Online</p>
+              <h3 className="text-2xl font-black text-emerald-700 dark:text-emerald-400 mt-0.5">{onlineCount}</h3>
+              <p className="text-[11px] text-slate-500 mt-0.5">Reporting live telemetry</p>
             </div>
             <div className="h-10 w-10 rounded-xl bg-emerald-50 dark:bg-emerald-950 text-emerald-600 dark:text-emerald-400 flex items-center justify-center">
-              <CheckCircle className="h-5 w-5" />
+              <Wifi className="h-5 w-5" />
             </div>
           </CardContent>
         </Card>
@@ -320,12 +448,12 @@ export const TmcJunctions: React.FC = () => {
         <Card className="border-slate-200/80 dark:border-slate-800 shadow-xs bg-white dark:bg-slate-900">
           <CardContent className="p-4 flex items-center justify-between">
             <div>
-              <p className="text-xs font-semibold text-indigo-600 dark:text-indigo-400 uppercase tracking-wider">Controlled Signals</p>
-              <h3 className="text-2xl font-black text-indigo-700 dark:text-indigo-400 mt-0.5">{totalSignals}</h3>
-              <p className="text-[11px] text-slate-500 mt-0.5">Directional approach heads</p>
+              <p className="text-xs font-semibold text-indigo-600 dark:text-indigo-400 uppercase tracking-wider">Corridors Active</p>
+              <h3 className="text-2xl font-black text-indigo-700 dark:text-indigo-400 mt-0.5">{activeCount}</h3>
+              <p className="text-[11px] text-slate-500 mt-0.5">500m preemption participating</p>
             </div>
             <div className="h-10 w-10 rounded-xl bg-indigo-50 dark:bg-indigo-950 text-indigo-600 dark:text-indigo-400 flex items-center justify-center">
-              <Signal className="h-5 w-5" />
+              <CheckCircle className="h-5 w-5" />
             </div>
           </CardContent>
         </Card>
@@ -344,7 +472,7 @@ export const TmcJunctions: React.FC = () => {
           <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400 pointer-events-none" />
           <Input
             type="text"
-            placeholder="Search junctions by name, ID, area, or signal..."
+            placeholder="Search by name, junction ID, ESP32 device ID, or area..."
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             className="pl-9 h-9 text-xs bg-slate-50 dark:bg-slate-800 border-slate-200 dark:border-slate-700"
@@ -354,7 +482,7 @@ export const TmcJunctions: React.FC = () => {
         <div className="flex items-center justify-between sm:justify-end gap-2 flex-wrap">
           {/* Status Filter Pills */}
           <div className="flex items-center gap-1 bg-slate-100 dark:bg-slate-800 p-1 rounded-lg">
-            {(['all', 'active', 'disabled'] as const).map((s) => (
+            {(['all', 'online', 'emergency', 'active', 'disabled'] as const).map((s) => (
               <button
                 key={s}
                 type="button"
@@ -365,7 +493,7 @@ export const TmcJunctions: React.FC = () => {
                     : 'text-slate-600 dark:text-slate-400 hover:text-slate-900'
                 }`}
               >
-                {s === 'all' ? `All (${junctions.length})` : s}
+                {s}
               </button>
             ))}
           </div>
@@ -383,7 +511,7 @@ export const TmcJunctions: React.FC = () => {
               title="Separate Boxes View"
             >
               <LayoutGrid className="h-3.5 w-3.5" />
-              <span>Separate Boxes</span>
+              <span>Boxes</span>
             </button>
             <button
               type="button"
@@ -406,7 +534,7 @@ export const TmcJunctions: React.FC = () => {
       {loading ? (
         <div className="py-16 text-center text-sm text-muted-foreground flex flex-col items-center justify-center gap-2">
           <RefreshCw className="h-6 w-6 animate-spin text-blue-600" />
-          <span>Loading traffic junction boxes...</span>
+          <span>Synchronizing physical traffic signal telemetry...</span>
         </div>
       ) : filteredJunctions.length === 0 ? (
         <Card className="border-slate-200 dark:border-slate-800 shadow-xs">
@@ -416,10 +544,10 @@ export const TmcJunctions: React.FC = () => {
               {searchQuery ? `No traffic junctions match "${searchQuery}"` : 'No traffic junctions configured yet.'}
             </p>
             <p className="text-xs text-muted-foreground max-w-sm mx-auto">
-              Add corridor intersections and their directional approach signals to automate green wave traffic clearance.
+              Register physical ESP32 junction controllers to view live LED outputs on the software map.
             </p>
             <Button size="sm" onClick={openCreate} className="bg-blue-600 hover:bg-blue-700 text-white font-bold">
-              <Plus className="h-4 w-4 mr-1.5" /> Add New Junction
+              <Plus className="h-4 w-4 mr-1.5" /> Register Junction
             </Button>
           </CardContent>
         </Card>
@@ -429,6 +557,7 @@ export const TmcJunctions: React.FC = () => {
           {filteredJunctions.map((j) => {
             const approachesList = Object.entries(j.approaches || {}) as [string, any][];
             const jId = (j as any)._id || j.id || j.junction_id;
+            const reported = j.reported_states || {};
 
             return (
               <Card
@@ -457,77 +586,128 @@ export const TmcJunctions: React.FC = () => {
                       <Badge variant="outline" className="font-mono text-[11px] font-bold px-2 py-0.5 bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700">
                         {j.junction_id}
                       </Badge>
-                      {j.active ? (
-                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-900">
-                          <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse" />
-                          Active
-                        </span>
-                      ) : (
-                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-400">
-                          Disabled
-                        </span>
-                      )}
+                      {renderStatusBadge(j)}
                     </div>
                   </div>
 
-                  {/* Key Metrics / Clearance Radius */}
-                  <div className="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-slate-50 dark:bg-slate-850 border border-slate-100 dark:border-slate-800">
+                  {/* Hardware Device Telemetry Badge Row */}
+                  <div className="flex items-center justify-between text-xs p-2.5 rounded-xl bg-slate-50 dark:bg-slate-850 border border-slate-100 dark:border-slate-800">
+                    <div className="flex items-center gap-1.5">
+                      <Cpu className="h-4 w-4 text-slate-500" />
+                      <span className="font-mono font-bold text-slate-800 dark:text-slate-200">
+                        {j.hardware_device_id || `ESP32-${j.junction_id}`}
+                      </span>
+                    </div>
                     <div className="flex items-center gap-2">
-                      <Radio className="h-4 w-4 text-blue-600 dark:text-blue-400" />
-                      <span className="text-xs font-semibold text-slate-700 dark:text-slate-300">Clearance Radius</span>
+                      <span className="text-[10px] text-slate-500 font-mono">
+                        Seq: #{j.last_sequence_num ?? 0}
+                      </span>
+                      <Badge className="bg-slate-200 dark:bg-slate-700 text-slate-800 dark:text-slate-200 text-[10px] font-bold">
+                        {j.operating_mode || 'NORMAL_CYCLE'}
+                      </Badge>
                     </div>
-                    <Badge className="bg-blue-600 text-white font-mono text-xs px-2 py-0.5 font-bold">
-                      {j.activation_radius_m ?? 500}m
-                    </Badge>
                   </div>
 
-                  {/* Directional Approach Signals Grid */}
+                  {/* 4-DIRECTION PHYSICAL TRAFFIC LIGHT INDICATORS */}
                   <div className="space-y-2">
                     <div className="flex items-center justify-between text-xs font-bold text-slate-700 dark:text-slate-300">
                       <span className="flex items-center gap-1">
                         <GitCommit className="h-3.5 w-3.5 text-blue-500" />
-                        Approach Signals ({approachesList.length})
+                        Reported Physical LED Outputs
                       </span>
-                      <span className="text-[10px] font-medium text-slate-400">Direction & Coords</span>
+                      <span className="text-[10px] text-slate-400 font-mono">R / Y / G / ★Blue</span>
                     </div>
 
-                    <div className="grid grid-cols-2 gap-2">
-                      {approachesList.map(([dir, appr]: [string, any]) => {
+                    <div className="grid grid-cols-2 gap-2.5">
+                      {(['north', 'east', 'south', 'west'] as const).map((dir) => {
+                        const state = reported[dir] || { red: true, yellow: false, green: false, blue: false };
                         const dirLetter = dir.charAt(0).toUpperCase();
-                        const dirColor =
-                          dir === 'north'
-                            ? 'text-blue-600 bg-blue-50 dark:bg-blue-950/50 border-blue-200 dark:border-blue-800'
-                            : dir === 'east'
-                            ? 'text-emerald-600 bg-emerald-50 dark:bg-emerald-950/50 border-emerald-200 dark:border-emerald-800'
-                            : dir === 'south'
-                            ? 'text-amber-600 bg-amber-50 dark:bg-amber-950/50 border-amber-200 dark:border-amber-800'
-                            : 'text-purple-600 bg-purple-50 dark:bg-purple-950/50 border-purple-200 dark:border-purple-800';
-
-                        const latNum = Number(appr?.latitude);
-                        const lngNum = Number(appr?.longitude);
 
                         return (
                           <div
                             key={dir}
-                            className="p-2 rounded-lg border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900/60 flex flex-col justify-between text-[11px] shadow-2xs hover:border-blue-300 transition-colors"
+                            className="p-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-900 text-white flex flex-col justify-between shadow-xs"
                           >
-                            <div className="flex items-center justify-between gap-1 mb-1">
-                              <span className={`px-1.5 py-0.2 rounded text-[10px] font-black border uppercase ${dirColor}`}>
+                            <div className="flex items-center justify-between mb-1.5">
+                              <span className="font-bold text-[11px] uppercase tracking-wider text-slate-300">
                                 {dirLetter} • {dir}
                               </span>
-                              <span className="h-2 w-2 rounded-full bg-emerald-500" title="Signal Operational" />
+                              {state.blue && (
+                                <span className="inline-flex items-center gap-0.5 px-1 py-0.2 rounded text-[9px] font-black bg-blue-600 text-white animate-pulse">
+                                  ★ EMERG
+                                </span>
+                              )}
                             </div>
-                            <p className="font-mono font-bold text-[11px] text-slate-800 dark:text-slate-200 truncate">
-                              {appr?.signal_id || `SIG-${dirLetter}`}
-                            </p>
-                            <p className="font-mono text-[10px] text-slate-500 dark:text-slate-400 truncate mt-0.5">
-                              {Number.isFinite(latNum) && Number.isFinite(lngNum)
-                                ? `${latNum.toFixed(4)}, ${lngNum.toFixed(4)}`
-                                : 'Coordinates unassigned'}
-                            </p>
+
+                            {/* 4 Physical Bulbs: Red, Yellow, Green, Blue */}
+                            <div className="flex items-center justify-between bg-black/60 p-1.5 rounded-lg border border-slate-800">
+                              {/* RED */}
+                              <div
+                                className={`h-4 w-4 rounded-full border border-black/50 transition-all ${
+                                  state.red
+                                    ? 'bg-rose-500 shadow-[0_0_8px_#f43f5e] opacity-100 ring-2 ring-rose-400/50'
+                                    : 'bg-rose-950/40 opacity-20'
+                                }`}
+                                title="Red Light"
+                              />
+                              {/* YELLOW */}
+                              <div
+                                className={`h-4 w-4 rounded-full border border-black/50 transition-all ${
+                                  state.yellow
+                                    ? 'bg-amber-400 shadow-[0_0_8px_#fbbf24] opacity-100 ring-2 ring-amber-300/50'
+                                    : 'bg-amber-950/40 opacity-20'
+                                }`}
+                                title="Yellow Light"
+                              />
+                              {/* GREEN */}
+                              <div
+                                className={`h-4 w-4 rounded-full border border-black/50 transition-all ${
+                                  state.green
+                                    ? 'bg-emerald-400 shadow-[0_0_8px_#34d399] opacity-100 ring-2 ring-emerald-300/50'
+                                    : 'bg-emerald-950/40 opacity-20'
+                                }`}
+                                title="Green Light"
+                              />
+                              {/* BLUE EMERGENCY INDICATOR */}
+                              <div
+                                className={`h-4 w-4 rounded-full border border-black/50 transition-all ${
+                                  state.blue
+                                    ? 'bg-blue-500 shadow-[0_0_8px_#3b82f6] opacity-100 ring-2 ring-blue-300/50'
+                                    : 'bg-blue-950/40 opacity-20'
+                                }`}
+                                title="Blue Emergency Priority Indicator"
+                              />
+                            </div>
                           </div>
                         );
                       })}
+                    </div>
+                  </div>
+
+                  {/* Safe Override Controls for Operators */}
+                  <div className="pt-2 flex items-center justify-between gap-2 border-t border-slate-100 dark:border-slate-800/80">
+                    <span className="text-[11px] font-semibold text-slate-500">TMC Controls:</span>
+                    <div className="flex items-center gap-1.5">
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        disabled={commandInProgress === j.junction_id}
+                        onClick={() => handleSafeCommand(j.junction_id, 'PREEMPT_EMERGENCY', 'north')}
+                        className="h-7 px-2 text-[10px] font-bold text-rose-600 hover:text-rose-700 hover:bg-rose-50 border-rose-200"
+                        title="Simulate / Trigger Authorized Emergency Preemption on North"
+                      >
+                        <Siren className="h-3 w-3 mr-1" /> Preempt
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        disabled={commandInProgress === j.junction_id}
+                        onClick={() => handleSafeCommand(j.junction_id, 'RESTORE_NORMAL')}
+                        className="h-7 px-2 text-[10px] font-bold text-emerald-600 hover:text-emerald-700 hover:bg-emerald-50 border-emerald-200"
+                        title="Safely Restore 4-Way Normal Cycle"
+                      >
+                        <RefreshCw className="h-3 w-3 mr-1" /> Restore
+                      </Button>
                     </div>
                   </div>
                 </div>
@@ -546,7 +726,7 @@ export const TmcJunctions: React.FC = () => {
                     }`}
                   >
                     <Power className={`h-3.5 w-3.5 mr-1.5 ${j.active ? 'text-emerald-600' : 'text-slate-400'}`} />
-                    {j.active ? 'Enabled' : 'Disabled'}
+                    {j.active ? 'Participating' : 'Disabled'}
                   </Button>
 
                   <div className="flex items-center gap-1">
@@ -578,80 +758,92 @@ export const TmcJunctions: React.FC = () => {
         <Card className="border-slate-200 dark:border-slate-800 shadow-sm overflow-hidden">
           <CardHeader className="border-b border-slate-100 dark:border-slate-800/60 pb-4">
             <CardTitle className="text-base font-bold flex items-center gap-2">
-              Configured Junctions ({filteredJunctions.length})
+              <Signal className="h-4 w-4 text-blue-600" /> All Registered Intersections
             </CardTitle>
           </CardHeader>
-          <CardContent className="p-0">
-            <div className="overflow-x-auto responsive-table-scroll">
-              <Table>
-                <TableHeader>
-                  <TableRow>
-                    <TableHead>Junction ID</TableHead>
-                    <TableHead>Name</TableHead>
-                    <TableHead>Area / Sector</TableHead>
-                    <TableHead>Radius (m)</TableHead>
-                    <TableHead>Signals (Approaches)</TableHead>
-                    <TableHead>Status</TableHead>
-                    <TableHead className="text-right">Actions</TableHead>
+          <Table>
+            <TableHeader className="bg-slate-50 dark:bg-slate-850">
+              <TableRow>
+                <TableHead className="w-16">ID</TableHead>
+                <TableHead>Junction Name & Area</TableHead>
+                <TableHead>Hardware Device ID</TableHead>
+                <TableHead>Hardware Status</TableHead>
+                <TableHead>Operating Mode</TableHead>
+                <TableHead>N / E / S / W LEDs</TableHead>
+                <TableHead className="text-right">Actions</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {filteredJunctions.map((j) => {
+                const rep = j.reported_states || {};
+                return (
+                  <TableRow key={j.junction_id}>
+                    <TableCell className="font-mono text-xs font-bold text-blue-600">{j.junction_id}</TableCell>
+                    <TableCell>
+                      <span className="font-bold text-slate-900 dark:text-slate-100">{j.name}</span>
+                      <p className="text-xs text-slate-500">{j.area || 'Mysuru Urban'}</p>
+                    </TableCell>
+                    <TableCell className="font-mono text-xs text-slate-700 dark:text-slate-300">
+                      {j.hardware_device_id || `ESP32-${j.junction_id}`}
+                    </TableCell>
+                    <TableCell>{renderStatusBadge(j)}</TableCell>
+                    <TableCell>
+                      <Badge variant="outline" className="text-xs font-mono">
+                        {j.operating_mode || 'NORMAL_CYCLE'}
+                      </Badge>
+                    </TableCell>
+                    <TableCell>
+                      <div className="flex items-center gap-2 text-xs font-mono">
+                        {(['north', 'east', 'south', 'west'] as const).map((d) => {
+                          const st = rep[d] || { red: true, yellow: false, green: false, blue: false };
+                          return (
+                            <span
+                              key={d}
+                              className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${
+                                st.green
+                                  ? 'bg-emerald-500 text-white'
+                                  : st.yellow
+                                  ? 'bg-amber-400 text-black'
+                                  : 'bg-rose-500 text-white'
+                              }`}
+                              title={`${d.toUpperCase()}: ${st.green ? 'GREEN' : st.yellow ? 'YELLOW' : 'RED'} ${st.blue ? '+ BLUE EMERG' : ''}`}
+                            >
+                              {d.charAt(0).toUpperCase()}
+                            </span>
+                          );
+                        })}
+                      </div>
+                    </TableCell>
+                    <TableCell className="text-right space-x-1">
+                      <Button size="sm" variant="ghost" onClick={() => openEdit(j)} className="h-8 w-8 p-0">
+                        <Edit className="h-4 w-4" />
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        onClick={() => handleDelete(j.junction_id, j.name)}
+                        className="h-8 w-8 p-0 text-rose-600"
+                      >
+                        <Trash2 className="h-4 w-4" />
+                      </Button>
+                    </TableCell>
                   </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {filteredJunctions.map((j) => (
-                    <TableRow key={(j as any)._id || j.id || j.junction_id} className="hover:bg-slate-50/60 dark:hover:bg-slate-800/40">
-                      <TableCell className="font-mono text-xs font-semibold text-slate-800 dark:text-slate-200">
-                        {j.junction_id}
-                      </TableCell>
-                      <TableCell className="font-semibold text-slate-900 dark:text-slate-100">{j.name}</TableCell>
-                      <TableCell className="text-sm text-slate-600 dark:text-slate-300">{j.area || '—'}</TableCell>
-                      <TableCell className="text-sm font-mono">{j.activation_radius_m ?? 500}m</TableCell>
-                      <TableCell className="text-xs text-muted-foreground">
-                        {j.approaches ? Object.keys(j.approaches).length : 0} approach signals
-                      </TableCell>
-                      <TableCell>
-                        {j.active ? (
-                          <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded text-xs font-semibold bg-emerald-100 text-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300">
-                            <CheckCircle className="h-3.5 w-3.5 text-emerald-600" /> Active
-                          </span>
-                        ) : (
-                          <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded text-xs font-semibold bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300">
-                            <AlertTriangle className="h-3.5 w-3.5 text-slate-500" /> Disabled
-                          </span>
-                        )}
-                      </TableCell>
-                      <TableCell className="text-right">
-                        <div className="flex justify-end gap-1">
-                          <Button size="sm" variant="ghost" onClick={() => openEdit(j)} className="h-8 w-8 p-0" title="Edit">
-                            <Edit className="h-4 w-4" />
-                          </Button>
-                          <Button
-                            size="sm"
-                            variant="ghost"
-                            onClick={() => handleDelete(j._id || j.id || j.junction_id, j.name)}
-                            className="h-8 w-8 p-0 text-slate-400 hover:text-rose-600"
-                            title="Delete"
-                          >
-                            <Trash2 className="h-4 w-4" />
-                          </Button>
-                        </div>
-                      </TableCell>
-                    </TableRow>
-                  ))}
-                </TableBody>
-              </Table>
-            </div>
-          </CardContent>
+                );
+              })}
+            </TableBody>
+          </Table>
         </Card>
       )}
 
-      {/* Add / Edit Junction Dialog */}
+      {/* CREATE & EDIT JUNCTION MODAL */}
       <Dialog open={isDialogOpen} onOpenChange={setIsDialogOpen}>
         <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto">
           <DialogHeader>
             <DialogTitle>
-              {editing && junctions.find((j) => j.junction_id === editing.junction_id) ? 'Edit Junction' : 'Create Junction & Signals'}
+              {editing && junctions.find((j) => j.junction_id === editing.junction_id) ? 'Edit Traffic Junction' : 'Register Traffic Junction & ESP32'}
             </DialogTitle>
             <DialogDescription>
-              Provide traffic junction details and the approach signal coordinates that will turn green during ambulance transit.
+              Configure junction identifiers, hardware device ID, center coordinates, and 4-approach directional signals.
             </DialogDescription>
           </DialogHeader>
 
@@ -694,6 +886,38 @@ export const TmcJunctions: React.FC = () => {
                 />
               </div>
               <div className="space-y-1.5">
+                <Label className="text-xs font-semibold">Hardware Device ID *</Label>
+                <Input
+                  value={editing?.hardware_device_id ?? ''}
+                  onChange={(e) => updateField('hardware_device_id', e.target.value)}
+                  placeholder="e.g. ESP32-JUNC-001"
+                  required
+                  disabled={isSubmitting}
+                />
+              </div>
+              <div className="space-y-1.5">
+                <Label className="text-xs font-semibold">Center Latitude</Label>
+                <Input
+                  type="number"
+                  step="any"
+                  value={editing?.latitude ?? '12.2958'}
+                  onChange={(e) => updateField('latitude', e.target.value)}
+                  placeholder="12.2958"
+                  disabled={isSubmitting}
+                />
+              </div>
+              <div className="space-y-1.5">
+                <Label className="text-xs font-semibold">Center Longitude</Label>
+                <Input
+                  type="number"
+                  step="any"
+                  value={editing?.longitude ?? '76.6394'}
+                  onChange={(e) => updateField('longitude', e.target.value)}
+                  placeholder="76.6394"
+                  disabled={isSubmitting}
+                />
+              </div>
+              <div className="space-y-1.5 sm:col-span-2">
                 <Label className="text-xs font-semibold">Clearance Radius (meters) *</Label>
                 <Input
                   type="number"
@@ -723,16 +947,16 @@ export const TmcJunctions: React.FC = () => {
                 <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
                   Approach Signals (North / East / South / West)
                 </h3>
-                <p className="text-xs text-muted-foreground">Each approach controls a directional traffic signal head.</p>
+                <p className="text-xs text-muted-foreground">Each approach maintains independent physical Red, Yellow, Green, and Blue LEDs.</p>
               </div>
               <Button
                 type="button"
                 variant="outline"
                 size="sm"
-                onClick={() => autoFillCoords()}
+                onClick={() => autoFillCoords(Number(editing?.latitude) || 12.2958, Number(editing?.longitude) || 76.6394)}
                 className="text-xs text-blue-600 hover:text-blue-700 h-7"
               >
-                <Sparkles className="h-3 w-3 mr-1" /> Auto-Fill Coords
+                <Sparkles className="h-3 w-3 mr-1" /> Auto-Fill Approach Coords
               </Button>
             </div>
 
@@ -785,7 +1009,7 @@ export const TmcJunctions: React.FC = () => {
                     <RefreshCw className="h-4 w-4 mr-2 animate-spin" /> Saving...
                   </>
                 ) : (
-                  'Save Junction & Signals'
+                  'Save Junction & ESP32 Configuration'
                 )}
               </Button>
             </DialogFooter>

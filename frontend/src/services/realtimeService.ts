@@ -1,7 +1,8 @@
 /**
  * Real-time EventSource service for Green Corridor.
  * Subscribes to backend SSE stream for live ambulance movements,
- * corridor activations, route changes, and hospital arrivals.
+ * corridor activations, route changes, hospital arrivals, and
+ * real-time hardware traffic signal synchronization.
  */
 
 type RealtimeCallback = (data: any) => void;
@@ -55,6 +56,12 @@ class RealtimeService {
         'junction:approaching',
         'junction:green_corridor_activated',
         'junction:passed',
+        'junction:status_updated',
+        'signal:state_changed',
+        'junction:command_dispatched',
+        'junction:deleted',
+        'corridor:priority_updated',
+        'corridor:junction_cleared',
         'trip:completed',
         'gps:disconnected',
         'gps:reconnected',
@@ -67,6 +74,20 @@ class RealtimeService {
         'ambulance:driver_explanation_submitted',
         'ambulance:incident_verified',
         'ambulance:incident_escalated',
+        'junction_conflict_detected',
+        'junction_priority_allocated',
+        'junction_reservation_updated',
+        'alternative_route_calculated',
+        'automatic_route_changed',
+        'ambulance_queue_updated',
+        'signal_command_sent',
+        'hardware_signal_status_updated',
+        'hardware_device_online',
+        'hardware_device_offline',
+        'ambulance_crossing_confirmed',
+        'junction_cleared',
+        'corridor:conflict_detected',
+        'corridor:route_recalculated',
       ];
 
       eventNames.forEach((eventName) => {
@@ -140,4 +161,3 @@ class RealtimeService {
 }
 
 export const realtimeService = new RealtimeService();
-

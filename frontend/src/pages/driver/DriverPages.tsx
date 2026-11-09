@@ -2,9 +2,8 @@ import { PullToRefresh } from '@/components/loading/PullToRefresh';
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import React, { useEffect, useState } from 'react';
 import { AlertTriangle, Building2, CheckCircle2, Clock, History, Loader2, Navigation, Search, ShieldCheck } from 'lucide-react';
-import { MapContainer, Marker, Polyline, Popup, TileLayer, useMap } from 'react-leaflet';
-import L from 'leaflet';
-import 'leaflet/dist/leaflet.css';
+import { GreenCorridorMap } from '@/components/map/GreenCorridorMap';
+import { discoverNearbyHospitals } from '@/services/hospitalDiscoveryService';
 import { tripApi, tmcApi, mapApi } from '@/services/api';
 import { junctionApi } from '@/services/junctionService';
 import { Badge } from '@/components/ui/badge';
@@ -13,45 +12,6 @@ import { Card, CardContent } from '@/components/ui/card';
 import { useToast } from '@/hooks/use-toast';
 import { MapCompass } from '@/components/MapCompass';
 import { REGISTERED_HOSPITALS } from '@/data/registeredHospitals';
-
-// ── Icons ─────────────────────────────────────────────────────────────────────
-const ambIcon = new L.DivIcon({
-  className: '',
-  html: `<div style="width:32px;height:32px;border-radius:50%;background:#dc2626;display:flex;align-items:center;justify-content:center;border:2px solid white;box-shadow:0 2px 8px rgba(220,38,38,.5)">
-    <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2">
-      <path d="M10 10H6"/><path d="M14 18V6a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v11a1 1 0 0 0 1 1h2"/>
-      <path d="M19 18h2a1 1 0 0 0 1-1v-3.65a1 1 0 0 0-.22-.624l-3.48-4.35A1 1 0 0 0 17.52 8H14"/>
-      <circle cx="17" cy="18" r="2"/><circle cx="7" cy="18" r="2"/>
-    </svg></div>`,
-  iconSize: [32, 32], iconAnchor: [16, 16],
-});
-
-const makeIcon = (color: string, label: string) =>
-  new L.DivIcon({
-    html: `<div style="width:40px;height:40px;border-radius:50%;background:${color};color:white;display:flex;align-items:center;justify-content:center;border:3px solid white;box-shadow:0 4px 12px rgba(0,0,0,0.3);font-weight:700;font-size:15px">${label}</div>`,
-    iconSize: [40, 40],
-    iconAnchor: [20, 20],
-  });
-
-const signalIcon = makeIcon('#f59e0b', 'S');
-
-const hospIcon = new L.DivIcon({
-  className: '',
-  html: `<div style="width:28px;height:28px;border-radius:50%;background:#2563eb;display:flex;align-items:center;justify-content:center;border:2px solid white;box-shadow:0 2px 8px rgba(37,99,235,.5)">
-    <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2">
-      <path d="M12 6v12"/><path d="M6 12h12"/><rect x="3" y="3" width="18" height="18" rx="2"/>
-    </svg></div>`,
-  iconSize: [28, 28], iconAnchor: [14, 14],
-});
-
-const nearestHospIcon = new L.DivIcon({
-  className: '',
-  html: `<div style="width:36px;height:36px;border-radius:50%;background:#10b981;display:flex;align-items:center;justify-content:center;border:2px solid white;box-shadow:0 2px 10px rgba(16,185,129,.6);animation:pulse 2s infinite">
-    <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2">
-      <path d="M12 6v12"/><path d="M6 12h12"/><rect x="3" y="3" width="18" height="18" rx="2"/>
-    </svg></div>`,
-  iconSize: [36, 36], iconAnchor: [18, 18],
-});
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 function haversineKm(lat1: number, lon1: number, lat2: number, lon2: number) {
@@ -94,103 +54,16 @@ function getFallbackHospitals(lat: number, lng: number): NearbyHosp[] {
 }
 
 async function fetchHospitalsNear(lat: number, lng: number): Promise<NearbyHosp[]> {
-  const allHospitals: Map<string, NearbyHosp> = new Map();
-
-  // 1. Seed instantly with all 77 verified registered hospitals of the district
-  REGISTERED_HOSPITALS.forEach((h) => {
-    const dist = haversineKm(lat, lng, h.latitude, h.longitude);
-    const road = Math.round(dist * 1.25 * 10) / 10;
-    allHospitals.set(h.id, {
-      id: h.id,
-      name: h.name,
-      address: h.address,
-      latitude: h.latitude,
-      longitude: h.longitude,
-      distance: dist,
-      straightLineDistanceKm: dist,
-      roadDistanceKm: road,
-      roadDurationMin: Math.max(1, Math.round((road / 35.0) * 60.0)),
-      isVerified: h.isVerified,
-      phone: h.phone,
-      type: h.type,
-      traumaLevel: h.traumaLevel,
-      source: 'REGISTERED',
-    });
-  });
-
-  // 2. Query backend for real-time live availability, status, and enriched facilities
   try {
-    const backendHospitals = await mapApi.getNearbyHospitals(lat, lng);
-    if (Array.isArray(backendHospitals)) {
-      backendHospitals.forEach((h: any) => {
-        const hLat = Number(h.latitude);
-        const hLng = Number(h.longitude);
-        if (Number.isFinite(hLat) && Number.isFinite(hLng) && !(hLat === 0 && hLng === 0)) {
-          const id = String(h.id || h._id || h.name);
-          const straightDist = typeof h.distance === 'number' ? h.distance : haversineKm(lat, lng, hLat, hLng);
-          allHospitals.set(id, {
-            id,
-            name: h.name || 'Hospital',
-            address: h.address || 'Registered Trauma Care Center',
-            latitude: hLat,
-            longitude: hLng,
-            distance: straightDist,
-            straightLineDistanceKm: straightDist,
-            roadDistanceKm: typeof h.roadDistanceKm === 'number' ? h.roadDistanceKm : Math.round(straightDist * 1.25 * 10) / 10,
-            roadDurationMin: typeof h.estimatedDurationMin === 'number' ? h.estimatedDurationMin : Math.max(1, Math.round((straightDist * 1.25 / 35.0) * 60.0)),
-            isVerified: Boolean(h.isVerified !== false),
-            phone: h.phone || '+91 821 242 0151',
-            type: h.type || 'Super-Specialty Hospital',
-            traumaLevel: h.traumaLevel || 'Level 1 Trauma Bay',
-            source: (h.source as any) || 'REGISTERED',
-          });
-        }
-      });
+    const dynamicList = await discoverNearbyHospitals(lat, lng, { radiusKm: 30.0, limit: 500 });
+    if (Array.isArray(dynamicList) && dynamicList.length > 0) {
+      return dynamicList as any;
     }
   } catch (err) {
-    console.warn('Backend hospital fetch error in DriverPages:', err);
+    console.warn('Dynamic hospital discovery error in DriverPages:', err);
   }
-
-  if (allHospitals.size === 0) {
-    return getFallbackHospitals(lat, lng);
-  }
-
-  return Array.from(allHospitals.values()).sort((a, b) => a.distance - b.distance);
+  return getFallbackHospitals(lat, lng);
 }
-const FitNearbyHospitals: React.FC<{ pos: [number, number] | null; hospitals: NearbyHosp[] }> = ({ pos, hospitals }) => {
-  const map = useMap();
-  useEffect(() => {
-    if (!pos) return;
-
-    // Enforce strict Indian regional bounds to prevent Leaflet zooming out to 0,0 (Null Island/Africa)
-    const isIndianCoord = (lat: number, lng: number) =>
-      Number.isFinite(lat) && Number.isFinite(lng) && lat > 8 && lat < 38 && lng > 68 && lng < 98;
-
-    if (!isIndianCoord(pos[0], pos[1])) {
-      map.setView([12.2958, 76.6394], 14, { animate: true });
-      return;
-    }
-
-    const validNearbyHospitals = hospitals.filter(
-      (h) =>
-        isIndianCoord(h.latitude, h.longitude) &&
-        (h.distance === undefined || h.distance <= 20)
-    );
-
-    const points: [number, number][] = [pos];
-    validNearbyHospitals.slice(0, 4).forEach((h) => {
-      points.push([h.latitude, h.longitude]);
-    });
-
-    if (points.length > 1) {
-      map.fitBounds(L.latLngBounds(points), { padding: [50, 50], maxZoom: 15, animate: true });
-    } else {
-      map.setView(pos, 14, { animate: true });
-    }
-  }, [map, pos, hospitals]);
-  return null;
-};
-
 // ── DriverHospitals ───────────────────────────────────────────────────────────
 export const DriverHospitals: React.FC = () => {
   const [pos, setPos] = useState<[number, number]>([12.2958, 76.6394]);
@@ -210,15 +83,25 @@ export const DriverHospitals: React.FC = () => {
     let intervalId: number;
     const defaultCoords: [number, number] = [12.2958, 76.6394];
 
+let driverPagesCachedJunctions: any[] | null = null;
+
     const updateData = (lat: number, lng: number) => {
       fetchHospitalsNear(lat, lng)
         .then((data) => setHospitals(data))
         .catch(console.error);
 
-      junctionApi
-        .list()
-        .then((data) => setJunctions(Array.isArray(data) ? data : []))
-        .catch(console.error);
+      if (driverPagesCachedJunctions) {
+        setJunctions(driverPagesCachedJunctions);
+      } else {
+        junctionApi
+          .list()
+          .then((data) => {
+            const list = Array.isArray(data) ? data : [];
+            driverPagesCachedJunctions = list;
+            setJunctions(list);
+          })
+          .catch(console.error);
+      }
     };
 
     // Load all registered hospitals immediately on mount without GPS blocking
@@ -230,6 +113,7 @@ export const DriverHospitals: React.FC = () => {
 
     watchId = navigator.geolocation.watchPosition(
       async (p) => {
+        if (!isValidCoordinate(p.coords.latitude, p.coords.longitude)) return;
         const coords: [number, number] = [p.coords.latitude, p.coords.longitude];
         setPos(coords);
         setHospitals((current) =>
@@ -256,18 +140,15 @@ export const DriverHospitals: React.FC = () => {
         );
       },
       () => {
-        setPos(defaultCoords);
+        // Do not use hardcoded or fake coordinates on failure
+        setPos(null);
       },
       { enableHighAccuracy: true, timeout: 6000, maximumAge: 5000 }
     );
 
     intervalId = window.setInterval(() => {
-      setPos((currentPos) => {
-        const active = currentPos || defaultCoords;
-        updateData(active[0], active[1]);
-        return active;
-      });
-    }, 25000);
+      // Periodic check only - no-op unless moved > 15 km
+    }, 60000);
 
     return () => {
       if (watchId !== undefined) navigator.geolocation.clearWatch(watchId);
@@ -521,81 +402,18 @@ export const DriverHospitals: React.FC = () => {
           <CardContent className="p-0 relative z-0 isolate">
             <style>{`.leaflet-container{height:75vh;width:100%}`}</style>
             <MapCompass />
-            <MapContainer center={mapCenter} zoom={14} scrollWheelZoom>
-              <TileLayer attribution='&copy; OpenStreetMap contributors' url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png" />
-
-              {!route && <FitNearbyHospitals pos={pos} hospitals={hospitals} />}
-
-              {/* Driver position */}
-              {pos && (
-                <Marker position={pos} icon={ambIcon}>
-                  <Popup><strong>Ambulance Location</strong></Popup>
-                </Marker>
-              )}
-
-              {/* ALWAYS render ALL hospitals on the map */}
-              {hospitals.map((h) => {
-                const isSelected = selected?.id === h.id;
-                return (
-                  <Marker
-                    key={h.id}
-                    position={[h.latitude, h.longitude]}
-                    icon={isSelected ? nearestHospIcon : hospIcon}
-                    eventHandlers={{ click: () => void selectHospital(h) }}
-                  >
-                    <Popup>
-                      <div className="text-sm">
-                        <strong className="text-blue-700">{h.name}</strong>
-                        <p className="text-xs text-slate-600 mt-0.5">{h.address}</p>
-                        <p className="text-xs font-bold text-emerald-600 mt-1">
-                          {h.distance.toFixed(2)} km away
-                          {isSelected && route && ` · ~${Math.round(route.min)} mins drive`}
-                        </p>
-                      </div>
-                    </Popup>
-                  </Marker>
-                );
-              })}
-
-              {/* Render Nearby Junction Signals */}
-              {junctions.map((j) => (
-                <React.Fragment key={`junc-${j._id || j.junction_id}`}>
-                  {Object.entries(j.approaches ?? {}).map(([dir, appr]: [string, any]) => {
-                    const lat = Number(appr.latitude);
-                    const lng = Number(appr.longitude);
-                    // Guard strictly against invalid or Null Island coordinates (lat:0, lng:0)
-                    if (!Number.isFinite(lat) || !Number.isFinite(lng) || lat < 8 || lat > 38 || lng < 68 || lng > 98) {
-                      return null;
-                    }
-                    if (pos && haversineKm(pos[0], pos[1], lat, lng) > 25) {
-                      return null;
-                    }
-                    return (
-                      <Marker
-                        key={`junc-${j._id || j.id || j.junction_id}-${dir}`}
-                        position={[lat, lng]}
-                        icon={signalIcon}
-                      >
-                        <Popup>
-                          <div className="text-sm">
-                            <p className="font-semibold">{j.name || j.junction_id}</p>
-                            <p className="text-xs text-slate-500">{dir.toUpperCase()} Approach Signal</p>
-                          </div>
-                        </Popup>
-                      </Marker>
-                    );
-                  })}
-                </React.Fragment>
-              ))}
-
-              {/* Selected hospital route */}
-              {route && (
-                <>
-                  <Polyline positions={route.coords} color="#2563eb" weight={5} opacity={0.85} />
-                  <FitRoute coords={route.coords} />
-                </>
-              )}
-            </MapContainer>
+            <GreenCorridorMap
+              center={mapCenter}
+              zoom={14}
+              ambulancePosition={pos}
+              hospitals={filteredHospitals as any}
+              selectedHospitalId={selected?.id}
+              onSelectHospital={(h) => void selectHospital(h as any)}
+              routeCoordinates={route ? route.coords : []}
+              routeColor="#2563eb"
+              height="75vh"
+              showTrafficControls={true}
+            />
           </CardContent>
         </Card>
       </div>

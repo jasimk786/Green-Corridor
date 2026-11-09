@@ -159,3 +159,57 @@ export interface ApiResponse<T> {
   message?: string;
   error?: string;
 }
+
+
+export interface TrafficStatus {
+  status: 'CONFIGURED' | 'UNCONFIGURED' | 'ERROR';
+  provider: string;
+  hasApiKey: boolean;
+  message: string;
+  lastChecked: number;
+}
+
+export interface TrafficIncident {
+  id: string;
+  type: string;
+  iconCategory: number;
+  description: string;
+  severity: 'Minor' | 'Moderate' | 'Major' | 'Severe / Blocking';
+  coordinates: [number, number];
+  lineCoordinates?: [number, number][];
+  fromRoad?: string;
+  toRoad?: string;
+  startTime?: string;
+  endTime?: string;
+  lengthMeters?: number;
+}
+
+export interface TrafficIncidentsResponse {
+  configured: boolean;
+  provider: string;
+  count: number;
+  incidents: TrafficIncident[];
+  message?: string;
+  lastUpdated: number;
+}
+
+export interface DynamicHospital {
+  id: string;
+  name: string;
+  address: string;
+  latitude: number;
+  longitude: number;
+  straightLineDistanceKm: number;
+  distance: number;
+  distance_km: number;
+  roadDistanceKm?: number;
+  duration?: string;
+  estimated_duration?: string;
+  estimatedDurationMin?: number;
+  isVerified?: boolean;
+  type?: string;
+  phone?: string;
+  traumaLevel?: string;
+  icuAvailable?: boolean;
+  source: 'OVERPASS_OSM' | 'NOMINATIM_OSM' | 'REGISTERED';
+}

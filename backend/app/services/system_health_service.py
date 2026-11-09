@@ -697,6 +697,49 @@ class SystemHealthService:
                         details={"lastResponse": junc["last_communication"], "timeoutSec": SIGNAL_RESPONSE_TIMEOUT}
                     )
 
+        # 3. Check Registered Junctions in Database for STALE / OFFLINE Status
+        try:
+            active_juncs = await db.junctions.find({"active": True}).to_list(length=300)
+            for junc_doc in active_juncs:
+                j_id = junc_doc.get("junction_id")
+                curr_status = junc_doc.get("status", "OFFLINE")
+                last_hb = junc_doc.get("last_heartbeat")
+                if not last_hb:
+                    if curr_status != "OFFLINE":
+                        await db.junctions.update_one({"junction_id": j_id}, {"$set": {"status": "OFFLINE"}})
+                        await broadcaster.broadcast("junction:status_updated", {
+                            "junction_id": j_id,
+                            "status": "OFFLINE",
+                            "last_heartbeat": None
+                        })
+                    continue
+
+                try:
+                    hb_time = datetime.fromisoformat(last_hb)
+                    if hb_time.tzinfo is not None:
+                        hb_time = hb_time.replace(tzinfo=None)
+                    hb_age = (now_dt - hb_time).total_seconds()
+
+                    new_status = None
+                    if hb_age > 30.0 and curr_status != "OFFLINE":
+                        new_status = "OFFLINE"
+                    elif 10.0 < hb_age <= 30.0 and curr_status in ("ONLINE", "ACTIVE"):
+                        new_status = "STALE"
+
+                    if new_status and new_status != curr_status:
+                        await db.junctions.update_one({"junction_id": j_id}, {"$set": {"status": new_status}})
+                        await broadcaster.broadcast("junction:status_updated", {
+                            "junction_id": j_id,
+                            "status": new_status,
+                            "last_heartbeat": last_hb,
+                            "heartbeat_age_sec": round(hb_age, 1)
+                        })
+                        logger.warning("Junction %s transitioned from %s to %s (heartbeat age: %.1fs)", j_id, curr_status, new_status, hb_age)
+                except Exception as parse_err:
+                    logger.debug("Failed parsing heartbeat for junction %s: %s", j_id, parse_err)
+        except Exception as j_err:
+            logger.debug("Error checking junction timeouts: %s", j_err)
+
     # =================================================================
     # 5. TRIP TIMELINE RECORDER
     # =================================================================

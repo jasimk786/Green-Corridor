@@ -33,6 +33,8 @@ import {
   CheckCircle2,
 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
+import { TmcAiAssistant } from '@/components/ai/TmcAiAssistant';
+import { Sparkles } from 'lucide-react';
 import { Sheet, SheetContent, SheetTrigger, SheetTitle } from '@/components/ui/sheet';
 
 
@@ -142,6 +144,7 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ children, role
   });
 
   const [currentTime, setCurrentTime] = useState<string>('');
+  const [isAiOpen, setIsAiOpen] = useState<boolean>(false);
 
   useEffect(() => {
     const updateTime = () => {
@@ -411,6 +414,18 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ children, role
               <Shield className="h-3.5 w-3.5 mr-1.5 text-blue-600" />
               {formatRoleTitle(role)}
             </div>
+
+            {(role === 'tmc' || role === 'medical-officer' || role === 'admin') && (
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => setIsAiOpen(true)}
+                className="bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 text-white border-0 shadow-sm font-semibold text-xs h-8 px-3 gap-1.5"
+              >
+                <Sparkles className="h-3.5 w-3.5 text-amber-300 animate-pulse" />
+                <span>AI Intelligence</span>
+              </Button>
+            )}
           </div>
         </header>
 
@@ -420,6 +435,21 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ children, role
             {children}
           </div>
         </main>
+
+        {/* Floating AI Intelligence Button */}
+        {(role === 'tmc' || role === 'medical-officer' || role === 'admin') && (
+          <button
+            type="button"
+            onClick={() => setIsAiOpen(true)}
+            className="fixed bottom-6 right-6 z-40 flex items-center gap-2 px-3.5 py-2.5 rounded-full bg-gradient-to-r from-blue-600 via-indigo-600 to-indigo-700 text-white shadow-xl hover:shadow-2xl hover:scale-105 active:scale-95 transition-all text-xs font-bold border border-white/20"
+          >
+            <Sparkles className="h-4 w-4 text-amber-300 animate-pulse" />
+            <span>AI Intelligence</span>
+          </button>
+        )}
+
+        {/* Gemini AI Assistant Drawer */}
+        <TmcAiAssistant isOpen={isAiOpen} onClose={() => setIsAiOpen(false)} />
       </div>
     </div>
   );

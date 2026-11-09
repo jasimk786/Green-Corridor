@@ -355,7 +355,9 @@ class CorridorIntelligenceService:
                     metadata={"junction_id": j_id, "cleared_at": datetime.utcnow().isoformat()}
                 )
 
-                # Promote next waiting ambulance if any
+                # Promote next waiting ambulance if any and release atomic reservation
+                from app.services.multi_ambulance_coordination_service import MultiAmbulanceCoordinationService
+                await MultiAmbulanceCoordinationService.confirm_crossing_and_release(j_id, trip_id, ambulance_id)
                 await cls._release_junction(j_id, trip_id)
 
         # Update and save trip active junction metadata
@@ -375,6 +377,14 @@ class CorridorIntelligenceService:
             "isRerouteRecommended": conflict_result.get("reroute_recommended", False),
             "remainingJunctionsCount": sum(1 for j in junction_sequence if not j.get("cleared", False)),
         }
+
+        # Trigger proactive predictive multi-ambulance coordination scan
+        try:
+            import asyncio
+            from app.services.multi_ambulance_coordination_service import MultiAmbulanceCoordinationService
+            asyncio.create_task(MultiAmbulanceCoordinationService.evaluate_and_coordinate_all_active_trips(trigger_trip_id=trip_id))
+        except Exception as ex:
+            logger.debug("Multi-ambulance coordination background trigger note: %s", ex)
 
         # Broadcast real-time priority state update to driver and TMC dashboards
         await broadcaster.broadcast("corridor:priority_updated", progress_info, target_trip_id=trip_id)
@@ -479,6 +489,27 @@ class CorridorIntelligenceService:
         """
         state_entry = cls.get_junction_state(junction_id)
         current_trip = state_entry["controlling_trip_id"]
+
+        # Check atomic MongoDB reservations
+        active_res = await db.junction_reservations.find_one({
+            "junction_id": junction_id,
+            "status": {"$in": ["RESERVED", "ACTIVE_CROSSING"]}
+        })
+        if active_res:
+            res_trip = str(active_res.get("trip_id"))
+            if res_trip and res_trip != trip_id:
+                state_entry["controlling_trip_id"] = res_trip
+                state_entry["controlling_ambulance_id"] = active_res.get("ambulance_id")
+                current_trip = res_trip
+            elif res_trip == trip_id:
+                state_entry["controlling_trip_id"] = trip_id
+                state_entry["controlling_ambulance_id"] = ambulance_id
+                return {
+                    "priority_granted": True,
+                    "is_waiting": False,
+                    "conflict_status": "NONE",
+                    "reroute_recommended": False
+                }
 
         # Case 1: No other ambulance is using this junction
         if not current_trip or current_trip == trip_id:

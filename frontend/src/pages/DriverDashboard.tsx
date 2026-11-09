@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState, useCallback } from 'react';
 import { useAuth } from '@/contexts/AuthContext';
 import { tripApi, driverApi, mapApi } from '@/services/api';
 import { junctionApi } from '@/services/junctionService';
@@ -7,17 +7,17 @@ import { Badge } from '@/components/ui/badge';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
 import { useToast } from '@/hooks/use-toast';
-import { Ambulance, MapPin, Clock, AlertTriangle, X, LogOut, Loader2, RefreshCw, Building2, Stethoscope, CheckCircle2, Radio, Activity, ShieldCheck, Siren, Star, Copy, Check, ChevronDown, ChevronUp, Navigation, Volume2, VolumeX, Search, Zap, Split } from 'lucide-react';
+import { Ambulance, MapPin, Clock, AlertTriangle, X, LogOut, Loader2, RefreshCw, Building2, Stethoscope, CheckCircle2, Radio, Activity, ShieldCheck, Siren, Star, Copy, Check, ChevronDown, ChevronUp, Navigation, Volume2, VolumeX, Search, Zap, Split, Crosshair, Info, ShieldAlert } from 'lucide-react';
 import { Input } from '@/components/ui/input';
 import { ListSkeleton } from '@/components/loading/SkeletonLoader';
 import { realtimeService } from '@/services/realtimeService';
-import { CornerUpRight, CornerUpLeft, ArrowUp, Flag, Milestone } from 'lucide-react';
+import { CornerUpRight, CornerUpLeft, ArrowUp, Flag, Milestone, RotateCcw, Play, Pause, Square } from 'lucide-react';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
-import { MapContainer, Marker, Polyline, Popup, TileLayer, useMap, Circle } from 'react-leaflet';
-import L from 'leaflet';
-import 'leaflet/dist/leaflet.css';
-import { MapCompass } from '@/components/MapCompass';
+import { GreenCorridorMap } from '@/components/map/GreenCorridorMap';
+import { discoverNearbyHospitals } from '@/services/hospitalDiscoveryService';
 import { REGISTERED_HOSPITALS } from '@/data/registeredHospitals';
+import { MapCompass } from '@/components/MapCompass';
+import { useCurrentLocation, isValidCoordinate } from '@/hooks/useCurrentLocation';
 
 const DEFAULT_CENTER: [number, number] = [12.2958, 76.6394];
 
@@ -157,13 +157,6 @@ interface TripHistoryItem {
 	etaMin?: number;
 }
 
-interface FitRouteBoundsProps {
-	routeCoordinates: [number, number][];
-}
-
-interface FollowCurrentLocationProps {
-	position: [number, number];
-}
 
 interface BatteryManagerLike {
 	level: number;
@@ -207,208 +200,6 @@ function calculateCrossTrackDistanceMeters(p: [number, number], route: [number, 
 	}
 	return minDist;
 }
-
-function createAmbulanceIcon(bearing: number = 0, isNavigating: boolean = false) {
-	return new L.DivIcon({
-		className: 'driver-ambulance-icon',
-		html: `
-			<div style="
-				position: relative;
-				width: 50px;
-				height: 50px;
-				display: flex;
-				align-items: center;
-				justify-content: center;
-			">
-				${isNavigating ? `
-				<div style="
-					position: absolute;
-					top: -16px;
-					width: 0;
-					height: 0;
-					border-left: 10px solid transparent;
-					border-right: 10px solid transparent;
-					border-bottom: 20px solid #2563eb;
-					transform-origin: center 41px;
-					transform: rotate(${bearing}deg);
-					filter: drop-shadow(0 2px 5px rgba(37,99,235,0.6));
-					z-index: 1;
-				"></div>
-				` : ''}
-
-				<div style="
-					width: 44px;
-					height: 44px;
-					border-radius: 50%;
-					background: linear-gradient(135deg, #ef4444 0%, #b91c1c 100%);
-					display: flex;
-					align-items: center;
-					justify-content: center;
-					border: 3px solid #ffffff;
-					box-shadow: 0 4px 14px rgba(220, 38, 38, 0.6), 0 0 0 4px rgba(239, 68, 68, 0.25);
-					transform: rotate(${bearing}deg);
-					transition: transform 0.4s ease-out;
-					z-index: 2;
-				">
-					<svg xmlns="http://www.w3.org/2000/svg" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-						<path d="M10 10H6"/>
-						<path d="M14 18V6a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v11a1 1 0 0 0 1 1h2"/>
-						<path d="M19 18h2a1 1 0 0 0 1-1v-3.65a1 1 0 0 0-.22-.624l-3.48-4.35A1 1 0 0 0 17.52 8H14"/>
-						<path d="M8 8v4"/>
-						<circle cx="17" cy="18" r="2"/>
-						<circle cx="7" cy="18" r="2"/>
-					</svg>
-				</div>
-			</div>
-		`,
-		iconSize: [50, 50],
-		iconAnchor: [25, 25],
-	});
-}
-
-const ambulanceIcon = createAmbulanceIcon(0, false);
-/*
-	html: `
-		<div style="
-			width: 42px;
-			height: 42px;
-			border-radius: 50%;
-			background: #dc2626;
-			display: flex;
-			align-items: center;
-			justify-content: center;
-			border: 3px solid white;
-			box-shadow: 0 4px 14px rgba(220, 38, 38, 0.5);
-		">
-			<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-				<path d="M10 10H6"/>
-				<path d="M14 18V6a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v11a1 1 0 0 0 1 1h2"/>
-				<path d="M19 18h2a1 1 0 0 0 1-1v-3.65a1 1 0 0 0-.22-.624l-3.48-4.35A1 1 0 0 0 17.52 8H14"/>
-				<path d="M8 8v4"/>
-				<circle cx="17" cy="18" r="2"/>
-				<circle cx="7" cy="18" r="2"/>
-			</svg>
-		</div>
-	`,
-	iconSize: [42, 42],
-	iconAnchor: [21, 21], */ const _deadCode = ({
-});
-
-const hospitalIcon = new L.DivIcon({
-	className: 'driver-hospital-icon',
-	html: `
-		<div style="
-			width: 34px;
-			height: 34px;
-			border-radius: 50%;
-			background: #2563eb;
-			display: flex;
-			align-items: center;
-			justify-content: center;
-			border: 2px solid white;
-			box-shadow: 0 3px 10px rgba(37, 99, 235, 0.45);
-		">
-			<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-				<path d="M12 6v12"/>
-				<path d="M6 12h12"/>
-				<rect x="3" y="3" width="18" height="18" rx="2"/>
-			</svg>
-		</div>
-	`,
-	iconSize: [34, 34],
-	iconAnchor: [17, 17],
-});
-
-const nearestHospitalIcon = new L.DivIcon({
-	className: 'driver-nearest-hospital-icon',
-	html: `
-		<div style="
-			width: 44px;
-			height: 44px;
-			border-radius: 50%;
-			background: #10b981;
-			display: flex;
-			align-items: center;
-			justify-content: center;
-			border: 3px solid white;
-			box-shadow: 0 4px 14px rgba(16, 185, 129, 0.55);
-			animation: pulse-ring 2s cubic-bezier(0.215, 0.61, 0.355, 1) infinite;
-		">
-			<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-				<path d="M12 6v12"/>
-				<path d="M6 12h12"/>
-				<rect x="3" y="3" width="18" height="18" rx="2"/>
-			</svg>
-		</div>
-		<style>
-			@keyframes pulse-ring {
-				0% { box-shadow: 0 0 0 0 rgba(16, 185, 129, 0.7); }
-				70% { box-shadow: 0 0 0 10px rgba(16, 185, 129, 0); }
-				100% { box-shadow: 0 0 0 0 rgba(16, 185, 129, 0); }
-			}
-		</style>
-	`,
-	iconSize: [44, 44],
-	iconAnchor: [22, 22],
-});
-
-const selectedHospitalIcon = new L.DivIcon({
-	className: 'driver-selected-hospital-icon',
-	html: `
-		<div style="
-			width: 48px;
-			height: 48px;
-			border-radius: 50%;
-			background: #059669;
-			display: flex;
-			align-items: center;
-			justify-content: center;
-			border: 3px solid white;
-			box-shadow: 0 0 0 4px rgba(16, 185, 129, 0.45), 0 4px 14px rgba(5, 150, 105, 0.65);
-			animation: pulse-ring 1.8s infinite;
-		">
-			<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
-				<path d="M12 6v12"/>
-				<path d="M6 12h12"/>
-				<rect x="3" y="3" width="18" height="18" rx="2"/>
-			</svg>
-		</div>
-	`,
-	iconSize: [48, 48],
-	iconAnchor: [24, 24],
-});
-
-const trafficSignalRedIcon = new L.DivIcon({
-	className: 'driver-traffic-signal-icon',
-	html: `
-		<div style="
-			width: 24px;
-			height: 24px;
-			border-radius: 50%;
-			background: #dc2626;
-			border: 2px solid #ffffff;
-			box-shadow: 0 2px 8px rgba(220, 38, 38, 0.55);
-		"></div>
-	`,
-	iconSize: [24, 24],
-	iconAnchor: [12, 12],
-});
-
-const trafficSignalGreenIcon = new L.DivIcon({
-	className: 'driver-traffic-signal-icon',
-	html: `
-		<div style="
-			width: 24px;
-			height: 24px;
-			border-radius: 50%;
-			background: #16a34a;
-			border: 2px solid #ffffff;
-			box-shadow: 0 2px 8px rgba(22, 163, 74, 0.55);
-		"></div>
-	`,
-	iconSize: [24, 24],
-	iconAnchor: [12, 12],
-});
 
 function toRad(deg: number): number {
 	return deg * (Math.PI / 180);
@@ -454,74 +245,36 @@ function getFallbackHospitals(lat: number, lng: number): NearbyHospital[] {
 }
 
 async function fetchNearbyHospitals(lat: number, lng: number): Promise<NearbyHospital[]> {
-	const allHospitals: Map<string, NearbyHospital> = new Map();
-
-	// 1. Instantly seed with all 77 verified registered hospitals of the district
-	REGISTERED_HOSPITALS.forEach((h) => {
-		const straightDist = calculateDistanceKm(lat, lng, h.latitude, h.longitude);
-		const roadDist = roundTo1(straightDist * 1.25);
-		allHospitals.set(h.id, {
-			id: h.id,
-			name: h.name,
-			address: h.address,
-			latitude: h.latitude,
-			longitude: h.longitude,
-			distance: straightDist,
-			straightLineDistanceKm: straightDist,
-			roadDistanceKm: roadDist,
-			roadDurationMin: Math.max(1, Math.round((roadDist / 35.0) * 60.0)),
-			isVerified: h.isVerified,
-			phone: h.phone,
-			type: h.type,
-			traumaLevel: h.traumaLevel,
-			icuAvailable: h.icuAvailable,
-			source: 'REGISTERED',
-		});
-	});
-
-	// 2. Query backend for real-time live availability, status, and enriched facilities
 	try {
-		const backendHospitals = await mapApi.getNearbyHospitals(lat, lng);
-		if (Array.isArray(backendHospitals)) {
-			backendHospitals.forEach((h: any) => {
-				const hLat = Number(h.latitude);
-				const hLng = Number(h.longitude);
-				if (Number.isFinite(hLat) && Number.isFinite(hLng) && !(hLat === 0 && hLng === 0)) {
-					const id = String(h.id || h._id || h.name);
-					const straightDist = typeof h.distance === 'number' ? h.distance : calculateDistanceKm(lat, lng, hLat, hLng);
-					allHospitals.set(id, {
-						id,
-						name: h.name || 'Hospital',
-						address: h.address || 'Trauma & Healthcare Center',
-						latitude: hLat,
-						longitude: hLng,
-						distance: straightDist,
-						straightLineDistanceKm: straightDist,
-						roadDistanceKm: typeof h.roadDistanceKm === 'number' ? h.roadDistanceKm : roundTo1(straightDist * 1.25),
-						roadDurationMin: typeof h.estimatedDurationMin === 'number' ? h.estimatedDurationMin : Math.max(1, Math.round((straightDist * 1.25 / 35.0) * 60.0)),
-						isVerified: Boolean(h.isVerified !== false),
-						phone: h.phone || '+91 821 242 0151',
-						type: h.type || 'Super-Specialty Hospital',
-						traumaLevel: h.traumaLevel || 'Level 1 Trauma Bay',
-						icuAvailable: Boolean(h.icuAvailable !== false),
-						source: (h.source as any) || 'REGISTERED',
-					});
-				}
-			});
+		const dynamicList = await discoverNearbyHospitals(lat, lng, { radiusKm: 30.0, limit: 500 });
+		if (Array.isArray(dynamicList) && dynamicList.length > 0) {
+			return dynamicList as any;
 		}
 	} catch (err) {
-		console.warn('Backend hospital fetch error:', err);
+		console.warn('Dynamic hospital discovery error, falling back to cached seed:', err);
 	}
-
-	if (allHospitals.size === 0) {
-		return getFallbackHospitals(lat, lng);
-	}
-
-	return Array.from(allHospitals.values()).sort((a, b) => a.distance - b.distance);
+	return getFallbackHospitals(lat, lng);
 }
+let cachedJunctions: any[] | null = null;
+let lastJunctionsFetchMs = 0;
+let inFlightJunctionsPromise: Promise<any[]> | null = null;
+const JUNCTIONS_CACHE_TTL_MS = 10 * 60 * 1000;
+
 async function fetchNearbyTrafficSignals(lat: number, lng: number): Promise<TrafficSignal[]> {
 	try {
-		const junctionsData = await junctionApi.list();
+		const now = Date.now();
+		let junctionsData = cachedJunctions;
+
+		if (!junctionsData || now - lastJunctionsFetchMs > JUNCTIONS_CACHE_TTL_MS) {
+			if (!inFlightJunctionsPromise) {
+				inFlightJunctionsPromise = junctionApi.list().finally(() => {
+					inFlightJunctionsPromise = null;
+				});
+			}
+			junctionsData = await inFlightJunctionsPromise;
+			cachedJunctions = Array.isArray(junctionsData) ? junctionsData : [];
+			lastJunctionsFetchMs = now;
+		}
 		const items: TrafficSignal[] = [];
 
 		junctionsData.forEach((j) => {
@@ -559,9 +312,8 @@ async function fetchEasiestRoute(
 	destLng: number
 ): Promise<RouteResult | null> {
 	try {
-		const url = `https://router.project-osrm.org/route/v1/driving/${originLng},${originLat};${destLng},${destLat}?overview=full&geometries=geojson&steps=true&alternatives=false`;
+		const url = `https://router.project-osrm.org/route/v1/driving/${originLng},${originLat};${destLng},${destLat}?overview=full&geometries=geojson&steps=true`;
 		const response = await fetch(url);
-
 		if (response.ok) {
 			const data = await response.json();
 			const route = data?.routes?.[0];
@@ -577,11 +329,10 @@ async function fetchEasiestRoute(
 						const mType = m.type || 'turn';
 						const mMod = m.modifier || '';
 						const roadName = s.name || 'Main Road';
-						let instruction = '';
+						let instruction = `Continue on ${roadName}`;
 						if (mType === 'depart') instruction = `Depart on ${roadName}`;
 						else if (mType === 'arrive') instruction = `Arrive at destination on ${roadName}`;
 						else if (mMod) instruction = `Turn ${mMod} onto ${roadName}`;
-						else instruction = `Continue on ${roadName}`;
 
 						steps.push({
 							instruction,
@@ -594,6 +345,7 @@ async function fetchEasiestRoute(
 						});
 					});
 				}
+
 				return {
 					coordinates,
 					distanceKm: route.distance / 1000,
@@ -603,24 +355,18 @@ async function fetchEasiestRoute(
 			}
 		}
 	} catch (err) {
-		console.warn('[OSRM Client Warning] Using fallback road trajectory:', err);
+		console.error('[Route Fetch Error]', err);
 	}
 
-	// Direct interpolated road corridor fallback so navigation route NEVER disappears
-	const dist = calculateDistanceKm(originLat, originLng, destLat, destLng);
-	const steps = 14;
-	const coordinates: [number, number][] = [];
-	for (let i = 0; i <= steps; i++) {
-		const t = i / steps;
-		coordinates.push([
-			originLat + (destLat - originLat) * t,
-			originLng + (destLng - originLng) * t,
-		]);
-	}
+	const fallbackDistance = calculateDistanceKm(originLat, originLng, destLat, destLng);
 	return {
-		coordinates,
-		distanceKm: dist,
-		durationMin: Math.max(1, Math.round((dist / 35) * 60)),
+		coordinates: [
+			[originLat, originLng],
+			[destLat, destLng],
+		],
+		distanceKm: Number(fallbackDistance.toFixed(2)),
+		durationMin: Math.max(1, Math.round((fallbackDistance / 35) * 60)),
+		steps: [],
 	};
 }
 
@@ -630,26 +376,100 @@ async function fetchRouteAlternatives(
 	destLat: number,
 	destLng: number
 ): Promise<RouteResult[]> {
+	const collectedRoutes: RouteResult[] = [];
+
+	// 1. Try Backend Intelligent Multi-Engine Routing (OSRM + TomTom evaluated concurrently)
 	try {
-		const url = `https://router.project-osrm.org/route/v1/driving/${originLng},${originLat};${destLng},${destLat}?overview=full&geometries=geojson&alternatives=true`;
+		const res: any = await mapApi.getRoute(originLat, originLng, destLat, destLng);
+		if (res && Array.isArray(res.coordinates) && res.coordinates.length > 1) {
+			collectedRoutes.push({
+				coordinates: res.coordinates as [number, number][],
+				distanceKm: res.distanceKm,
+				durationMin: res.durationMin,
+				steps: res.steps || [],
+			});
+
+			// If backend returned alternative routes, include them
+			if (Array.isArray(res.alternatives)) {
+				for (const alt of res.alternatives) {
+					if (Array.isArray(alt.coordinates) && alt.coordinates.length > 1) {
+						collectedRoutes.push({
+							coordinates: alt.coordinates as [number, number][],
+							distanceKm: alt.distanceKm,
+							durationMin: alt.durationMin,
+							steps: alt.steps || [],
+						});
+					}
+				}
+			}
+		}
+	} catch (err) {
+		console.warn('[Backend Route Fetch Error]:', err);
+	}
+
+	// 2. Query OSRM direct alternatives to ensure all local street connections are captured
+	try {
+		const url = `https://router.project-osrm.org/route/v1/driving/${originLng},${originLat};${destLng},${destLat}?overview=full&geometries=geojson&steps=true&alternatives=true`;
 		const response = await fetch(url);
 
 		if (response.ok) {
 			const data = await response.json();
 			const routes = Array.isArray(data?.routes) ? data.routes : [];
-			if (routes.length > 0) {
-				return routes
-					.filter((route) => Array.isArray(route?.geometry?.coordinates))
-					.slice(0, 3)
-					.map((route) => ({
-						coordinates: route.geometry.coordinates.map((point: [number, number]) => [point[1], point[0]]) as [number, number][],
-						distanceKm: route.distance / 1000,
-						durationMin: route.duration / 60,
-					}));
+			for (const route of routes) {
+				if (Array.isArray(route?.geometry?.coordinates) && route.geometry.coordinates.length > 1) {
+					const distKm = Number((route.distance / 1000).toFixed(2));
+					const isDuplicate = collectedRoutes.some((r) => Math.abs(r.distanceKm - distKm) < 0.05);
+					if (!isDuplicate) {
+						const coordinates: [number, number][] = route.geometry.coordinates.map(
+							(point: [number, number]) => [point[1], point[0]]
+						);
+						const parsedSteps: NavigationStep[] = [];
+						if (Array.isArray(route.legs)) {
+							for (const leg of route.legs) {
+								if (Array.isArray(leg.steps)) {
+									for (const s of leg.steps) {
+										const m = s.maneuver || {};
+										const loc = m.location || [0, 0];
+										const mType = m.type || 'turn';
+										const mMod = m.modifier || '';
+										const roadName = s.name || 'Road';
+										let instruction = `Continue on ${roadName}`;
+										if (mType === 'depart') instruction = `Depart on ${roadName}`;
+										else if (mType === 'arrive') instruction = `Arrive at destination on ${roadName}`;
+										else if (mMod) instruction = `Turn ${mMod} onto ${roadName}`;
+
+										parsedSteps.push({
+											instruction,
+											type: mType,
+											modifier: mMod,
+											name: roadName,
+											distanceMeters: Math.round(s.distance || 0),
+											durationSeconds: Math.round(s.duration || 0),
+											location: [loc[1], loc[0]],
+										});
+									}
+								}
+							}
+						}
+						collectedRoutes.push({
+							coordinates,
+							distanceKm: distKm,
+							durationMin: Number((route.duration / 60).toFixed(1)),
+							steps: parsedSteps,
+						});
+					}
+				}
 			}
 		}
 	} catch (err) {
-		console.warn('[OSRM Alternatives Warning] Falling back to easiest route:', err);
+		console.warn('[OSRM Direct Alternatives Warning]:', err);
+	}
+
+	if (collectedRoutes.length > 0) {
+		// 3. CRITICAL: Strictly sort all candidate routes by SHORTEST physical road distance
+		// This guarantees that Route 0 is always the absolute NEAREST PATH
+		collectedRoutes.sort((a, b) => a.distanceKm - b.distanceKm);
+		return collectedRoutes.slice(0, 3);
 	}
 
 	const fallback = await fetchEasiestRoute(originLat, originLng, destLat, destLng);
@@ -736,7 +556,9 @@ function calculateRouteTrafficMetrics(route: RouteResult, signals: TrafficSignal
 function buildRouteCandidates(routes: RouteResult[], signals: TrafficSignal[]): RouteCandidate[] {
 	return routes.map((route, idx) => ({
 		...route,
-		label: idx === 0 ? 'Fastest route' : `Alternative route ${idx}`,
+		label: idx === 0 
+			? `Nearest path (${route.distanceKm.toFixed(1)} km)` 
+			: `Alternative route ${idx} (${route.distanceKm.toFixed(1)} km)`,
 		traffic: calculateRouteTrafficMetrics(route, signals),
 	}));
 }
@@ -777,57 +599,14 @@ function getRecommendedRouteIndex(candidates: RouteCandidate[], activeIndex: num
 	return bestIndex;
 }
 
-const FitRouteBounds: React.FC<FitRouteBoundsProps> = ({ routeCoordinates }) => {
-	const map = useMap();
-
-	useEffect(() => {
-		if (routeCoordinates.length < 2) {
-			return;
-		}
-
-		const bounds = L.latLngBounds(routeCoordinates);
-		map.fitBounds(bounds, {
-			padding: [40, 40],
-			maxZoom: 16,
-			animate: true,
-		});
-	}, [map, routeCoordinates]);
-
-	return null;
-};
-
-const MapNavigationController: React.FC<{
-	center: [number, number];
-	followMode: boolean;
-	onUserDrag: () => void;
-}> = ({ center, followMode, onUserDrag }) => {
-	const map = useMap();
-
-	useEffect(() => {
-		const handleDrag = () => {
-			onUserDrag();
-		};
-		map.on('dragstart', handleDrag);
-		return () => {
-			map.off('dragstart', handleDrag);
-		};
-	}, [map, onUserDrag]);
-
-	useEffect(() => {
-		if (followMode && center) {
-			map.panTo(center, { animate: true, duration: 0.8 });
-		}
-	}, [map, center, followMode]);
-
-	return null;
-};
-
 const DriverDashboard: React.FC = () => {
 	const { user, logout } = useAuth();
 	const { toast } = useToast();
 	const [currentPosition, setCurrentPosition] = useState<[number, number] | null>(null);
 	const [nearbyCenter, setNearbyCenter] = useState<[number, number]>(DEFAULT_CENTER);
-	const [isLocating, setIsLocating] = useState(true);
+	const [isLocating, setIsLocating] = useState(false);
+	const [isLocatingManual, setIsLocatingManual] = useState(false);
+	const [mapRecenterNonce, setMapRecenterNonce] = useState(0);
 	const [locationMessage, setLocationMessage] = useState<string>('Detecting your location...');
 	const [hospitals, setHospitals] = useState<NearbyHospital[]>(() => getFallbackHospitals(DEFAULT_CENTER[0], DEFAULT_CENTER[1]));
 	const [isLoadingHospitals, setIsLoadingHospitals] = useState(false);
@@ -837,6 +616,16 @@ const DriverDashboard: React.FC = () => {
 	const [hospitalTypeFilter, setHospitalTypeFilter] = useState<string>('ALL');
 	const [sortMode, setSortMode] = useState<'road' | 'straight' | 'name'>('road');
 	const [visibleHospitalCount, setVisibleHospitalCount] = useState<number>(50);
+	const [isNavHudMinimized, setIsNavHudMinimized] = useState<boolean>(false);
+	const [isSetLocationMode, setIsSetLocationMode] = useState<boolean>(false);
+	const [trafficRerouteOffer, setTrafficRerouteOffer] = useState<{
+		fromRoute: string;
+		toRoute: string;
+		timeSavedMin: number;
+		congestionDelayMin: number;
+		message: string;
+		candidateIndex: number;
+	} | null>(null);
 
 	const filteredHospitals = useMemo(() => {
 		let list = [...hospitals];
@@ -858,9 +647,18 @@ const DriverDashboard: React.FC = () => {
 		if (hospitalTypeFilter !== 'ALL') {
 			list = list.filter((h) => {
 				const t = (h.type || '').toLowerCase();
-				if (hospitalTypeFilter === 'SUPER_SPECIALTY') return t.includes('specialty') || t.includes('trauma') || t.includes('cardiac');
-				if (hospitalTypeFilter === 'GOVT') return t.includes('govt') || t.includes('district') || t.includes('epidemic');
-				if (hospitalTypeFilter === 'MATERNITY') return t.includes('matern') || t.includes('child') || t.includes('pediatric');
+				if (hospitalTypeFilter === 'MULTI_SPECIALTY' || hospitalTypeFilter === 'SUPER_SPECIALTY') {
+					return t.includes('multi') || t.includes('special') || t.includes('trauma') || t.includes('cardiac') || t.includes('apollo') || t.includes('manipal');
+				}
+				if (hospitalTypeFilter === 'GOVT') {
+					return t.includes('govt') || t.includes('government') || t.includes('district') || t.includes('civil') || t.includes('esi') || t.includes('public');
+				}
+				if (hospitalTypeFilter === 'PRIVATE') {
+					return t.includes('private');
+				}
+				if (hospitalTypeFilter === 'CLINIC') {
+					return t.includes('clinic') || t.includes('practice') || t.includes('centre') || t.includes('center') || t.includes('doctor');
+				}
 				return true;
 			});
 		}
@@ -882,6 +680,15 @@ const DriverDashboard: React.FC = () => {
 		return list;
 	}, [hospitals, hospitalSearch, searchRadiusKm, hospitalTypeFilter, sortMode]);
 	const [trafficSignals, setTrafficSignals] = useState<TrafficSignal[]>([]);
+	const [dashboardJunctions, setDashboardJunctions] = useState<any[]>([]);
+
+	useEffect(() => {
+		junctionApi.list().then((list) => {
+			if (Array.isArray(list) && list.length > 0) {
+				setDashboardJunctions(list);
+			}
+		}).catch((err) => console.debug('Failed to fetch dashboard junctions:', err));
+	}, []);
 	const [isLoadingSignals, setIsLoadingSignals] = useState(false);
 	const [isRefreshingMap, setIsRefreshingMap] = useState(false);
 	const [refreshNonce, setRefreshNonce] = useState(0);
@@ -905,12 +712,20 @@ const DriverDashboard: React.FC = () => {
 	const [routeSwitchMeta, setRouteSwitchMeta] = useState<RouteSwitchMeta>({ count: 0 });
 	const [tripHistory, setTripHistory] = useState<TripHistoryItem[]>([]);
 	const [activeSteps, setActiveSteps] = useState<NavigationStep[]>([]);
+	const [activeManeuverIndex, setActiveManeuverIndex] = useState<number>(0);
+	const [isSimulatingDrive, setIsSimulatingDrive] = useState<boolean>(false);
+	const simIntervalRef = useRef<NodeJS.Timeout | null>(null);
+	const simWaypointsRef = useRef<Array<{ lat: number; lng: number; bearing: number }>>([]);
+	const simStepIdxRef = useRef<number>(0);
+	const spokenManeuverMilestonesRef = useRef<Set<string>>(new Set());
 	const [tripStartPos, setTripStartPos] = useState<[number, number] | null>(null);
 	const [tripStartedAtMs, setTripStartedAtMs] = useState<number | null>(null);
 
 	// Misuse & Violation Monitoring States
 		const [corridorProgress, setCorridorProgress] = useState<CorridorProgress | null>(null);
 	const [conflictAlert, setConflictAlert] = useState<ConflictAlert | null>(null);
+	const [originalRouteCoordinates, setOriginalRouteCoordinates] = useState<[number, number][]>([]);
+	const [autoRerouteNotification, setAutoRerouteNotification] = useState<any>(null);
 	const lastPreemptJunctionRef = useRef<string | null>(null);
 
 	const [deviationWarning, setDeviationWarning] = useState<{
@@ -930,6 +745,79 @@ const DriverDashboard: React.FC = () => {
 	const [newHospitalId, setNewHospitalId] = useState('');
 	const [changeHospitalReason, setChangeHospitalReason] = useState('');
 	const [isRequestingHospitalChange, setIsRequestingHospitalChange] = useState(false);
+
+	const [driverProfile, setDriverProfile] = useState<{ id?: string; name?: string; driverId?: string; mobileNumber?: string; status?: string } | null>(null);
+	const [ambulanceInfo, setAmbulanceInfo] = useState<{ ambulanceId?: string; vehicleNumber?: string; vehicleType?: string; status?: string } | null>(null);
+	const [assignedMedicalOfficer, setAssignedMedicalOfficer] = useState<{ id?: string; name?: string; email?: string; phone?: string; hospitalName?: string } | null>(null);
+	const [copiedTripId, setCopiedTripId] = useState(false);
+	const [isMonitorExpanded, setIsMonitorExpanded] = useState(true);
+	const [tripMonitorState, setTripMonitorState] = useState<{
+		tripId: string | null;
+		requestSent: boolean;
+		responseReceived: boolean;
+		gpsSynced: boolean;
+		hospitalVerified: boolean;
+		medicalOfficerLinked: boolean;
+		routeVerified: boolean;
+		dbStatus: string;
+		lastPingTime: string | null;
+		pingCount: number;
+	}>({
+		tripId: null,
+		requestSent: false,
+		responseReceived: false,
+		gpsSynced: false,
+		hospitalVerified: false,
+		medicalOfficerLinked: false,
+		routeVerified: false,
+		dbStatus: 'STANDBY',
+		lastPingTime: null,
+		pingCount: 0,
+	});
+	const [batteryLevel, setBatteryLevel] = useState<number | null>(null);
+	const [bearing, setBearing] = useState<number>(0);
+	const [currentSpeedKmh, setCurrentSpeedKmh] = useState<number>(0);
+	const [followMode, setFollowMode] = useState<boolean>(true);
+	const [voiceMuted, setVoiceMuted] = useState<boolean>(false);
+	const [isRerouting, setIsRerouting] = useState<boolean>(false);
+	const [rerouteMessage, setRerouteMessage] = useState<string | null>(null);
+	const [hasArrived, setHasArrived] = useState<boolean>(false);
+	const [arrivalModalData, setArrivalModalData] = useState<any | null>(null);
+	const consecutiveDeviationsRef = useRef<number>(0);
+	const arrivalChecksRef = useRef<number>(0);
+	const lastRerouteTimeRef = useRef<number>(0);
+	const isReroutingRef = useRef<boolean>(false);
+	const [signalType, setSignalType] = useState<string>('unknown');
+	const [gpsAccuracyM, setGpsAccuracyM] = useState<number | null>(null);
+	const [lastGpsUpdateMs, setLastGpsUpdateMs] = useState<number | null>(null);
+	const lastGpsUpdateMsRef = useRef<number | null>(null);
+	const lastNearbyCenterRef = useRef<[number, number] | null>(null);
+	const activeTripIdRef = useRef<string | null>(null);
+	const selectedHospitalRef = useRef<NearbyHospital | null>(null);
+	const routeCoordinatesRef = useRef<[number, number][]>([]);
+	const watchIdRef = useRef<number | null>(null);
+	const latestPositionRef = useRef<[number, number] | null>(null);
+	const lastSpokenAlertRef = useRef<{ text: string; at: number } | null>(null);
+
+	const speakDriverAlert = (text: string) => {
+		if (voiceMuted || typeof window === 'undefined' || !('speechSynthesis' in window)) {
+			return;
+		}
+
+		const now = Date.now();
+		if (lastSpokenAlertRef.current && lastSpokenAlertRef.current.text === text && now - lastSpokenAlertRef.current.at < 8000) {
+			return;
+		}
+
+		const utterance = new SpeechSynthesisUtterance(text);
+		utterance.rate = 1.02;
+		utterance.pitch = 1.0;
+		utterance.volume = 1.0;
+		window.speechSynthesis.cancel();
+		window.speechSynthesis.speak(utterance);
+		lastSpokenAlertRef.current = { text, at: now };
+	};
+
 
 	// Real-time Event Hub Subscription
 	useEffect(() => {
@@ -974,6 +862,19 @@ const DriverDashboard: React.FC = () => {
 					description: `${data.clearedJunctionName || 'Intersection'} passed. Normal traffic cycle restored.`,
 				});
 				speakDriverAlert(`${data.clearedJunctionName || 'Intersection'} cleared. Moving to next corridor target.`);
+			}
+		});
+
+		const unsubAutoReroute = realtimeService.subscribe('automatic_route_changed', (data: any) => {
+			if (data && (!activeTripId || data.tripId === activeTripId)) {
+				if (data.newRouteCoordinates && data.newRouteCoordinates.length > 1) {
+					setRouteCoordinates(data.newRouteCoordinates);
+				}
+				if (data.originalRouteCoordinates && data.originalRouteCoordinates.length > 1) {
+					setOriginalRouteCoordinates(data.originalRouteCoordinates);
+				}
+				setAutoRerouteNotification(data);
+				speakDriverAlert(`Automatic route change activated. Conflicting movement at ${data.conflictJunctionName}. Alternative route active: +${data.additionalDistanceKm} kilometers.`);
 			}
 		});
 
@@ -1039,6 +940,7 @@ const DriverDashboard: React.FC = () => {
 			unsubCorridor();
 			unsubCorridorPriority();
 			unsubJunctionCleared();
+			unsubAutoReroute();
 			unsubConflict();
 			unsubRouteRecalc();
 			unsubDeviation();
@@ -1049,91 +951,103 @@ const DriverDashboard: React.FC = () => {
 		};
 	}, [activeTripId]);
 
-	// Calculate upcoming turn maneuver from activeSteps
+	// Accurate Turn-by-Turn Maneuver Tracker (Never gets stuck, counts down smoothly)
 	const currentManeuver = useMemo(() => {
 		if (!activeSteps || activeSteps.length === 0 || !currentPosition) return null;
-		for (let i = 0; i < activeSteps.length; i++) {
-			const s = activeSteps[i];
-			const distM = calculateDistanceKm(currentPosition[0], currentPosition[1], s.location[0], s.location[1]) * 1000;
-			if (distM > 30) {
-				return { ...s, distanceMeters: Math.round(distM) };
+		const idx = Math.min(activeManeuverIndex, activeSteps.length - 1);
+		const s = activeSteps[idx];
+		if (!s) return null;
+
+		const distM = Math.round(
+			calculateDistanceKm(currentPosition[0], currentPosition[1], s.location[0], s.location[1]) * 1000
+		);
+
+		return {
+			...s,
+			distanceMeters: distM,
+			stepIndex: idx,
+			totalSteps: activeSteps.length,
+		};
+	}, [activeSteps, currentPosition, activeManeuverIndex]);
+
+	// Next-after-next maneuver preview for high-confidence driving
+	const nextManeuver = useMemo(() => {
+		if (!activeSteps || activeManeuverIndex + 1 >= activeSteps.length) return null;
+		return activeSteps[activeManeuverIndex + 1];
+	}, [activeSteps, activeManeuverIndex]);
+
+	// Automatically advance active maneuver as ambulance makes turns
+	useEffect(() => {
+		if (!activeSteps || activeSteps.length === 0 || !currentPosition) return;
+		const curIdx = activeManeuverIndex;
+		if (curIdx >= activeSteps.length - 1) return;
+
+		const curStep = activeSteps[curIdx];
+		const distToCurrentM = calculateDistanceKm(currentPosition[0], currentPosition[1], curStep.location[0], curStep.location[1]) * 1000;
+
+		// If within 22 meters of the turn point, or closer to the next step, advance
+		const nextStep = activeSteps[curIdx + 1];
+		if (nextStep) {
+			const distToNextM = calculateDistanceKm(currentPosition[0], currentPosition[1], nextStep.location[0], nextStep.location[1]) * 1000;
+			if (distToCurrentM <= 22 || distToNextM < distToCurrentM - 18) {
+				setActiveManeuverIndex(curIdx + 1);
 			}
 		}
-		return activeSteps[activeSteps.length - 1];
-	}, [activeSteps, currentPosition]);
+	}, [currentPosition, activeSteps, activeManeuverIndex]);
+
+	// Confident & Timely Voice Guidance Prompts (Like Google Maps / Waze)
+	useEffect(() => {
+		if (!activeTripId || !currentManeuver || voiceMuted) return;
+
+		const stepIdx = currentManeuver.stepIndex;
+	const distM = currentManeuver.distanceMeters;
+		const isDestination = currentManeuver.type === 'arrive' || stepIdx === (activeSteps?.length || 1) - 1;
+
+		// 1. Destination arrival voice prompt (< 25m)
+		if (isDestination && distM <= 25) {
+			const key = `arrive_final_${stepIdx}`;
+			if (!spokenManeuverMilestonesRef.current.has(key)) {
+				spokenManeuverMilestonesRef.current.add(key);
+				speakDriverAlert(`You have arrived at your destination: ${selectedHospital?.name || 'hospital'}. Emergency intake alerted.`);
+			}
+			return;
+		}
+
+		// 2. Destination approach prompt (60m - 90m)
+		if (isDestination && distM <= 90 && distM > 30) {
+			const key = `dest_approach_${stepIdx}`;
+			if (!spokenManeuverMilestonesRef.current.has(key)) {
+				spokenManeuverMilestonesRef.current.add(key);
+				speakDriverAlert(`Approaching destination on your side: ${selectedHospital?.name || 'hospital'}.`);
+			}
+			return;
+		}
+
+		// 3. Turn approach alert (80m - 150m)
+		if (!isDestination && distM <= 150 && distM >= 70) {
+			const key = `approach_${stepIdx}`;
+			if (!spokenManeuverMilestonesRef.current.has(key)) {
+				spokenManeuverMilestonesRef.current.add(key);
+				const roundedDist = Math.round(distM / 10) * 10;
+				speakDriverAlert(`In ${roundedDist} meters, ${currentManeuver.instruction}.`);
+			}
+		}
+
+		// 4. Immediate turn prompt (15m - 35m)
+		if (!isDestination && distM <= 35 && distM >= 10) {
+			const key = `turn_${stepIdx}`;
+			if (!spokenManeuverMilestonesRef.current.has(key)) {
+				spokenManeuverMilestonesRef.current.add(key);
+				speakDriverAlert(`${currentManeuver.instruction}.`);
+			}
+		}
+	}, [activeTripId, currentManeuver, voiceMuted, selectedHospital, activeSteps]);
 
 	// Calculate real-time distance travelled
 	const distanceTravelledKm = useMemo(() => {
 		if (!tripStartPos || !currentPosition) return 0;
 		return Number(calculateDistanceKm(tripStartPos[0], tripStartPos[1], currentPosition[0], currentPosition[1]).toFixed(1));
 	}, [tripStartPos, currentPosition]);
-	const [driverProfile, setDriverProfile] = useState<{ id?: string; name?: string; driverId?: string; mobileNumber?: string; status?: string } | null>(null);
-	const [ambulanceInfo, setAmbulanceInfo] = useState<{ ambulanceId?: string; vehicleNumber?: string; vehicleType?: string; status?: string } | null>(null);
-	const [assignedMedicalOfficer, setAssignedMedicalOfficer] = useState<{ id?: string; name?: string; email?: string; phone?: string; hospitalName?: string } | null>(null);
-	const [copiedTripId, setCopiedTripId] = useState(false);
-	const [isMonitorExpanded, setIsMonitorExpanded] = useState(true);
-	const [tripMonitorState, setTripMonitorState] = useState<{
-		tripId: string | null;
-		requestSent: boolean;
-		responseReceived: boolean;
-		gpsSynced: boolean;
-		hospitalVerified: boolean;
-		medicalOfficerLinked: boolean;
-		routeVerified: boolean;
-		dbStatus: string;
-		lastPingTime: string | null;
-		pingCount: number;
-	}>({
-		tripId: null,
-		requestSent: false,
-		responseReceived: false,
-		gpsSynced: false,
-		hospitalVerified: false,
-		medicalOfficerLinked: false,
-		routeVerified: false,
-		dbStatus: 'STANDBY',
-		lastPingTime: null,
-		pingCount: 0,
-	});
-	const [batteryLevel, setBatteryLevel] = useState<number | null>(null);
-	const [bearing, setBearing] = useState<number>(0);
-	const [currentSpeedKmh, setCurrentSpeedKmh] = useState<number>(0);
-	const [followMode, setFollowMode] = useState<boolean>(true);
-	const [voiceMuted, setVoiceMuted] = useState<boolean>(false);
-	const [isRerouting, setIsRerouting] = useState<boolean>(false);
-	const [rerouteMessage, setRerouteMessage] = useState<string | null>(null);
-	const [hasArrived, setHasArrived] = useState<boolean>(false);
-	const [arrivalModalData, setArrivalModalData] = useState<any | null>(null);
-	const consecutiveDeviationsRef = useRef<number>(0);
-	const arrivalChecksRef = useRef<number>(0);
-	const lastRerouteTimeRef = useRef<number>(0);
-	const isReroutingRef = useRef<boolean>(false);
-	const [signalType, setSignalType] = useState<string>('unknown');
-	const [gpsAccuracyM, setGpsAccuracyM] = useState<number | null>(null);
-	const [lastGpsUpdateMs, setLastGpsUpdateMs] = useState<number | null>(null);
-	const watchIdRef = useRef<number | null>(null);
-	const latestPositionRef = useRef<[number, number] | null>(null);
-	const lastSpokenAlertRef = useRef<{ text: string; at: number } | null>(null);
-
-	const speakDriverAlert = (text: string) => {
-		if (voiceMuted || typeof window === 'undefined' || !('speechSynthesis' in window)) {
-			return;
-		}
-
-		const now = Date.now();
-		if (lastSpokenAlertRef.current && lastSpokenAlertRef.current.text === text && now - lastSpokenAlertRef.current.at < 8000) {
-			return;
-		}
-
-		const utterance = new SpeechSynthesisUtterance(text);
-		utterance.rate = 1.02;
-		utterance.pitch = 1.0;
-		utterance.volume = 1.0;
-		window.speechSynthesis.cancel();
-		window.speechSynthesis.speak(utterance);
-		lastSpokenAlertRef.current = { text, at: now };
-	};
-
 	useEffect(() => {
 		let mounted = true;
 		const loadDriverDetails = async () => {
@@ -1153,111 +1067,213 @@ const DriverDashboard: React.FC = () => {
 		return () => { mounted = false; };
 	}, []);
 
-	useEffect(() => {
-		if (!navigator.geolocation) {
-			setCurrentPosition(DEFAULT_CENTER);
-			setLocationMessage('Geolocation not supported. Showing default location.');
-			setIsLocating(false);
+	// Senior Geospatial Geolocation Engine (Zero rapid re-fetching, 100% real GPS)
+	const handleProcessGpsFix = useCallback((lat: number, lng: number, accuracyM: number | null, speedMps: number | null, sourceLabel: string) => {
+		if (!isValidCoordinate(lat, lng)) {
+			console.warn('[Geolocation Error] Rejected invalid coordinates:', lat, lng);
 			return;
 		}
 
-		const onSuccess = (position: GeolocationPosition) => {
-			const nextPosition: [number, number] = [position.coords.latitude, position.coords.longitude];
-			const prevPos = latestPositionRef.current;
+		const nextPosition: [number, number] = [lat, lng];
+		const prevPos = latestPositionRef.current;
+		const now = Date.now();
 
-			// Calculate bearing and speed
-			if (prevPos) {
-				const distMeters = calculateDistanceKm(prevPos[0], prevPos[1], nextPosition[0], nextPosition[1]) * 1000;
-				if (distMeters > 1.8) {
-					const newBearing = calculateBearing(prevPos[0], prevPos[1], nextPosition[0], nextPosition[1]);
-					setBearing(Math.round(newBearing));
-				}
-
-				if (typeof position.coords.speed === 'number' && position.coords.speed > 0) {
-					setCurrentSpeedKmh(Math.round(position.coords.speed * 3.6));
-				} else if (lastGpsUpdateMs) {
-					const deltaHours = (Date.now() - lastGpsUpdateMs) / 3600000;
-					if (deltaHours > 0) {
-						const distKm = distMeters / 1000;
-						const calcSpeed = Math.round(distKm / deltaHours);
-						if (calcSpeed < 140) setCurrentSpeedKmh(calcSpeed);
-					}
-				}
+		// Calculate bearing and speed
+		if (prevPos) {
+			const distMeters = calculateDistanceKm(prevPos[0], prevPos[1], nextPosition[0], nextPosition[1]) * 1000;
+			if (distMeters > 1.8) {
+				const newBearing = calculateBearing(prevPos[0], prevPos[1], nextPosition[0], nextPosition[1]);
+				setBearing(Math.round(newBearing));
 			}
 
-			setCurrentPosition(nextPosition);
-			setGpsAccuracyM(position.coords.accuracy);
-			setLastGpsUpdateMs(Date.now());
-			setLocationMessage('Live GPS location connected.');
-			setIsLocating(false);
+			if (typeof speedMps === 'number' && speedMps > 0) {
+				setCurrentSpeedKmh(Math.round(speedMps * 3.6));
+			} else if (lastGpsUpdateMsRef.current) {
+				const deltaHours = (now - lastGpsUpdateMsRef.current) / 3600000;
+				if (deltaHours > 0) {
+					const distKm = distMeters / 1000;
+					const calcSpeed = Math.round(distKm / deltaHours);
+					if (calcSpeed < 140) setCurrentSpeedKmh(calcSpeed);
+				}
+			}
+		}
 
-			// Active Navigation Logic: Arrival Detection & Automatic Rerouting
-			if (activeTripId && selectedHospital) {
-				// 1. Destination Arrival Check
-				const distToHospitalM = calculateDistanceKm(nextPosition[0], nextPosition[1], selectedHospital.latitude, selectedHospital.longitude) * 1000;
-				const arrivalThresholdM = Math.max(50, (position.coords.accuracy || 15) + 25);
+		latestPositionRef.current = nextPosition;
+		lastGpsUpdateMsRef.current = now;
+		setCurrentPosition(nextPosition);
 
-				if (distToHospitalM <= arrivalThresholdM) {
-					arrivalChecksRef.current += 1;
-					if (arrivalChecksRef.current >= 2) {
-						arrivalChecksRef.current = 0;
-						void triggerDestinationArrival(selectedHospital);
-						return;
+		// ONLY update nearbyCenter when moving > 400m or on first fix (Stops hospital API re-query storm!)
+		if (!lastNearbyCenterRef.current) {
+			lastNearbyCenterRef.current = nextPosition;
+			setNearbyCenter(nextPosition);
+		} else {
+			const distFromLastCenterKm = calculateDistanceKm(
+				lastNearbyCenterRef.current[0],
+				lastNearbyCenterRef.current[1],
+				nextPosition[0],
+				nextPosition[1]
+			);
+			if (distFromLastCenterKm >= 10.0) { // Only re-query regional hospital list if moved > 10 km
+				lastNearbyCenterRef.current = nextPosition;
+				setNearbyCenter(nextPosition);
+			}
+		}
+
+		if (accuracyM !== null) setGpsAccuracyM(accuracyM);
+		setLastGpsUpdateMs(now);
+		setLocationMessage(`Connected (${sourceLabel})`);
+		setIsLocating(false);
+
+		// Active Navigation Logic: Arrival Detection & Automatic Rerouting
+		const currentTripId = activeTripIdRef.current;
+		const currentHospital = selectedHospitalRef.current;
+		const currentRoute = routeCoordinatesRef.current;
+
+		if (currentTripId && currentHospital) {
+			const distToHospitalM = calculateDistanceKm(nextPosition[0], nextPosition[1], currentHospital.latitude, currentHospital.longitude) * 1000;
+			const arrivalThresholdM = Math.max(50, (accuracyM || 15) + 25);
+
+			if (distToHospitalM <= arrivalThresholdM) {
+				arrivalChecksRef.current += 1;
+				if (arrivalChecksRef.current >= 2) {
+					arrivalChecksRef.current = 0;
+					void triggerDestinationArrival(currentHospital);
+					return;
+				}
+			} else {
+				arrivalChecksRef.current = 0;
+			}
+
+			const updatedDistKm = Number((distToHospitalM / 1000).toFixed(2));
+			const updatedEtaMin = Math.max(1, Math.round((updatedDistKm / 35) * 60));
+			setRouteInfo({ distanceKm: updatedDistKm, durationMin: updatedEtaMin });
+
+			if (currentRoute && currentRoute.length > 1) {
+				const crossTrackM = calculateCrossTrackDistanceMeters(nextPosition, currentRoute);
+				const deviationThresholdM = Math.max(70, (accuracyM || 20) + 35);
+
+			if (crossTrackM > deviationThresholdM) {
+					consecutiveDeviationsRef.current += 1;
+					if (consecutiveDeviationsRef.current >= 2) {
+						consecutiveDeviationsRef.current = 0;
+						if (!isReroutingRef.current && (now - lastRerouteTimeRef.current > 8000)) {
+							void triggerAutomaticReroute(nextPosition, currentHospital);
+						}
 					}
 				} else {
-					arrivalChecksRef.current = 0;
-				}
-
-				// 2. Real-time ETA / Distance refinement
-				const updatedDistKm = Number((distToHospitalM / 1000).toFixed(2));
-				const updatedEtaMin = Math.max(1, Math.round((updatedDistKm / 35) * 60));
-				setRouteInfo({ distanceKm: updatedDistKm, durationMin: updatedEtaMin });
-
-				// 3. Automatic Rerouting when ambulance deviates from planned road route
-				if (routeCoordinates && routeCoordinates.length > 1) {
-					const crossTrackM = calculateCrossTrackDistanceMeters(nextPosition, routeCoordinates);
-					const deviationThresholdM = Math.max(70, (position.coords.accuracy || 20) + 35);
-
-					if (crossTrackM > deviationThresholdM) {
-						consecutiveDeviationsRef.current += 1;
-						console.log(`[Navigation Monitor] Deviation fix #${consecutiveDeviationsRef.current}: ${Math.round(crossTrackM)}m from route (threshold: ${Math.round(deviationThresholdM)}m)`);
-						if (consecutiveDeviationsRef.current >= 2) {
-							consecutiveDeviationsRef.current = 0;
-							const now = Date.now();
-							if (!isReroutingRef.current && (now - lastRerouteTimeRef.current > 8000)) {
-								void triggerAutomaticReroute(nextPosition, selectedHospital);
-							}
-						}
-					} else {
-						consecutiveDeviationsRef.current = 0;
-					}
+					consecutiveDeviationsRef.current = 0;
 				}
 			}
-		};
-
-		const onError = () => {
-			setCurrentPosition(DEFAULT_CENTER);
-			setLocationMessage('GPS unavailable. Showing default location (Mysuru).');
-			setIsLocating(false);
-		};
-
-		navigator.geolocation.getCurrentPosition(onSuccess, onError, {
-			enableHighAccuracy: true,
-			timeout: 10000,
-		});
-
-		watchIdRef.current = navigator.geolocation.watchPosition(onSuccess, () => { }, {
-			enableHighAccuracy: true,
-			maximumAge: 2000,
-			timeout: 12000,
-		});
-
-		return () => {
-			if (watchIdRef.current !== null) {
-				navigator.geolocation.clearWatch(watchIdRef.current);
-			}
-		};
+		}
 	}, []);
+
+	// React Geolocation Hook Subscription
+	const {
+		location: gpsLocation,
+		accuracyM: hookAccuracyM,
+		heading: hookHeading,
+		speedKmh: hookSpeedKmh,
+		isLoading: isGpsLoading,
+		error: gpsError,
+		isAccuracyLow,
+		refresh: refreshGpsLocation,
+	} = useCurrentLocation({ autoWatch: true, lowAccuracyThresholdM: 100 });
+
+	// Sync verified GPS fixes to the navigation engine
+	useEffect(() => {
+		if (gpsLocation && isValidCoordinate(gpsLocation[0], gpsLocation[1])) {
+			handleProcessGpsFix(
+				gpsLocation[0],
+				gpsLocation[1],
+				hookAccuracyM,
+				hookSpeedKmh ? hookSpeedKmh / 3.6 : null,
+				isAccuracyLow ? `GPS (±${Math.round(hookAccuracyM || 0)}m)` : 'High-Accuracy GPS'
+			);
+		}
+	}, [gpsLocation, hookAccuracyM, hookSpeedKmh, isAccuracyLow, handleProcessGpsFix]);
+
+	// Synchronize location status messages and loading state
+	useEffect(() => {
+		if (currentPosition) {
+			setIsLocating(false);
+			if (isAccuracyLow) {
+				setLocationMessage(`GPS Connected (±${Math.round(hookAccuracyM || gpsAccuracyM || 0)}m)`);
+			} else {
+				setLocationMessage(`High-Accuracy GPS (±${Math.round(hookAccuracyM || gpsAccuracyM || 5)}m)`);
+			}
+		} else if (isGpsLoading) {
+			setIsLocating(true);
+			setLocationMessage('Acquiring high-accuracy satellite GPS fix...');
+		} else if (gpsError) {
+			setIsLocating(false);
+			setLocationMessage(gpsError.message);
+		} else {
+			setIsLocating(false);
+			setLocationMessage('GPS Ready (Searching for signal)');
+		}
+	}, [currentPosition, isGpsLoading, gpsError, isAccuracyLow, hookAccuracyM, gpsAccuracyM]);
+
+	const detectCurrentLocation = useCallback(async (_forcePrompt = false) => {
+		setIsLocatingManual(true);
+		// Re-center map immediately to currently known fix or user location
+		setMapRecenterNonce((prev) => prev + 1);
+
+		try {
+			// Fast path: if live GPS fix or currentPosition is already available, center immediately!
+			const knownFix = gpsLocation || currentPosition;
+			if (knownFix && isValidCoordinate(knownFix[0], knownFix[1])) {
+				handleProcessGpsFix(knownFix[0], knownFix[1], hookAccuracyM, null, 'Direct GPS Fix');
+				setMapRecenterNonce((prev) => prev + 1);
+				toast({
+					title: 'Location Centered',
+					description: `Latitude: ${knownFix[0].toFixed(5)}, Longitude: ${knownFix[1].toFixed(5)} (±${Math.round(hookAccuracyM || gpsAccuracyM || 5)}m)`,
+				});
+				setIsLocatingManual(false);
+				return;
+			}
+
+			setLocationMessage('Acquiring high-accuracy satellite GPS fix...');
+			const coords = await refreshGpsLocation();
+			if (coords && isValidCoordinate(coords[0], coords[1])) {
+				handleProcessGpsFix(coords[0], coords[1], hookAccuracyM, null, 'Direct GPS Fix');
+				setMapRecenterNonce((prev) => prev + 1);
+				toast({
+					title: 'Location Acquired',
+					description: `Latitude: ${coords[0].toFixed(5)}, Longitude: ${coords[1].toFixed(5)} (±${Math.round(hookAccuracyM || 0)}m)`,
+				});
+			} else if (gpsError) {
+				toast({
+					title: 'GPS Fix Notice',
+					description: gpsError.message,
+					variant: 'destructive',
+				});
+			}
+		} finally {
+			setTimeout(() => {
+				setIsLocatingManual(false);
+			}, 300);
+		}
+	}, [gpsLocation, currentPosition, refreshGpsLocation, hookAccuracyM, gpsAccuracyM, gpsError, handleProcessGpsFix, toast]);
+	const handleSetLocationOnMap = (coords: [number, number]) => {
+		handleProcessGpsFix(coords[0], coords[1], 5, null, 'Pinned on Map');
+		setIsSetLocationMode(false);
+		toast({
+			title: 'Ambulance Position Set',
+			description: `Location set to ${coords[0].toFixed(4)}, ${coords[1].toFixed(4)}`,
+		});
+		speakDriverAlert('Ambulance location updated.');
+	};
+
+	const handleJumpPreset = (coords: [number, number], label: string) => {
+		lastNearbyCenterRef.current = coords;
+		setNearbyCenter(coords);
+		handleProcessGpsFix(coords[0], coords[1], 15, null, label);
+		toast({
+			title: 'Ambulance Relocated',
+			description: `Ambulance moved to ${label}`,
+		});
+		speakDriverAlert(`Ambulance moved to ${label}`);
+	};
 
 	useEffect(() => {
 		const nav = navigator as Navigator & {
@@ -1325,8 +1341,19 @@ const DriverDashboard: React.FC = () => {
 	}, [currentPosition]);
 
 	useEffect(() => {
+		activeTripIdRef.current = activeTripId;
+	}, [activeTripId]);
+
+	useEffect(() => {
+		selectedHospitalRef.current = selectedHospital;
+	}, [selectedHospital]);
+
+	useEffect(() => {
+		routeCoordinatesRef.current = routeCoordinates;
+	}, [routeCoordinates]);
+
+	useEffect(() => {
 		if (currentPosition) {
-			setNearbyCenter(currentPosition);
 			setHospitals((prev) =>
 				prev.map((h) => {
 					const straight = calculateDistanceKm(currentPosition[0], currentPosition[1], h.latitude, h.longitude);
@@ -1427,6 +1454,11 @@ const DriverDashboard: React.FC = () => {
 					distanceKm: bestRoute.distanceKm,
 					durationMin: bestRoute.durationMin,
 				});
+				if (bestRoute.steps && bestRoute.steps.length > 0) {
+					setActiveSteps(bestRoute.steps);
+					setActiveManeuverIndex(0);
+					spokenManeuverMilestonesRef.current.clear();
+				}
 
 				setRerouteMessage('New route calculated successfully.');
 				setRouteMessage(`${bestRoute.label} ready to ${hospital.name} (${bestRoute.distanceKm.toFixed(1)} km, ${Math.round(bestRoute.durationMin)} min).`);
@@ -1466,9 +1498,16 @@ const DriverDashboard: React.FC = () => {
 	const handleManualRefreshMap = () => {
 		const center = currentPosition ?? DEFAULT_CENTER;
 		setIsRefreshingMap(true);
+		lastNearbyCenterRef.current = [center[0], center[1]];
 		setNearbyCenter([center[0], center[1]]);
 		setRefreshNonce((prev) => prev + 1);
 	};
+
+	// Quantize nearby center coordinates to ~1.1km grid to prevent GPS micro-jitter re-fetching loops
+	const nearbyCenterKey = useMemo(() => {
+		if (!nearbyCenter) return '0:0';
+		return `${Math.round(nearbyCenter[0] * 100) / 100}:${Math.round(nearbyCenter[1] * 100) / 100}`;
+	}, [nearbyCenter ? Math.round(nearbyCenter[0] * 100) : 0, nearbyCenter ? Math.round(nearbyCenter[1] * 100) : 0]);
 
 	useEffect(() => {
 		if (!nearbyCenter) {
@@ -1510,7 +1549,7 @@ const DriverDashboard: React.FC = () => {
 		return () => {
 			cancelled = true;
 		};
-	}, [nearbyCenter, refreshNonce]);
+	}, [nearbyCenterKey, refreshNonce]);
 
 	useEffect(() => {
 		if (!nearbyCenter) {
@@ -1542,7 +1581,7 @@ const DriverDashboard: React.FC = () => {
 		return () => {
 			cancelled = true;
 		};
-	}, [nearbyCenter, refreshNonce]);
+	}, [nearbyCenterKey, refreshNonce]);
 
 	useEffect(() => {
 		if (isRefreshingMap && !isLoadingHospitals && !isLoadingSignals) {
@@ -1603,6 +1642,97 @@ const DriverDashboard: React.FC = () => {
 		};
 	}, [activeTripId, batteryLevel, gpsAccuracyM, signalType, toast]);
 
+		// Interactive Smooth Navigation Drive Simulation Engine
+	const handleStartSimulationDrive = () => {
+		if (!routeCoordinates || routeCoordinates.length < 2) {
+			toast({ title: 'No active route to simulate' });
+			return;
+		}
+
+		// Subdivide route into dense 5-meter micro-waypoints for 60fps smooth progression
+		const denseWaypoints: Array<{ lat: number; lng: number; bearing: number }> = [];
+		for (let i = 0; i < routeCoordinates.length - 1; i++) {
+			const p1 = routeCoordinates[i];
+			const p2 = routeCoordinates[i + 1];
+			const segmentDistM = calculateDistanceKm(p1[0], p1[1], p2[0], p2[1]) * 1000;
+			const steps = Math.max(1, Math.round(segmentDistM / 5));
+			const segBearing = Math.round(calculateBearing(p1[0], p1[1], p2[0], p2[1]));
+
+			for (let s = 0; s < steps; s++) {
+				const frac = s / steps;
+				denseWaypoints.push({
+					lat: p1[0] + (p2[0] - p1[0]) * frac,
+					lng: p1[1] + (p2[1] - p1[1]) * frac,
+					bearing: segBearing,
+				});
+			}
+		}
+		const lastPt = routeCoordinates[routeCoordinates.length - 1];
+		denseWaypoints.push({
+			lat: lastPt[0],
+			lng: lastPt[1],
+			bearing: denseWaypoints[denseWaypoints.length - 1]?.bearing || 0,
+		});
+
+		simWaypointsRef.current = denseWaypoints;
+		simStepIdxRef.current = 0;
+		setIsSimulatingDrive(true);
+		setFollowMode(true);
+		setActiveManeuverIndex(0);
+		spokenManeuverMilestonesRef.current.clear();
+
+		speakDriverAlert(`Corridor navigation active. Starting smooth drive.`);
+		toast({
+			title: 'Smooth Drive Navigation Active',
+			description: 'Vehicle is gliding along the corridor with live turn countdown.',
+		});
+
+		if (simIntervalRef.current) clearInterval(simIntervalRef.current);
+
+		simIntervalRef.current = setInterval(() => {
+			const idx = simStepIdxRef.current;
+			const pts = simWaypointsRef.current;
+
+			if (idx >= pts.length - 1) {
+				if (simIntervalRef.current) clearInterval(simIntervalRef.current);
+				setIsSimulatingDrive(false);
+				const finalPt = pts[pts.length - 1];
+				handleProcessGpsFix(finalPt.lat, finalPt.lng, 2, 0, 'Arrival');
+				setCurrentSpeedKmh(0);
+				if (selectedHospital) {
+					void triggerDestinationArrival(selectedHospital);
+				}
+				return;
+			}
+
+			const cur = pts[idx];
+			simStepIdxRef.current += 1;
+
+			setCurrentSpeedKmh(44);
+			setBearing(cur.bearing);
+			handleProcessGpsFix(cur.lat, cur.lng, 3, 12.2, 'Corridor Drive');
+		}, 130);
+	};
+
+	const handlePauseSimulationDrive = () => {
+		if (simIntervalRef.current) clearInterval(simIntervalRef.current);
+		setIsSimulatingDrive(false);
+		setCurrentSpeedKmh(0);
+		toast({ title: 'Simulation Paused' });
+	};
+
+	const handleStopSimulationDrive = () => {
+		if (simIntervalRef.current) clearInterval(simIntervalRef.current);
+		setIsSimulatingDrive(false);
+		simStepIdxRef.current = 0;
+		setCurrentSpeedKmh(0);
+		if (routeCoordinates && routeCoordinates.length > 0) {
+			const startPt = routeCoordinates[0];
+			handleProcessGpsFix(startPt[0], startPt[1], 5, 0, 'Reset Position');
+		}
+		toast({ title: 'Simulation Reset to Origin' });
+	};
+
 	const handleHospitalSelect = async (hospital: NearbyHospital) => {
 		// If clicking already selected hospital without active trip, deselect it
 		if (selectedHospitalId === hospital.id && !activeTripId) {
@@ -1645,6 +1775,11 @@ const DriverDashboard: React.FC = () => {
 				});
 				hospital.roadDistanceKm = primaryRoute.distanceKm;
 				hospital.roadDurationMin = primaryRoute.durationMin;
+				if (primaryRoute.steps && primaryRoute.steps.length > 0) {
+					setActiveSteps(primaryRoute.steps);
+					setActiveManeuverIndex(0);
+					spokenManeuverMilestonesRef.current.clear();
+				}
 
 				const nextRouteIndex = getRecommendedRouteIndex(candidates, 0);
 				if (primaryRoute.traffic.level === 'high' && nextRouteIndex !== null) {
@@ -1691,6 +1826,36 @@ const DriverDashboard: React.FC = () => {
 		} finally {
 			setIsLoadingRoute(false);
 		}
+	};
+
+	const handleSimulateTrafficAhead = () => {
+		if (!selectedHospital) return;
+		const timeSaved = 3;
+		const targetLabel = recommendedRouteCandidate?.label || 'Ring Road Bypass';
+		setTrafficRerouteOffer({
+			fromRoute: activeRouteCandidate?.label || 'Current Corridor',
+			toRoute: targetLabel,
+			timeSavedMin: timeSaved,
+			congestionDelayMin: 4,
+			message: `Heavy traffic detected ahead (+4 min delay). Switching to ${targetLabel} saves ~${timeSaved} minutes!`,
+			candidateIndex: recommendedRouteIndex ?? 1,
+		});
+		speakDriverAlert(`Traffic alert. Heavy congestion ahead. Alternate route via ${targetLabel} saves ${timeSaved} minutes.`);
+		toast({
+			title: 'Traffic Congestion Detected',
+			description: `Faster alternative route saves ~${timeSaved} minutes.`,
+		});
+	};
+
+	const handleAcceptTrafficReroute = () => {
+		if (!trafficRerouteOffer) return;
+		handleSwitchToRecommendedRoute();
+		setTrafficRerouteOffer(null);
+		toast({
+			title: 'Corridor Rerouted',
+			description: `Corridor updated to ${trafficRerouteOffer.toRoute}. Transit time optimized!`,
+		});
+		speakDriverAlert(`Corridor bypass locked. Proceeding on faster route.`);
 	};
 
 	const handleSwitchToRecommendedRoute = () => {
@@ -2052,19 +2217,48 @@ const DriverDashboard: React.FC = () => {
 									</div>
 									<div className="text-left sm:text-right space-y-2">
 										<div className="flex justify-start sm:justify-end">
+											<div className="flex items-center gap-1.5 flex-wrap justify-start sm:justify-end">
+											<Button
+												size="sm"
+												variant={isSetLocationMode ? "default" : "outline"}
+												className={isSetLocationMode ? "bg-amber-600 hover:bg-amber-700 text-white font-bold h-8 text-xs" : "bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 h-8 text-xs"}
+												onClick={() => setIsSetLocationMode(!isSetLocationMode)}
+												title="Click anywhere on the map to set ambulance coordinates"
+											>
+												<MapPin className="h-3.5 w-3.5 mr-1 text-amber-500" />
+												{isSetLocationMode ? "Click Map..." : "Set on Map"}
+											</Button>
 											<Button
 												size="sm"
 												variant="outline"
-												className="bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700"
-												onClick={handleManualRefreshMap}
-												disabled={isRefreshingMap || isLocating}
+												className="bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 h-8 text-xs text-blue-600 dark:text-blue-400 font-semibold"
+												onClick={() => void detectCurrentLocation(true)}
+												disabled={isLocatingManual}
+												title="Detect my real device GPS location and center map"
 											>
-												{isRefreshingMap ? <Loader2 className="h-4 w-4 mr-2 animate-spin" /> : <RefreshCw className="h-4 w-4 mr-2 text-slate-500" />}
+												{isLocatingManual ? <Loader2 className="h-3.5 w-3.5 mr-1 animate-spin" /> : <Crosshair className="h-3.5 w-3.5 mr-1" />}
+												Locate Me
+											</Button>
+											<Button
+												size="sm"
+												variant="outline"
+												className="bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 h-8 text-xs"
+												onClick={handleManualRefreshMap}
+												disabled={isRefreshingMap || isLocatingManual}
+											>
+												{isRefreshingMap ? <Loader2 className="h-3.5 w-3.5 mr-1 animate-spin" /> : <RefreshCw className="h-3.5 w-3.5 mr-1 text-slate-500" />}
 												Sync Map
 											</Button>
 										</div>
+										<div className="flex items-center gap-1.5 pt-0.5 justify-start sm:justify-end text-[11px] font-medium text-slate-500">
+											<span>Presets:</span>
+											<button type="button" onClick={() => handleJumpPreset([12.28322, 76.64360], "Ashokapuram")} className="px-1.5 py-0.5 rounded bg-blue-100 dark:bg-blue-950 text-blue-700 dark:text-blue-300 hover:underline">Ashokapuram</button>
+											<button type="button" onClick={() => handleJumpPreset([12.2958, 76.6394], "Mysuru")} className="px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:underline">Mysuru</button>
+											<button type="button" onClick={() => handleJumpPreset([12.9753, 77.5910], "Bengaluru")} className="px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:underline">Bengaluru</button>
+										</div>
+										</div>
 										<div className="flex items-center justify-start sm:justify-end gap-2 text-sm font-medium text-slate-600 dark:text-slate-300">
-											{isLocating ? <Loader2 className="h-4 w-4 animate-spin text-blue-500" /> : <div className="h-2 w-2 rounded-full bg-emerald-500 animate-pulse" />}
+											{isLocatingManual || (isGpsLoading && !currentPosition) ? <Loader2 className="h-4 w-4 animate-spin text-blue-500" /> : <div className="h-2 w-2 rounded-full bg-emerald-500 animate-pulse" />}
 											<span>{locationMessage}</span>
 										</div>
 										<div className="flex flex-wrap items-center justify-start sm:justify-end gap-2 text-xs font-medium text-slate-500 dark:text-slate-400">
@@ -2076,41 +2270,104 @@ const DriverDashboard: React.FC = () => {
 									</div>
 								</div>
 
+								{/* Location Permission / Error Banner */}
+								{gpsError && !currentPosition && (
+									<div className="bg-amber-50 dark:bg-amber-950/40 border border-amber-300 dark:border-amber-700/60 rounded-xl p-3 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 shadow-sm animate-in fade-in slide-in-from-top-1 duration-200">
+										<div className="flex items-center gap-2.5">
+											<div className="p-2 rounded-lg bg-amber-500/10 text-amber-600 dark:text-amber-400 shrink-0">
+												<ShieldAlert className="h-5 w-5" />
+											</div>
+											<div>
+												<div className="text-xs font-bold text-amber-900 dark:text-amber-200">
+													{gpsError.type === 'PERMISSION_DENIED'
+														? 'Location Permission Required'
+														: gpsError.type === 'TIMEOUT'
+														? 'GPS Satellite Lock Timed Out'
+														: gpsError.type === 'INSECURE_CONTEXT'
+														? 'Secure Connection (HTTPS) Required'
+														: 'Device Location Unavailable'}
+												</div>
+												<p className="text-[11px] text-amber-700 dark:text-amber-300/90 mt-0.5">
+													{gpsError.message}
+												</p>
+											</div>
+										</div>
+										<div className="flex items-center gap-2 shrink-0 self-end sm:self-center">
+											<Button
+												size="sm"
+												onClick={() => void detectCurrentLocation(true)}
+												disabled={isLocating}
+												className="bg-amber-600 hover:bg-amber-700 text-white font-bold text-xs h-7 px-3 shadow-sm"
+											>
+												{isLocating ? <Loader2 className="h-3 w-3 mr-1 animate-spin" /> : <RefreshCw className="h-3 w-3 mr-1" />}
+												Retry Location
+											</Button>
+											<Button
+												size="sm"
+												variant="outline"
+												onClick={() => setIsSetLocationMode(true)}
+												className="border-amber-300 dark:border-amber-700/60 text-amber-900 dark:text-amber-200 text-xs h-7 px-2.5"
+											>
+												<MapPin className="h-3 w-3 mr-1 text-amber-500" />
+												Set on Map
+											</Button>
+										</div>
+									</div>
+								)}
+
+								{/* Low Accuracy Warning Banner */}
+								{isAccuracyLow && currentPosition && (
+									<div className="bg-blue-50 dark:bg-blue-950/40 border border-blue-300 dark:border-blue-700/60 rounded-xl p-2.5 flex items-center justify-between gap-2 shadow-sm text-xs">
+										<div className="flex items-center gap-2 text-blue-800 dark:text-blue-200 font-medium">
+											<Info className="h-4 w-4 text-blue-500 shrink-0" />
+											<span>Location accuracy is low (~{Math.round(gpsAccuracyM || 0)}m). Please move to an open area for high-precision navigation.</span>
+										</div>
+										<Button
+											size="sm"
+											variant="ghost"
+											onClick={() => void detectCurrentLocation(true)}
+											className="text-blue-600 dark:text-blue-400 h-6 px-2 text-[11px] font-semibold"
+										>
+											Improve Accuracy
+										</Button>
+									</div>
+								)}
+
 								<div className="relative rounded-xl overflow-hidden border border-slate-200 dark:border-slate-800 shadow-inner z-0 isolate">
 									<MapCompass />
 
-									{/* Google Maps Style Top Navigation HUD */}
+									{/* Google Maps Style Top Navigation HUD (Compact & Minimizable) */}
 									{activeTripId && selectedHospital && (
-										<div className="absolute top-3 left-3 right-3 sm:left-4 sm:right-auto sm:max-w-lg z-30 pointer-events-auto animate-in fade-in slide-in-from-top-2 duration-300 space-y-2">
+										<div className="absolute top-2.5 left-2.5 right-2.5 sm:left-3 sm:right-auto sm:max-w-xs z-30 pointer-events-auto animate-in fade-in slide-in-from-top-2 duration-300 space-y-1.5">
 											{/* Real-time Misuse & Route Deviation Alert Banner */}
 											{deviationWarning && (
-												<div className="bg-amber-500/95 text-slate-950 font-medium rounded-xl p-3 shadow-lg border border-amber-400 flex flex-col gap-2 animate-in bounce-in duration-300">
+												<div className="bg-amber-500/95 text-slate-950 font-medium rounded-xl p-2.5 shadow-lg border border-amber-400 flex flex-col gap-1.5 animate-in bounce-in duration-300">
 													<div className="flex items-center justify-between">
-														<div className="flex items-center gap-2">
-															<AlertTriangle className="h-5 w-5 text-amber-950 shrink-0" />
-															<span className="text-xs font-bold uppercase tracking-wider">
+														<div className="flex items-center gap-1.5">
+															<AlertTriangle className="h-4 w-4 text-amber-950 shrink-0" />
+															<span className="text-[11px] font-bold uppercase tracking-wider">
 																{deviationWarning.alertType.replace(/_/g, ' ')}
 															</span>
 														</div>
-														<span className="text-[10px] bg-amber-950 text-white px-2 py-0.5 rounded-full font-bold">
+														<span className="text-[9px] bg-amber-950 text-white px-1.5 py-0.5 rounded-full font-bold">
 															{deviationWarning.severity || 'WARNING'}
 														</span>
 													</div>
-													<p className="text-xs text-amber-950 font-medium">
+													<p className="text-[11px] text-amber-950 font-medium">
 														{deviationWarning.message || 'Ambulance moving away from approved hospital route.'}
 													</p>
-													<div className="flex items-center gap-2 pt-1">
+													<div className="flex items-center gap-2 pt-0.5">
 														<button
 															type="button"
 															onClick={() => setShowExplanationModal(true)}
-															className="bg-slate-950 text-white hover:bg-slate-900 text-xs px-3 py-1.5 rounded-lg font-semibold shadow-sm transition-colors"
+															className="bg-slate-950 text-white hover:bg-slate-900 text-[10px] px-2.5 py-1 rounded font-semibold shadow-sm transition-colors"
 														>
 															Submit Explanation
 														</button>
 														<button
 															type="button"
 															onClick={() => setShowChangeHospitalModal(true)}
-															className="bg-amber-100 hover:bg-amber-200 text-amber-950 text-xs px-3 py-1.5 rounded-lg font-semibold border border-amber-400/80 transition-colors"
+															className="bg-amber-100 hover:bg-amber-200 text-amber-950 text-[10px] px-2.5 py-1 rounded font-semibold border border-amber-400/80 transition-colors"
 														>
 															Change Hospital
 														</button>
@@ -2118,70 +2375,227 @@ const DriverDashboard: React.FC = () => {
 												</div>
 											)}
 
-											<div className="bg-slate-950/95 text-white backdrop-blur-md rounded-2xl p-4 shadow-2xl border border-slate-700/80 space-y-3">
-												
-												{/* 1. Turn-by-Turn Instruction Banner */}
-												<div className="flex items-center gap-3 bg-emerald-600/20 border border-emerald-500/40 p-2.5 rounded-xl">
-													<div className="w-10 h-10 rounded-lg bg-emerald-500 flex items-center justify-center text-white shadow-md shrink-0">
-														{currentManeuver?.modifier?.includes('left') ? (
-															<CornerUpLeft className="h-6 w-6 stroke-[2.5]" />
-														) : currentManeuver?.modifier?.includes('right') ? (
-															<CornerUpRight className="h-6 w-6 stroke-[2.5]" />
-														) : (
-															<ArrowUp className="h-6 w-6 stroke-[2.5]" />
-														)}
-													</div>
-													<div className="min-w-0 flex-1">
-														<div className="text-[10px] uppercase font-bold text-emerald-400 tracking-wider">
-															{currentManeuver ? `In ${currentManeuver.distanceMeters}m` : 'Next Maneuver'}
+											{/* Dynamic Traffic Congestion & Auto-Reroute Offer Banner */}
+											{trafficRerouteOffer && (
+												<div className="bg-slate-950/95 text-white rounded-xl p-2.5 shadow-2xl border-2 border-amber-500/80 animate-in slide-in-from-top-2 duration-300 space-y-2">
+													<div className="flex items-start justify-between gap-2">
+														<div className="flex items-center gap-2">
+															<div className="p-1 rounded-lg bg-amber-500 text-slate-950 font-black shrink-0 animate-pulse">
+																<AlertTriangle className="h-3.5 w-3.5" />
+															</div>
+															<div>
+																<div className="text-[10px] font-black uppercase text-amber-400 tracking-wider">
+																	Traffic Congestion Ahead (+{trafficRerouteOffer.congestionDelayMin}m Delay)
+																</div>
+																<div className="text-[11px] font-bold text-white leading-tight">
+																	{trafficRerouteOffer.message}
+																</div>
+															</div>
 														</div>
-														<div className="font-extrabold text-sm text-white truncate">
-															{currentManeuver?.instruction || `Continue toward ${selectedHospital.name}`}
-														</div>
+														<button 
+															type="button"
+															onClick={() => setTrafficRerouteOffer(null)} 
+															className="text-slate-400 hover:text-white p-0.5 rounded"
+															title="Dismiss"
+														>
+															<X className="h-3.5 w-3.5" />
+														</button>
 													</div>
-													<div className="text-right shrink-0">
-														<span className="text-xs font-mono font-bold bg-slate-900 px-2 py-1 rounded border border-slate-700 text-slate-200">
-															{currentSpeedKmh} km/h
+													<div className="flex items-center gap-1.5 pt-0.5">
+														<Button
+															size="sm"
+															className="flex-1 bg-emerald-600 hover:bg-emerald-700 text-white font-black text-[11px] h-7 shadow-sm flex items-center justify-center gap-1"
+															onClick={handleAcceptTrafficReroute}
+														>
+															<Split className="h-3 w-3" />
+															Switch Route (Save ~{trafficRerouteOffer.timeSavedMin}m)
+														</Button>
+														<Button
+															size="sm"
+															variant="outline"
+															className="border-slate-700 text-slate-300 hover:bg-slate-800 text-[11px] h-7 px-2"
+															onClick={() => setTrafficRerouteOffer(null)}
+														>
+															Dismiss
+														</Button>
+													</div>
+												</div>
+											)}
+
+											{isNavHudMinimized ? (
+												/* Minimized Ultra-Slim Floating Pill */
+												<div 
+													onClick={() => setIsNavHudMinimized(false)}
+													className="bg-slate-950/90 hover:bg-slate-900 text-white backdrop-blur-md rounded-full px-2.5 py-1 shadow-md border border-slate-700/80 flex items-center justify-between gap-2 cursor-pointer select-none transition-all"
+													title="Click to expand navigation details"
+												>
+													<div className="flex items-center gap-1.5 min-w-0">
+														<div className="w-4 h-4 rounded-full bg-emerald-500 flex items-center justify-center text-white shrink-0 shadow-sm">
+															{currentManeuver?.modifier?.includes('left') ? (
+																<CornerUpLeft className="h-2.5 w-2.5 stroke-[2.5]" />
+															) : currentManeuver?.modifier?.includes('right') ? (
+																<CornerUpRight className="h-2.5 w-2.5 stroke-[2.5]" />
+															) : (
+																<ArrowUp className="h-2.5 w-2.5 stroke-[2.5]" />
+															)}
+														</div>
+														<span className="text-[11px] font-bold text-white truncate max-w-[170px]">
+															{currentManeuver ? `In ${currentManeuver.distanceMeters}m: ${currentManeuver.instruction}` : `To ${selectedHospital.name}`}
 														</span>
 													</div>
-												</div>
-
-												{/* 2. Comprehensive Trip Statistics HUD (Total, Travelled, Remaining, ETA, Status) */}
-												<div className="grid grid-cols-4 gap-2 text-center bg-slate-900/90 p-2 rounded-xl border border-slate-800 text-[11px]">
-													<div>
-														<span className="text-slate-400 block text-[9px] uppercase font-semibold">Total</span>
-														<strong className="text-white font-mono">{routeInfo ? `${routeInfo.distanceKm.toFixed(1)} km` : '--'}</strong>
-													</div>
-													<div>
-														<span className="text-slate-400 block text-[9px] uppercase font-semibold">Travelled</span>
-														<strong className="text-emerald-400 font-mono">{distanceTravelledKm} km</strong>
-													</div>
-													<div>
-														<span className="text-slate-400 block text-[9px] uppercase font-semibold">Remaining</span>
-														<strong className="text-blue-400 font-mono">{routeInfo ? `${routeInfo.distanceKm.toFixed(1)} km` : '--'}</strong>
-													</div>
-													<div>
-														<span className="text-slate-400 block text-[9px] uppercase font-semibold">ETA</span>
-														<strong className="text-amber-400 font-mono">{routeInfo ? `${Math.round(routeInfo.durationMin)} min` : '--'}</strong>
+													<div className="flex items-center gap-1.5 shrink-0">
+														<span className="text-[9px] font-mono font-bold bg-slate-900 px-1 py-0.5 rounded border border-slate-700 text-slate-300">
+															{currentSpeedKmh} km/h
+														</span>
+														<span className="text-[9px] font-mono font-bold text-amber-400">
+															{routeInfo ? `${Math.round(routeInfo.durationMin)}m` : ''}
+														</span>
+														<ChevronDown className="h-3 w-3 text-slate-400" />
 													</div>
 												</div>
+											) : (
+												/* Compact Sleek Navigation Card */
+												<div className="bg-slate-950/92 text-white backdrop-blur-md rounded-xl p-2 shadow-xl border border-slate-700/80 space-y-1.5 max-w-[320px]">
+													
+													{/* 1. Turn-by-Turn Instruction Banner with Smooth Guidance */}
+													<div className="flex flex-col gap-1 bg-emerald-950/40 border border-emerald-500/30 p-2 rounded-lg shadow-inner">
+														<div className="flex items-center gap-2">
+															<div className="w-7 h-7 rounded-lg bg-emerald-500 flex items-center justify-center text-white shadow-md shadow-emerald-500/20 shrink-0">
+																{currentManeuver?.modifier?.includes('left') ? (
+																	<CornerUpLeft className="h-4 w-4 stroke-[2.5]" />
+																) : currentManeuver?.modifier?.includes('right') ? (
+																	<CornerUpRight className="h-4 w-4 stroke-[2.5]" />
+																) : currentManeuver?.type === 'arrive' ? (
+																	<Flag className="h-4 w-4 stroke-[2.5]" />
+																) : (
+																	<ArrowUp className="h-4 w-4 stroke-[2.5]" />
+																)}
+															</div>
+															<div className="min-w-0 flex-1">
+																<div className="flex items-center justify-between">
+																	<span className="text-[9px] uppercase font-black text-emerald-400 tracking-wider">
+																		{currentManeuver ? `IN ${currentManeuver.distanceMeters}M` : 'CORRIDOR TRACKING'}
+																	</span>
+																	<span className="text-[9px] font-mono font-bold text-slate-400">
+																		Step {(currentManeuver?.stepIndex ?? 0) + 1}/{(activeSteps?.length || 1)}
+																	</span>
+																</div>
+																<div className="font-bold text-xs text-white truncate leading-tight mt-0.5">
+																	{currentManeuver?.instruction || `Continue toward ${selectedHospital.name}`}
+																</div>
+															</div>
+															<div className="flex items-center gap-1 shrink-0">
+																<span className="text-[10px] font-mono font-bold bg-slate-900 px-1.5 py-0.5 rounded border border-slate-700 text-slate-200">
+																	{currentSpeedKmh} km/h
+																</span>
+																<button
+																	type="button"
+																	onClick={() => setIsNavHudMinimized(true)}
+																	className="p-1 text-slate-400 hover:text-white rounded hover:bg-slate-800 transition-colors"
+																	title="Minimize Navigation Card"
+																>
+																	<ChevronUp className="h-3.5 w-3.5" />
+																</button>
+															</div>
+														</div>
 
-												{/* Rerouting Status Banner */}
-												{rerouteMessage && (
-													<div className={`p-2.5 rounded-lg text-xs font-semibold flex items-center gap-2 animate-in fade-in duration-200 ${isRerouting
-															? 'bg-amber-500/20 text-amber-300 border border-amber-500/40'
-															: 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
-														}`}>
-														{isRerouting ? (
-															<Loader2 className="h-4 w-4 animate-spin text-amber-400 shrink-0" />
-														) : (
-															<CheckCircle2 className="h-4 w-4 text-emerald-400 shrink-0" />
+														{/* Next-After-Next Maneuver Preview for Driver Confidence */}
+														{nextManeuver && (
+															<div className="flex items-center gap-1.5 text-[9px] text-slate-400 pt-0.5 border-t border-emerald-500/20">
+																<span className="font-bold text-emerald-400 uppercase text-[8px]">Then:</span>
+																<span className="truncate">{nextManeuver.instruction}</span>
+															</div>
 														)}
-														<span className="truncate">{rerouteMessage}</span>
 													</div>
-												)}
-											</div>
 
+													{/* 2. Comprehensive Trip Statistics HUD (Total, Travelled, Remaining, ETA) */}
+													<div className="grid grid-cols-4 gap-1 text-center bg-slate-900/80 py-1 px-1 rounded-md border border-slate-800/80 text-[9px]">
+														<div>
+															<span className="text-slate-400 block text-[8px] uppercase font-semibold leading-none mb-0.5">Total</span>
+															<strong className="text-white font-mono text-[10px] font-bold">
+																{routeInfo ? `${routeInfo.distanceKm.toFixed(1)}k` : '--'}
+															</strong>
+														</div>
+														<div>
+															<span className="text-slate-400 block text-[8px] uppercase font-semibold leading-none mb-0.5">Done</span>
+															<strong className="text-emerald-400 font-mono text-[10px] font-bold">
+																{distanceTravelledKm}k
+															</strong>
+														</div>
+														<div>
+															<span className="text-slate-400 block text-[8px] uppercase font-semibold leading-none mb-0.5">Left</span>
+															<strong className="text-sky-400 font-mono text-[10px] font-bold">
+																{routeInfo ? `${routeInfo.distanceKm.toFixed(1)}k` : '--'}
+															</strong>
+														</div>
+														<div>
+															<span className="text-slate-400 block text-[8px] uppercase font-semibold leading-none mb-0.5">ETA</span>
+															<strong className="text-amber-400 font-mono text-[10px] font-bold">
+																{routeInfo ? `${Math.round(routeInfo.durationMin)}m` : '--'}
+															</strong>
+														</div>
+													</div>
+
+													{/* Interactive Smooth Drive Simulation Controls */}
+													<div className="flex items-center justify-between pt-0.5 border-t border-slate-800/80 text-[9px]">
+														<span className="text-slate-400 font-medium truncate max-w-[160px]">
+															{isSimulatingDrive ? 'Simulating Corridor Drive...' : 'Smooth Drive Simulator:'}
+														</span>
+														<div className="flex items-center gap-1">
+															<Button
+																size="sm"
+																variant="outline"
+																className={`h-5 px-1.5 text-[9px] font-black rounded-md shadow-sm ${
+																	isSimulatingDrive
+																		? 'bg-amber-500 hover:bg-amber-600 text-slate-950 border-amber-400'
+																		: 'bg-emerald-600 hover:bg-emerald-700 text-white border-emerald-500'
+																}`}
+																onClick={isSimulatingDrive ? handlePauseSimulationDrive : handleStartSimulationDrive}
+																title={isSimulatingDrive ? 'Pause ambulance drive simulation' : 'Start smooth ambulance drive simulation along corridor'}
+															>
+																{isSimulatingDrive ? (
+																	<>
+																		<Pause className="h-2.5 w-2.5 mr-0.5" />
+																		Pause
+																	</>
+																) : (
+																	<>
+																		<Play className="h-2.5 w-2.5 mr-0.5" />
+																		Test Drive
+																	</>
+																)}
+															</Button>
+															{isSimulatingDrive && (
+																<Button
+																	size="sm"
+																	variant="ghost"
+																	className="h-5 px-1 text-[9px] text-slate-400 hover:text-white"
+																	onClick={handleStopSimulationDrive}
+																	title="Reset simulation to origin"
+																>
+																	<Square className="h-2.5 w-2.5 mr-0.5" />
+																	Stop
+																</Button>
+															)}
+														</div>
+													</div>
+
+													{/* Rerouting Status Banner */}
+													{rerouteMessage && (
+														<div className={`p-1.5 rounded-lg text-[10px] font-semibold flex items-center gap-1.5 animate-in fade-in duration-200 ${isRerouting
+																? 'bg-amber-500/20 text-amber-300 border border-amber-500/40'
+																: 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
+															}`}>
+															{isRerouting ? (
+																<Loader2 className="h-3 w-3 animate-spin text-amber-400 shrink-0" />
+															) : (
+																<CheckCircle2 className="h-3 w-3 text-emerald-400 shrink-0" />
+															)}
+															<span className="truncate">{rerouteMessage}</span>
+														</div>
+													)}
+												</div>
+											)}
 											{/* 3. Live Intelligent Corridor HUD (500m Preemption & Junction State Machine) */}
 											{corridorProgress && corridorProgress.currentJunctionName && (
 												<div className="bg-slate-950/95 text-white backdrop-blur-md rounded-2xl p-3.5 shadow-2xl border border-emerald-500/40 space-y-2.5">
@@ -2286,6 +2700,30 @@ const DriverDashboard: React.FC = () => {
 														</div>
 													</div>
 
+													{/* Automatic Route Change Alert Banner */}
+													{autoRerouteNotification && (
+														<div className="bg-amber-950/90 border-2 border-amber-500/70 rounded-xl p-3 shadow-xl mb-2 text-white animate-in zoom-in-95">
+															<div className="flex items-start justify-between">
+																<div className="flex items-center gap-2">
+																	<Split className="h-5 w-5 text-amber-400 animate-pulse" />
+																	<span className="font-extrabold text-sm text-amber-300">AUTOMATIC ROUTE CHANGE</span>
+																</div>
+																<Button size="sm" variant="ghost" onClick={() => setAutoRerouteNotification(null)} className="h-6 w-6 p-0 text-slate-300 hover:text-white">
+																	<X className="h-3.5 w-3.5" />
+																</Button>
+															</div>
+															<p className="text-xs mt-1 text-slate-200">
+																A conflicting ambulance movement has been detected at <strong>{autoRerouteNotification.conflictJunctionName}</strong>. Green Corridor has calculated and activated an alternative route.
+															</p>
+															<div className="grid grid-cols-2 gap-2 mt-2 pt-2 border-t border-amber-500/30 text-[11px]">
+																<div><span className="text-slate-400">Previous Route:</span> <span className="font-bold">{autoRerouteNotification.previousDistanceKm} km</span></div>
+																<div><span className="text-slate-400">New Route:</span> <span className="font-bold text-emerald-400">{autoRerouteNotification.newDistanceKm} km</span></div>
+																<div><span className="text-slate-400">Additional Dist:</span> <span className="font-bold text-amber-300">+{autoRerouteNotification.additionalDistanceKm} km</span></div>
+																<div><span className="text-slate-400">Additional Time:</span> <span className="font-bold text-amber-300">+{autoRerouteNotification.additionalEtaMin} min</span></div>
+															</div>
+														</div>
+													)}
+
 													{/* Multi-Ambulance Conflict Arbitration Banner */}
 													{(corridorProgress.priorityStatus === 'WAITING' || corridorProgress.isRerouteRecommended || conflictAlert) && (
 														<div className="bg-amber-950/80 border border-amber-500/60 rounded-xl p-2.5 space-y-1.5 animate-in slide-in-from-top-1">
@@ -2379,128 +2817,40 @@ const DriverDashboard: React.FC = () => {
 											{voiceMuted ? <VolumeX className="h-4 w-4 text-slate-500" /> : <Volume2 className="h-4 w-4 text-blue-600" />}
 										</Button>
 									</div>
-									<MapContainer center={mapCenter} zoom={14} scrollWheelZoom style={{ height: '65vh', width: '100%', zIndex: 0 }}>
-										<TileLayer
-											attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
-											url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
-										/>
-										<MapNavigationController
-											center={mapCenter}
-											followMode={followMode}
-											onUserDrag={() => setFollowMode(false)}
-										/>
-										<Marker position={mapCenter} icon={createAmbulanceIcon(bearing, Boolean(activeTripId))}>
-											<Popup>
-												<div className="text-center">
-													<strong className="text-red-600 font-bold">Live Ambulance</strong>
-													<br />
-													<span className="text-xs text-gray-500 font-mono">
-														{mapCenter[0].toFixed(5)}, {mapCenter[1].toFixed(5)}
-													</span>
-													<br />
-													<span className="text-xs font-semibold text-slate-700">
-														Heading: {bearing}° | Speed: {currentSpeedKmh} km/h
-													</span>
-												</div>
-											</Popup>
-										</Marker>
-
-										{hospitals.map((hospital, index) => (
-											<Marker
-												key={hospital.id}
-												position={[hospital.latitude, hospital.longitude]}
-												icon={hospital.id === selectedHospitalId ? selectedHospitalIcon : index === 0 ? nearestHospitalIcon : hospitalIcon}
-												eventHandlers={{
-													click: () => {
-														void handleHospitalSelect(hospital);
-													},
-												}}
-											>
-												<Popup>
-													<div className="min-w-[180px]">
-														{index === 0 && (
-															<div className="mb-1">
-																<Badge className="bg-emerald-500 hover:bg-emerald-600 text-white border-none shadow-sm px-1.5 py-0">Nearest</Badge>
-															</div>
-														)}
-														<strong>{hospital.name}</strong>
-														<br />
-														<span className="text-xs text-gray-500">{hospital.address}</span>
-														<br />
-														<span className={`text-sm font-medium ${index === 0 ? 'text-emerald-600' : 'text-blue-600'}`}>{hospital.distance.toFixed(2)} km away</span>
-														<div className="mt-2">
-															<Button size="sm" className="w-full" onClick={() => void handleHospitalSelect(hospital)}>
-																Show Easiest Path
-															</Button>
-														</div>
-													</div>
-												</Popup>
-											</Marker>
-										))}
-
-										{trafficSignals.map((signal) => (
-											<Marker
-												key={signal.id}
-												position={[signal.latitude, signal.longitude]}
-												icon={signal.status === 'red' ? trafficSignalRedIcon : trafficSignalGreenIcon}
-											>
-												<Popup>
-													<div className="text-sm">
-														{signal.junctionName ? (
-															<>
-																<p className="font-semibold">Junction: {signal.junctionName}</p>
-																<p>Area: {signal.area || 'Unknown'}</p>
-																<p>Approach: {signal.approach}</p>
-																<p>Signal: {signal.signalName}</p>
-																<p className="font-mono text-xs mt-1">Latitude: {signal.latitude.toFixed(6)}</p>
-																<p className="font-mono text-xs">Longitude: {signal.longitude.toFixed(6)}</p>
-															</>
-														) : (
-															<p className="font-medium">{signal.name}</p>
-														)}
-														<p className={signal.status === 'red' ? 'font-medium text-red-600 mt-2' : 'font-medium text-green-600 mt-2'}>
-															Status: {signal.status.toUpperCase()}
-														</p>
-														<p className="text-muted-foreground">{signal.distance.toFixed(2)} km from ambulance</p>
-													</div>
-												</Popup>
-											</Marker>
-										))}
-
-										{activeRouteCandidate?.traffic.level === 'high' &&
-											trafficHotspots.map((hotspot) => (
-												<Circle
-													key={`hotspot-${hotspot.id}`}
-													center={[hotspot.latitude, hotspot.longitude]}
-													radius={90}
-													pathOptions={{
-														color: '#f97316',
-														weight: 2,
-														fillColor: '#f97316',
-														fillOpacity: 0.2,
-													}}
-												>
-													<Popup>
-														<div className="text-sm">
-															<p className="font-semibold text-orange-600">Huge Traffic Hotspot</p>
-															<p>{hotspot.name}</p>
-															<p className="text-muted-foreground">Red signal congestion zone</p>
-														</div>
-													</Popup>
-												</Circle>
-											))}
-
-										{routeCoordinates.length > 1 && (
-											<>
-												{/* Outer Road Casing */}
-												<Polyline positions={routeCoordinates} color="#1e3a8a" weight={8} opacity={0.45} />
-												{/* Inner Glowing Corridor Line */}
-												<Polyline positions={routeCoordinates} color="#2563eb" weight={5} opacity={0.95} />
-											</>
-										)}
-
-										<FitRouteBounds routeCoordinates={routeCoordinates} />
-									</MapContainer>
+									<GreenCorridorMap
+										center={mapCenter}
+										zoom={14}
+										recenterNonce={mapRecenterNonce}
+										ambulancePosition={currentPosition}
+										userLocation={currentPosition}
+										userLocationAccuracyM={gpsAccuracyM}
+										isLocatingUser={isLocatingManual}
+										onLocateMe={() => void detectCurrentLocation(true)}
+										bearing={bearing}
+										speedKmh={currentSpeedKmh}
+										isEmergency={Boolean(activeTripId)}
+										hospitals={filteredHospitals as any}
+										selectedHospitalId={selectedHospitalId}
+										onSelectHospital={(hospital) => void handleHospitalSelect(hospital as any)}
+										routeCoordinates={routeCoordinates}
+										originalRouteCoordinates={originalRouteCoordinates}
+										routeColor={activeTripId ? '#10b981' : '#2563eb'}
+										trafficSignals={trafficSignals as any}
+										junctions={dashboardJunctions.length > 0 ? dashboardJunctions : undefined}
+										height="72vh"
+										showTrafficControls={true}
+										onMapClick={(coords) => {
+											if (isSetLocationMode) {
+												handleSetLocationOnMap(coords);
+											}
+										}}
+									/>
+									{isSetLocationMode && (
+										<div className="absolute top-3 left-1/2 -translate-x-1/2 z-40 bg-amber-500 text-slate-950 px-3.5 py-1.5 rounded-full font-black text-xs shadow-xl animate-pulse flex items-center gap-1.5 select-none pointer-events-none">
+											<MapPin className="h-4 w-4" />
+											Click anywhere on the map to place ambulance
+										</div>
+									)}
 								</div>
 							</div>
 
@@ -2607,6 +2957,16 @@ const DriverDashboard: React.FC = () => {
 														) : (
 															'EMERGENCY OFF'
 														)}
+													</Button>
+													<Button
+														size="sm"
+														variant="outline"
+														className="col-span-2 w-full font-bold h-9 border-amber-500/50 text-amber-600 dark:text-amber-400 hover:bg-amber-50 dark:hover:bg-amber-950/30 flex items-center justify-center gap-1.5"
+														onClick={handleSimulateTrafficAhead}
+														title="Detect or simulate traffic congestion ahead on the corridor"
+													>
+														<Split className="h-4 w-4 text-amber-500" />
+														Scan / Test Live Traffic Bypass
 													</Button>
 													<Button
 														size="sm"
@@ -2781,10 +3141,37 @@ const DriverDashboard: React.FC = () => {
 															value={hospitalSearch}
 															onChange={(e) => {
 																setHospitalSearch(e.target.value);
-																setVisibleHospitalCount(15);
+																setVisibleHospitalCount(30);
 															}}
 															className="pl-8 h-8 text-xs bg-slate-50 dark:bg-slate-800 border-slate-200 dark:border-slate-700"
 														/>
+													</div>
+
+													{/* Medical Facility Category Filter Tabs */}
+													<div className="flex items-center gap-1.5 overflow-x-auto pb-1 pt-0.5">
+														{[
+															{ id: 'ALL', label: 'All Types' },
+															{ id: 'MULTI_SPECIALTY', label: 'Multi-Speciality' },
+															{ id: 'GOVT', label: 'Government' },
+															{ id: 'PRIVATE', label: 'Private' },
+															{ id: 'CLINIC', label: 'Clinics' },
+														].map((cat) => (
+															<button
+																key={cat.id}
+																type="button"
+																onClick={() => {
+																	setHospitalTypeFilter(cat.id);
+																	setVisibleHospitalCount(30);
+																}}
+																className={`px-2 py-0.5 rounded-full text-[10.5px] font-bold transition-all shrink-0 ${
+																	hospitalTypeFilter === cat.id
+																		? 'bg-blue-600 text-white shadow-xs'
+																		: 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 hover:bg-slate-200 dark:hover:bg-slate-700'
+																}`}
+															>
+																{cat.label}
+															</button>
+														))}
 													</div>
 												</div>
 

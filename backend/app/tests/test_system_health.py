@@ -102,11 +102,11 @@ mock_db.signal_states = MockCollection(_signal_states_store)
 mock_db.junctions = MockCollection([])
 mock_db.command = AsyncMock(return_value={"ok": 1})
 
-shs_mod.db = mock_db
-
+_original_db = getattr(shs_mod, "db", None)
 
 @pytest.fixture(autouse=True)
 def clean_store():
+    shs_mod.db = mock_db
     _incidents_store.clear()
     _trip_timelines_store.clear()
     _signal_states_store.clear()
@@ -114,6 +114,9 @@ def clean_store():
     SystemHealthService._junction_health.clear()
     SystemHealthService._signal_packet_history.clear()
     SystemHealthService._pre_emergency_states.clear()
+    yield
+    if _original_db is not None:
+        shs_mod.db = _original_db
 
 
 @pytest.mark.asyncio

@@ -44,6 +44,8 @@ async def lifespan(app: FastAPI):
         await db.drivers.create_index("driverId", unique=True, sparse=True)
 
         await db.trips.create_index([("status", 1), ("startedAt", -1)])
+        from app.services.multi_ambulance_coordination_service import MultiAmbulanceCoordinationService
+        await MultiAmbulanceCoordinationService.initialize_indexes()
         await db.trip_locations.create_index([("tripId", 1), ("timestamp", -1)])
         await db.users.create_index("username", unique=True, sparse=True)
         await db.users.create_index("driverId", unique=True, sparse=True)
@@ -149,6 +151,8 @@ from app.realtime.event_broadcaster import router as realtime_router
 app.include_router(realtime_router)
 from app.health_routes import router as health_router
 app.include_router(health_router)
+from app.routers.ai_router import router as ai_router
+app.include_router(ai_router)
 
 
 # Startup and background tasks now handled via FastAPI lifespan
@@ -441,6 +445,85 @@ async def websocket_traffic_master_endpoint(websocket: WebSocket):
                 # Also resolve generic future if waiting on "ANY"
                 if "ANY" in pending_emergency_acks and not pending_emergency_acks["ANY"].done():
                     pending_emergency_acks["ANY"].set_result(msg)
+
+                # Broadcast emergency priority state to live software map
+                try:
+                    from app.junction_routes import ingest_hardware_telemetry
+                    from app.models.junction_schema import HardwareTelemetryIn
+                    target_dir = msg.get("direction", 0)
+                    dirs = ["north", "east", "south", "west"]
+                    em_states = {
+                        d: {"red": idx != target_dir, "yellow": False, "green": idx == target_dir, "blue": True}
+                        for idx, d in enumerate(dirs)
+                    }
+                    await ingest_hardware_telemetry(HardwareTelemetryIn(
+                        junction_id=msg.get("junction_id") or "001",
+                        hardware_device_id=msg.get("hardware_device_id") or controller_id,
+                        sequence_num=int(msg.get("sequence_num") or msg.get("seq") or 999),
+                        operating_mode="EMERGENCY_PREEMPTION",
+                        reported_states=em_states,
+                        device_health={"hardware_fault": False, "rssi_dbm": msg.get("rssi", -60)}
+                    ))
+                except Exception as ex:
+                    logger.debug("Automatic emergency map sync note: %s", ex)
+
+            elif msg_type in {"TELEMETRY", "STATUS", "SIGNAL_UPDATE"} or "reported_states" in msg:
+                # Ingest real-time physical LED state reported from ESP32 into MongoDB & broadcast to MapLibre
+                try:
+                    from app.junction_routes import ingest_hardware_telemetry
+                    from app.models.junction_schema import HardwareTelemetryIn
+                    
+                    junc_id = msg.get("junction_id") or "001"
+                    dev_id = msg.get("hardware_device_id") or msg.get("device_id") or controller_id
+                    seq_num = int(msg.get("sequence_num") or msg.get("seq") or 1)
+                    op_mode = msg.get("operating_mode") or ("EMERGENCY_PREEMPTION" if msg.get("emergency") else "NORMAL_CYCLE")
+                    
+                    rep_states = msg.get("reported_states")
+                    if not rep_states:
+                        # Auto-map from directional indices if lightweight telemetry
+                        d = int(msg.get("direction", 0))
+                        s = int(msg.get("state", 0))
+                        em = bool(msg.get("emergency", False))
+                        em_dir = int(msg.get("emergency_direction", d))
+                        
+                        dirs = ["north", "east", "south", "west"]
+                        rep_states = {}
+                        for idx, dir_name in enumerate(dirs):
+                            if em:
+                                rep_states[dir_name] = {
+                                    "red": idx != em_dir,
+                                    "yellow": False,
+                                    "green": idx == em_dir,
+                                    "blue": True
+                                }
+                            else:
+                                rep_states[dir_name] = {
+                                    "red": idx != d or s == 2,
+                                    "yellow": idx == d and s == 1,
+                                    "green": idx == d and s == 0,
+                                    "blue": False
+                                }
+                    
+                    res = await ingest_hardware_telemetry(HardwareTelemetryIn(
+                        junction_id=junc_id,
+                        hardware_device_id=dev_id,
+                        sequence_num=seq_num,
+                        operating_mode=op_mode,
+                        reported_states=rep_states,
+                        device_health=msg.get("device_health", {
+                            "rssi_dbm": msg.get("rssi", -65),
+                            "uptime_ms": msg.get("uptime", 0),
+                            "free_heap_bytes": msg.get("free_heap", 180000),
+                            "hardware_fault": False
+                        })
+                    ))
+                    await websocket.send_text(json.dumps({
+                        "type": "TELEMETRY_ACK",
+                        "sequence_num": seq_num,
+                        "status": res.get("status")
+                    }))
+                except Exception as ex:
+                    logger.warning("Error ingesting telemetry from %s: %s", controller_id, ex)
 
             elif msg_type == "HEARTBEAT":
                 await websocket.send_text(json.dumps({

@@ -17,6 +17,10 @@ import {
   ProblemStatement,
   ProblemStatementInput,
   OnboardingState,
+  TrafficStatus,
+  TrafficIncident,
+  TrafficIncidentsResponse,
+  DynamicHospital,
 } from '@/types';
 
 let configuredBaseUrl = (import.meta.env.VITE_API_BASE_URL || '').trim();
@@ -25,7 +29,7 @@ if (configuredBaseUrl && !configuredBaseUrl.endsWith('/api') && !configuredBaseU
 }
 const API_BASE_URL = configuredBaseUrl || '/api';
 
-const api: AxiosInstance = axios.create({
+export const api: AxiosInstance = axios.create({
   baseURL: API_BASE_URL,
   headers: { 'Content-Type': 'application/json' },
 });
@@ -222,14 +226,53 @@ export const onboardingApi = {
 };
 
 export const mapApi = {
-  getNearbyHospitals: async (latitude: number, longitude: number, options?: { radiusKm?: number; search?: string; limit?: number }): Promise<any[]> => {
-    const response = await api.get<any[]>('/map/nearby-hospitals', { params: { latitude, longitude, ...options } });
+  getNearbyHospitals: async (latitude: number, longitude: number, options?: { radiusKm?: number; search?: string; limit?: number; offset?: number }): Promise<DynamicHospital[]> => {
+    const response = await api.get<DynamicHospital[]>('/map/dynamic-hospitals', { params: { latitude, longitude, ...options } });
+    return response.data;
+  },
+
+  getDynamicHospitals: async (
+    latitude: number,
+    longitude: number,
+    options?: {
+      radiusKm?: number;
+      search?: string;
+      limit?: number;
+      offset?: number;
+      minLat?: number;
+      minLng?: number;
+      maxLat?: number;
+      maxLng?: number;
+      hospitalType?: string;
+      forceRefresh?: boolean;
+    }
+  ): Promise<DynamicHospital[]> => {
+    const response = await api.get<DynamicHospital[]>('/map/dynamic-hospitals', { params: { latitude, longitude, ...options } });
     return response.data;
   },
 
   getRoute: async (originLat: number, originLng: number, destLat: number, destLng: number): Promise<Route> => {
     const response = await api.get<Route>('/map/route', { params: { originLat, originLng, destLat, destLng } });
     return response.data;
+  },
+
+  getTrafficStatus: async (): Promise<TrafficStatus> => {
+    const response = await api.get<TrafficStatus>('/map/traffic/status');
+    return response.data;
+  },
+
+  getTrafficIncidents: async (bounds: { minLat: number; minLng: number; maxLat: number; maxLng: number }): Promise<TrafficIncidentsResponse> => {
+    const response = await api.get<TrafficIncidentsResponse>('/map/traffic/incidents', { params: bounds });
+    return response.data;
+  },
+
+  getMyLocation: async (): Promise<{ latitude: number; longitude: number; city: string; region: string; country: string; source: string }> => {
+    const response = await api.get('/map/my-location');
+    return response.data;
+  },
+
+  getTrafficFlowTileUrlTemplate: (): string => {
+    return `${API_BASE_URL}/map/traffic/flow-tile/{z}/{x}/{y}.png`;
   },
 };
 

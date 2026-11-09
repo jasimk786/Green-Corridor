@@ -22,17 +22,26 @@ PUBLIC_ROUTES = [
     "/auth/me",
     "/api/hospitals/register",
     "/api/map/nearby-hospitals",
+    "/api/map/dynamic-hospitals",
+    "/api/map/traffic/status",
+    "/api/map/traffic/flow-tile",
+    "/api/map/traffic/incidents",
+    "/api/map/traffic",
     "/api/map/route",
+    "/api/map/my-location",
     "/api/maps/nearby-hospitals",
     "/api/maps/route",
     "/api/notification/stream",
     "/api/realtime/stream",
     "/api/problem-statements",
     "/api/emergency/ambulance/update",
+    "/api/junctions/telemetry",
+    "/api/hardware/telemetry",
     "/api/trip/hardware-button",
     "/api/trip/emergency-command",
+    "/api/ai/status",
+    "/api/junctions/coordination/active-conflicts",
 ]
-
 
 
 class JWTAuthMiddleware(BaseHTTPMiddleware):
@@ -43,11 +52,7 @@ class JWTAuthMiddleware(BaseHTTPMiddleware):
 
         path = request.url.path
 
-        # Allow public routes
-        if any(path == route or (route != "/" and path.startswith(f"{route}/")) for route in PUBLIC_ROUTES):
-            return await call_next(request)
-
-        # Extract token
+        # Extract token if provided
         token = None
         auth_header = request.headers.get("Authorization", "")
         if auth_header.startswith("Bearer "):
@@ -60,17 +65,20 @@ class JWTAuthMiddleware(BaseHTTPMiddleware):
         if token:
             payload = decode_jwt_token(token)
             if payload:
-                request.state.user_id = payload.get("user_id")
+                request.state.user_id = payload.get("user_id") or payload.get("id") or payload.get("sub")
                 request.state.role = payload.get("role", "driver")
                 request.state.hospital_id = payload.get("hospital_id")
-                return await call_next(request)
-            else:
-                return JSONResponse(
-                    status_code=status.HTTP_401_UNAUTHORIZED,
-                    content={"detail": "Invalid or expired token"},
-                )
 
-        return JSONResponse(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            content={"detail": "Authorization token required"},
-        )
+        # Allow public routes or GET requests on junctions for map visualization
+        is_public = any(path == route or (route != "/" and path.startswith(f"{route}/")) for route in PUBLIC_ROUTES)
+        if is_public or (request.method in ("GET", "HEAD") and path.startswith("/api/junctions")):
+            return await call_next(request)
+
+        # For non-public routes, require valid auth
+        if not getattr(request.state, "user_id", None):
+            return JSONResponse(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                content={"detail": "Authorization token required"},
+            )
+
+        return await call_next(request)
