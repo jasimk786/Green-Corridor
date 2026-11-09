@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState, useCallback } from 'react';
 import { useAuth } from '@/contexts/AuthContext';
 import { tripApi, driverApi, mapApi } from '@/services/api';
-import { junctionApi } from '@/services/junctionService';
+import { junctionApi, DEFAULT_FALLBACK_JUNCTIONS } from '@/services/junctionService';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -255,7 +255,7 @@ async function fetchNearbyHospitals(lat: number, lng: number): Promise<NearbyHos
 	}
 	return getFallbackHospitals(lat, lng);
 }
-let cachedJunctions: any[] | null = null;
+let cachedJunctions: any[] | null = DEFAULT_FALLBACK_JUNCTIONS;
 let lastJunctionsFetchMs = 0;
 let inFlightJunctionsPromise: Promise<any[]> | null = null;
 const JUNCTIONS_CACHE_TTL_MS = 10 * 60 * 1000;
@@ -680,7 +680,7 @@ const DriverDashboard: React.FC = () => {
 		return list;
 	}, [hospitals, hospitalSearch, searchRadiusKm, hospitalTypeFilter, sortMode]);
 	const [trafficSignals, setTrafficSignals] = useState<TrafficSignal[]>([]);
-	const [dashboardJunctions, setDashboardJunctions] = useState<any[]>([]);
+	const [dashboardJunctions, setDashboardJunctions] = useState<any[]>(DEFAULT_FALLBACK_JUNCTIONS);
 
 	useEffect(() => {
 		junctionApi.list().then((list) => {

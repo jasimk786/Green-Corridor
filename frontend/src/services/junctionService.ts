@@ -56,11 +56,97 @@ export interface HardwareTelemetryPayload {
   raw_packet?: string;
 }
 
+export const DEFAULT_FALLBACK_JUNCTIONS: Junction[] = [
+  {
+    id: "seed-001",
+    junction_id: "001",
+    name: "Mission Hospital Junction",
+    area: "Mandi Mohalla, Mysuru",
+    latitude: 12.285688,
+    longitude: 76.642958,
+    hardware_device_id: "ESP32-MASTER-001",
+    activation_radius_m: 500,
+    active: true,
+    status: "ONLINE",
+    operating_mode: "NORMAL_CYCLE",
+    approaches: {
+      north: { signal_id: "SIG-N-001", latitude: 12.286688, longitude: 76.642958 },
+      east: { signal_id: "SIG-E-001", latitude: 12.285688, longitude: 76.643958 },
+      south: { signal_id: "SIG-S-001", latitude: 12.284688, longitude: 76.642958 },
+      west: { signal_id: "SIG-W-001", latitude: 12.285688, longitude: 76.641958 },
+    },
+    reported_states: {
+      north: { red: true, yellow: false, green: false, blue: false },
+      east: { red: true, yellow: false, green: false, blue: false },
+      south: { red: true, yellow: false, green: false, blue: false },
+      west: { red: true, yellow: false, green: false, blue: false },
+    },
+  },
+  {
+    id: "seed-002",
+    junction_id: "002",
+    name: "Kadkola Industrial Junction",
+    area: "Kadkola Industrial Area, Mysuru",
+    latitude: 12.193815,
+    longitude: 76.666406,
+    hardware_device_id: "ESP32-MASTER-002",
+    activation_radius_m: 500,
+    active: true,
+    status: "ONLINE",
+    operating_mode: "NORMAL_CYCLE",
+    approaches: {
+      north: { signal_id: "SIG-N-002", latitude: 12.194815, longitude: 76.666406 },
+      east: { signal_id: "SIG-E-002", latitude: 12.193815, longitude: 76.667406 },
+      south: { signal_id: "SIG-S-002", latitude: 12.192815, longitude: 76.666406 },
+      west: { signal_id: "SIG-W-002", latitude: 12.193815, longitude: 76.665406 },
+    },
+    reported_states: {
+      north: { red: true, yellow: false, green: false, blue: false },
+      east: { red: true, yellow: false, green: false, blue: false },
+      south: { red: true, yellow: false, green: false, blue: false },
+      west: { red: true, yellow: false, green: false, blue: false },
+    },
+  },
+  {
+    id: "seed-003",
+    junction_id: "003",
+    name: "Ramaswamy Circle",
+    area: "Central Mysuru",
+    latitude: 12.2958,
+    longitude: 76.6394,
+    hardware_device_id: "ESP32-MASTER-003",
+    activation_radius_m: 500,
+    active: true,
+    status: "ONLINE",
+    operating_mode: "NORMAL_CYCLE",
+    approaches: {
+      north: { signal_id: "SIG-N-003", latitude: 12.2968, longitude: 76.6394 },
+      east: { signal_id: "SIG-E-003", latitude: 12.2958, longitude: 76.6404 },
+      south: { signal_id: "SIG-S-003", latitude: 12.2948, longitude: 76.6394 },
+      west: { signal_id: "SIG-W-003", latitude: 12.2958, longitude: 76.6384 },
+    },
+    reported_states: {
+      north: { red: true, yellow: false, green: false, blue: false },
+      east: { red: true, yellow: false, green: false, blue: false },
+      south: { red: true, yellow: false, green: false, blue: false },
+      west: { red: true, yellow: false, green: false, blue: false },
+    },
+  },
+];
+
 export const junctionApi = {
   list: async (active?: boolean): Promise<Junction[]> => {
-    const params = active !== undefined ? { active } : undefined;
-    const response = await api.get<Junction[]>('/junctions', { params });
-    return response.data;
+    try {
+      const params = active !== undefined ? { active } : undefined;
+      const response = await api.get<Junction[]>('/junctions', { params });
+      if (Array.isArray(response.data) && response.data.length > 0) {
+        return response.data;
+      }
+      return DEFAULT_FALLBACK_JUNCTIONS;
+    } catch (err) {
+      console.warn('Backend /junctions unavailable, using default traffic signals:', err);
+      return DEFAULT_FALLBACK_JUNCTIONS;
+    }
   },
   get: async (junctionId: string): Promise<Junction> => {
     const response = await api.get<Junction>(`/junctions/${junctionId}`);

@@ -36,7 +36,7 @@ import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { mapApi } from '@/services/api';
 import { TrafficStatus, TrafficIncident } from '@/types';
-import { junctionApi, Junction } from '@/services/junctionService';
+import { junctionApi, Junction, DEFAULT_FALLBACK_JUNCTIONS } from '@/services/junctionService';
 import { realtimeService } from '@/services/realtimeService';
 
 // Precision geodesic polygon generator for rendering real-world GPS accuracy circles
@@ -207,7 +207,9 @@ export const GreenCorridorMap: React.FC<GreenCorridorMapProps> = ({
   const hasAutoCenteredRef = useRef<boolean>(false);
 
   // State controls
-  const [liveJunctions, setLiveJunctions] = useState<Junction[]>(propsJunctions || []);
+  const [liveJunctions, setLiveJunctions] = useState<Junction[]>(
+    propsJunctions && propsJunctions.length > 0 ? propsJunctions : DEFAULT_FALLBACK_JUNCTIONS
+  );
   const [selectedJunction, setSelectedJunction] = useState<Junction | null>(null);
   const [commandPending, setCommandPending] = useState<boolean>(false);
   const [commandNotice, setCommandNotice] = useState<string | null>(null);

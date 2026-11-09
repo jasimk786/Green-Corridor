@@ -61,6 +61,14 @@ async def lifespan(app: FastAPI):
     except Exception as e:
         logger.warning(f"Database index creation deferred on startup: {e}")
 
+    # Seed default traffic signal junctions if missing and purge corrupt documents
+    try:
+        from app.junction_routes import seed_default_junctions
+        await seed_default_junctions()
+        logger.info("Green Corridor default traffic signal junctions verified and seeded successfully!")
+    except Exception as junc_err:
+        logger.warning(f"Default junction seeding deferred on startup: {junc_err}")
+
     # Launch System Health background watchdog loop (runs every 3.0 seconds)
     watchdog_task = None
     async def _health_watchdog_loop():

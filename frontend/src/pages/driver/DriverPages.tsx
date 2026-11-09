@@ -5,7 +5,7 @@ import { AlertTriangle, Building2, CheckCircle2, Clock, History, Loader2, Naviga
 import { GreenCorridorMap } from '@/components/map/GreenCorridorMap';
 import { discoverNearbyHospitals } from '@/services/hospitalDiscoveryService';
 import { tripApi, tmcApi, mapApi } from '@/services/api';
-import { junctionApi } from '@/services/junctionService';
+import { junctionApi, DEFAULT_FALLBACK_JUNCTIONS } from '@/services/junctionService';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
@@ -72,7 +72,7 @@ export const DriverHospitals: React.FC = () => {
   const [searchRadiusKm, setSearchRadiusKm] = useState<number | 'all'>('all');
   const [sortMode, setSortMode] = useState<'road' | 'straight' | 'name'>('road');
   const [visibleCount, setVisibleCount] = useState<number>(50);
-  const [junctions, setJunctions] = useState<any[]>([]);
+  const [junctions, setJunctions] = useState<any[]>(DEFAULT_FALLBACK_JUNCTIONS);
   const [loading, setLoading] = useState(false);
   const [selected, setSelected] = useState<NearbyHosp | null>(null);
   const [route, setRoute] = useState<{ coords: [number, number][]; km: number; min: number } | null>(null);
@@ -83,7 +83,7 @@ export const DriverHospitals: React.FC = () => {
     let intervalId: number;
     const defaultCoords: [number, number] = [12.2958, 76.6394];
 
-let driverPagesCachedJunctions: any[] | null = null;
+    let driverPagesCachedJunctions: any[] | null = DEFAULT_FALLBACK_JUNCTIONS;
 
     const updateData = (lat: number, lng: number) => {
       fetchHospitalsNear(lat, lng)

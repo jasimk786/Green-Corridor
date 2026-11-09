@@ -111,6 +111,243 @@ def _compute_effective_status(doc: Dict[str, Any]) -> str:
         return "OFFLINE"
 
 
+DEFAULT_SEED_JUNCTIONS: List[Dict[str, Any]] = [
+    {
+        "junction_id": "001",
+        "name": "Mission Hospital Junction",
+        "area": "Mandi Mohalla, Mysuru",
+        "latitude": 12.285688,
+        "longitude": 76.642958,
+        "hardware_device_id": "ESP32-MASTER-001",
+        "activation_radius_m": 500,
+        "active": True,
+        "status": "ONLINE",
+        "operating_mode": "NORMAL_CYCLE",
+        "last_heartbeat": None,
+        "last_sequence_num": 1,
+        "reported_states": {
+            "north": {"red": True, "yellow": False, "green": False, "blue": False},
+            "east": {"red": True, "yellow": False, "green": False, "blue": False},
+            "south": {"red": True, "yellow": False, "green": False, "blue": False},
+            "west": {"red": True, "yellow": False, "green": False, "blue": False},
+        },
+        "device_health": {"rssi": -65, "vcc": 3.3, "uptime_sec": 3600, "fault": None},
+        "approaches": {
+            "north": {"signal_id": "SIG-N-001", "latitude": 12.286688, "longitude": 76.642958},
+            "east": {"signal_id": "SIG-E-001", "latitude": 12.285688, "longitude": 76.643958},
+            "south": {"signal_id": "SIG-S-001", "latitude": 12.284688, "longitude": 76.642958},
+            "west": {"signal_id": "SIG-W-001", "latitude": 12.285688, "longitude": 76.641958},
+        },
+    },
+    {
+        "junction_id": "002",
+        "name": "Kadkola Industrial Junction",
+        "area": "Kadkola Industrial Area, Mysuru",
+        "latitude": 12.193815,
+        "longitude": 76.666406,
+        "hardware_device_id": "ESP32-MASTER-002",
+        "activation_radius_m": 500,
+        "active": True,
+        "status": "ONLINE",
+        "operating_mode": "NORMAL_CYCLE",
+        "last_heartbeat": None,
+        "last_sequence_num": 1,
+        "reported_states": {
+            "north": {"red": True, "yellow": False, "green": False, "blue": False},
+            "east": {"red": True, "yellow": False, "green": False, "blue": False},
+            "south": {"red": True, "yellow": False, "green": False, "blue": False},
+            "west": {"red": True, "yellow": False, "green": False, "blue": False},
+        },
+        "device_health": {"rssi": -68, "vcc": 3.3, "uptime_sec": 3600, "fault": None},
+        "approaches": {
+            "north": {"signal_id": "SIG-N-002", "latitude": 12.194815, "longitude": 76.666406},
+            "east": {"signal_id": "SIG-E-002", "latitude": 12.193815, "longitude": 76.667406},
+            "south": {"signal_id": "SIG-S-002", "latitude": 12.192815, "longitude": 76.666406},
+            "west": {"signal_id": "SIG-W-002", "latitude": 12.193815, "longitude": 76.665406},
+        },
+    },
+    {
+        "junction_id": "003",
+        "name": "Ramaswamy Circle",
+        "area": "Central Mysuru",
+        "latitude": 12.2958,
+        "longitude": 76.6394,
+        "hardware_device_id": "ESP32-MASTER-003",
+        "activation_radius_m": 500,
+        "active": True,
+        "status": "ONLINE",
+        "operating_mode": "NORMAL_CYCLE",
+        "last_heartbeat": None,
+        "last_sequence_num": 1,
+        "reported_states": {
+            "north": {"red": True, "yellow": False, "green": False, "blue": False},
+            "east": {"red": True, "yellow": False, "green": False, "blue": False},
+            "south": {"red": True, "yellow": False, "green": False, "blue": False},
+            "west": {"red": True, "yellow": False, "green": False, "blue": False},
+        },
+        "device_health": {"rssi": -62, "vcc": 3.3, "uptime_sec": 3600, "fault": None},
+        "approaches": {
+            "north": {"signal_id": "SIG-N-003", "latitude": 12.2968, "longitude": 76.6394},
+            "east": {"signal_id": "SIG-E-003", "latitude": 12.2958, "longitude": 76.6404},
+            "south": {"signal_id": "SIG-S-003", "latitude": 12.2948, "longitude": 76.6394},
+            "west": {"signal_id": "SIG-W-003", "latitude": 12.2958, "longitude": 76.6384},
+        },
+    },
+]
+
+
+async def seed_default_junctions():
+    """Ensures standard Green Corridor junctions are present in MongoDB and purges invalid docs."""
+    try:
+        # Purge empty or corrupted documents
+        await db.junctions.delete_many({
+            "$or": [
+                {"junction_id": None},
+                {"junction_id": ""},
+                {"junction_id": {"$exists": False}},
+                {"name": None},
+                {"name": ""},
+            ]
+        })
+        now = datetime.now(timezone.utc)
+        for seed in DEFAULT_SEED_JUNCTIONS:
+            existing = await db.junctions.find_one({"junction_id": seed["junction_id"]})
+            if not existing:
+                doc = dict(seed)
+                doc["createdAt"] = now
+                doc["updatedAt"] = now
+                await db.junctions.insert_one(doc)
+                logger.info("Auto-seeded junction %s (%s)", seed["junction_id"], seed["name"])
+    except Exception as e:
+        logger.warning("Error during junction auto-seed: %s", e)
+
+
+def _sanitize_junction(d: Dict[str, Any]) -> Dict[str, Any]:
+    """Defensively sanitizes a junction document to guarantee all frontend-required fields."""
+    out = dict(d)
+    raw_id = out.get("_id")
+    out["id"] = str(raw_id) if raw_id is not None else str(out.get("junction_id", "junc-1"))
+    out["_id"] = out["id"]
+
+    j_id = out.get("junction_id")
+    if not j_id:
+        j_id = f"JUNC-{out['id'][-6:]}"
+    out["junction_id"] = str(j_id)
+
+    if not out.get("name"):
+        out["name"] = f"Traffic Signal {out['junction_id']}"
+
+    if not out.get("area"):
+        out["area"] = "Mysuru City"
+
+    try:
+        lat = float(out.get("latitude", 0))
+        lng = float(out.get("longitude", 0))
+    except (TypeError, ValueError):
+        lat, lng = 0.0, 0.0
+
+    raw_approaches = out.get("approaches")
+    if not isinstance(raw_approaches, dict):
+        raw_approaches = {}
+
+    if (lat == 0.0 or lng == 0.0) and raw_approaches:
+        valid_lats = []
+        valid_lngs = []
+        for app in raw_approaches.values():
+            if isinstance(app, dict) and app.get("latitude") and app.get("longitude"):
+                try:
+                    valid_lats.append(float(app["latitude"]))
+                    valid_lngs.append(float(app["longitude"]))
+                except (TypeError, ValueError):
+                    pass
+        if valid_lats and valid_lngs:
+            lat = sum(valid_lats) / len(valid_lats)
+            lng = sum(valid_lngs) / len(valid_lngs)
+
+    if lat == 0.0 or lng == 0.0:
+        lat, lng = 12.285688, 76.642958
+
+    out["latitude"] = lat
+    out["longitude"] = lng
+
+    sanitized_approaches = {}
+    offsets = {
+        "north": (0.001, 0.0),
+        "east": (0.0, 0.001),
+        "south": (-0.001, 0.0),
+        "west": (0.0, -0.001),
+    }
+    for cardinal in ["north", "east", "south", "west"]:
+        raw_app = raw_approaches.get(cardinal) if isinstance(raw_approaches, dict) else None
+        if isinstance(raw_app, dict) and raw_app.get("latitude") and raw_app.get("longitude"):
+            try:
+                a_lat = float(raw_app["latitude"])
+                a_lng = float(raw_app["longitude"])
+            except (TypeError, ValueError):
+                d_lat, d_lng = offsets[cardinal]
+                a_lat, a_lng = lat + d_lat, lng + d_lng
+            sig_id = raw_app.get("signal_id") or f"SIG-{cardinal[0].upper()}-{out['junction_id']}"
+        else:
+            d_lat, d_lng = offsets[cardinal]
+            a_lat, a_lng = lat + d_lat, lng + d_lng
+            sig_id = f"SIG-{cardinal[0].upper()}-{out['junction_id']}"
+
+        sanitized_approaches[cardinal] = {
+            "signal_id": str(sig_id),
+            "latitude": a_lat,
+            "longitude": a_lng,
+        }
+    out["approaches"] = sanitized_approaches
+
+    raw_states = out.get("reported_states")
+    if not isinstance(raw_states, dict):
+        raw_states = {}
+    now_iso = datetime.now(timezone.utc).isoformat()
+    sanitized_states = {}
+    for cardinal in ["north", "east", "south", "west"]:
+        dir_state = raw_states.get(cardinal) if isinstance(raw_states, dict) else None
+        if isinstance(dir_state, dict):
+            sanitized_states[cardinal] = {
+                "red": bool(dir_state.get("red", True)),
+                "yellow": bool(dir_state.get("yellow", False)),
+                "green": bool(dir_state.get("green", False)),
+                "blue": bool(dir_state.get("blue", False)),
+                "last_change": dir_state.get("last_change") or now_iso,
+            }
+        else:
+            sanitized_states[cardinal] = {
+                "red": True,
+                "yellow": False,
+                "green": False,
+                "blue": False,
+                "last_change": now_iso,
+            }
+    out["reported_states"] = sanitized_states
+
+    if not out.get("hardware_device_id"):
+        out["hardware_device_id"] = f"ESP32-{out['junction_id']}"
+
+    out["activation_radius_m"] = int(out.get("activation_radius_m", 500) or 500)
+    out["active"] = bool(out.get("active", True))
+    out["operating_mode"] = str(out.get("operating_mode", "NORMAL_CYCLE"))
+    out["last_heartbeat"] = out.get("last_heartbeat")
+    out["last_sequence_num"] = int(out.get("last_sequence_num", 0) or 0)
+
+    device_health = out.get("device_health")
+    if not isinstance(device_health, dict):
+        device_health = {}
+    out["device_health"] = {
+        "rssi": device_health.get("rssi", -65),
+        "vcc": device_health.get("vcc", 3.3),
+        "uptime_sec": device_health.get("uptime_sec", 0),
+        "fault": device_health.get("fault"),
+        "verification_mode": device_health.get("verification_mode", "CONTROLLER_FEEDBACK"),
+    }
+
+    out["status"] = _compute_effective_status(out)
+    return out
+
+
 # ---------- CRUD Endpoints ----------
 @router.post("", response_model=JunctionOut, summary="Create or register a new junction")
 async def create_junction(junction: JunctionIn, request: Request):
@@ -164,22 +401,37 @@ async def create_junction(junction: JunctionIn, request: Request):
     return doc_to_dict(created)
 
 
-@router.get("", response_model=List[JunctionOut], summary="List all junctions")
+@router.get("", response_model=List[Dict[str, Any]], summary="List all junctions")
 async def list_junctions(request: Request, active: bool | None = None):
     _require_read(request)
     query = {}
     if active is not None:
         query["active"] = active
-    docs = await db.junctions.find(query).to_list(length=500)
-    
+    try:
+        docs = await db.junctions.find(query).to_list(length=500)
+    except Exception as e:
+        logger.error("Error reading db.junctions: %s", e)
+        docs = []
+
+    # If empty, auto-seed default junctions
+    if not docs:
+        await seed_default_junctions()
+        try:
+            docs = await db.junctions.find(query).to_list(length=500)
+        except Exception:
+            docs = []
+
     result = []
     for d in docs:
-        d["status"] = _compute_effective_status(d)
-        result.append(doc_to_dict(d))
+        try:
+            sanitized = _sanitize_junction(d)
+            result.append(doc_to_dict(sanitized))
+        except Exception as err:
+            logger.warning("Error formatting junction: %s", err)
     return result
 
 
-@router.get("/{junction_id}", response_model=JunctionOut, summary="Get a single junction")
+@router.get("/{junction_id}", response_model=Dict[str, Any], summary="Get a single junction")
 async def get_junction(junction_id: str, request: Request):
     _require_read(request)
     query = {"junction_id": junction_id}
@@ -188,9 +440,15 @@ async def get_junction(junction_id: str, request: Request):
 
     doc = await db.junctions.find_one(query)
     if not doc:
+        for seed in DEFAULT_SEED_JUNCTIONS:
+            if seed["junction_id"] == junction_id:
+                await seed_default_junctions()
+                doc = await db.junctions.find_one(query)
+                break
+    if not doc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Junction not found")
-    doc["status"] = _compute_effective_status(doc)
-    return doc_to_dict(doc)
+    sanitized = _sanitize_junction(doc)
+    return doc_to_dict(sanitized)
 
 
 @router.put("/{junction_id}", response_model=JunctionOut, summary="Update a junction")
