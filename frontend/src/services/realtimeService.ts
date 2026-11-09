@@ -32,7 +32,7 @@ class RealtimeService {
     }
 
     const token = localStorage.getItem('token') || '';
-    const baseUrl = import.meta.env.VITE_API_URL || 'http://localhost:8000/api';
+    const baseUrl = import.meta.env.VITE_API_BASE_URL || import.meta.env.VITE_API_URL || 'http://localhost:8000/api';
     const cleanBase = baseUrl.replace(/\/+$/, '');
     const url = new URL(`${cleanBase}/realtime/stream`);
     if (token) url.searchParams.set('token', token);
