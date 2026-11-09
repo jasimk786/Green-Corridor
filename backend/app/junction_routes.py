@@ -209,6 +209,14 @@ async def seed_default_junctions():
                 {"name": ""},
             ]
         })
+        # Deduplicate junctions in DB: keep newest for each junction_id
+        for seed in DEFAULT_SEED_JUNCTIONS:
+            j_id = seed["junction_id"]
+            docs_for_id = await db.junctions.find({"junction_id": j_id}).sort("updatedAt", -1).to_list(50)
+            if len(docs_for_id) > 1:
+                for old_doc in docs_for_id[1:]:
+                    await db.junctions.delete_one({"_id": old_doc["_id"]})
+
         now = datetime.now(timezone.utc)
         for seed in DEFAULT_SEED_JUNCTIONS:
             existing = await db.junctions.find_one({"junction_id": seed["junction_id"]})
@@ -421,10 +429,16 @@ async def list_junctions(request: Request, active: bool | None = None):
         except Exception:
             docs = []
 
+    seen_ids = set()
     result = []
     for d in docs:
         try:
             sanitized = _sanitize_junction(d)
+            j_id = sanitized.get("junction_id")
+            if j_id:
+                if j_id in seen_ids:
+                    continue
+                seen_ids.add(j_id)
             result.append(doc_to_dict(sanitized))
         except Exception as err:
             logger.warning("Error formatting junction: %s", err)
