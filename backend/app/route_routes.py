@@ -1,3 +1,4 @@
+import os
 from fastapi import APIRouter, Request, HTTPException, status
 import httpx
 from typing import List, Dict, Any
@@ -6,12 +7,14 @@ from app.utils.geo import nearest_distance_to_route
 
 router = APIRouter(prefix="/api/route", tags=["Route & Junction"])
 
-# Helper: fetch OSRM route (expects OSRM running on localhost:5000)
+OSRM_BASE_URL = os.getenv("OSRM_BASE_URL", "https://router.project-osrm.org").rstrip("/")
+
+# Helper: fetch OSRM route
 async def fetch_osrm_route(start: str, end: str) -> Dict[str, Any]:
     """Call the OSRM HTTP API and return the JSON response.
     * start, end – "lon,lat" strings.
     """
-    url = f"http://localhost:5000/route/v1/driving/{start};{end}?overview=full&geometries=geojson"
+    url = f"{OSRM_BASE_URL}/route/v1/driving/{start};{end}?overview=full&geometries=geojson"
     async with httpx.AsyncClient() as client:
         resp = await client.get(url, timeout=10.0)
         if resp.status_code != 200:

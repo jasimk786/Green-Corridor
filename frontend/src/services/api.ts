@@ -562,4 +562,34 @@ export const problemStatementApi = {
   },
 };
 
+export const roadIncidentApi = {
+  list: async (status: string = 'ACTIVE'): Promise<any[]> => {
+    const response = await api.get('/map/road-incidents', { params: { status } });
+    return Array.isArray(response.data) ? response.data : [];
+  },
+  report: async (payload: {
+    type: string;
+    severity: string;
+    latitude: number;
+    longitude: number;
+    roadName?: string;
+    area?: string;
+    description: string;
+  }): Promise<any> => {
+    const response = await api.post('/map/road-incidents', payload);
+    return response.data;
+  },
+  resolve: async (incidentId: string): Promise<any> => {
+    const response = await api.patch(`/map/road-incidents/${incidentId}/resolve`);
+    return response.data;
+  },
+};
+
+export const reportsApi = {
+  getAnalytics: async (): Promise<any> => {
+    const response = await api.get('/reports/analytics');
+    return response.data;
+  },
+};
+
 export default api;

@@ -445,6 +445,63 @@ async def list_junctions(request: Request, active: bool | None = None):
     return result
 
 
+@router.get("/history/activations", summary="Get emergency signal activation and restoration history")
+async def get_signal_activation_history(
+    request: Request,
+    junction_id: Optional[str] = Query(None),
+    limit: int = Query(100, ge=1, le=500),
+):
+    """Returns unified chronological signal activation, preemption, override, and restoration history."""
+    _require_read(request)
+    ev_query: Dict[str, Any] = {}
+    cmd_query: Dict[str, Any] = {}
+    if junction_id:
+        ev_query["junctionId"] = junction_id
+        cmd_query["junction_id"] = junction_id
+
+    signal_events = await db.signal_events.find(ev_query).sort("timestamp", -1).limit(limit).to_list(length=limit)
+    commands = await db.hardware_commands.find(cmd_query).sort("dispatched_at", -1).limit(limit).to_list(length=limit)
+
+    history: List[Dict[str, Any]] = []
+    for ev in signal_events:
+        ts = ev.get("timestamp")
+        history.append({
+            "id": str(ev.get("_id")),
+            "source": ev.get("source") or "CORRIDOR_STATE_MACHINE",
+            "junction_id": ev.get("junctionId"),
+            "state": ev.get("state"),
+            "command": ev.get("command") or ev.get("state"),
+            "approach": ev.get("approach"),
+            "trip_id": ev.get("tripId"),
+            "ambulance_id": ev.get("ambulanceId"),
+            "lights": ev.get("lights"),
+            "buzzer": ev.get("buzzer"),
+            "hardware_ack": ev.get("hardwareAck"),
+            "reason": ev.get("reason"),
+            "timestamp": ts.isoformat() if isinstance(ts, datetime) else str(ts or ""),
+        })
+
+    for cmd in commands:
+        history.append({
+            "id": str(cmd.get("command_id") or cmd.get("_id")),
+            "source": "TMC_COMMAND",
+            "junction_id": cmd.get("junction_id"),
+            "state": cmd.get("status"),
+            "command": cmd.get("command"),
+            "approach": cmd.get("target_approach"),
+            "trip_id": None,
+            "ambulance_id": cmd.get("requested_by"),
+            "lights": None,
+            "buzzer": None,
+            "hardware_ack": cmd.get("status") == "ACKNOWLEDGED",
+            "reason": cmd.get("reason"),
+            "timestamp": str(cmd.get("dispatched_at") or ""),
+        })
+
+    history.sort(key=lambda x: x.get("timestamp", ""), reverse=True)
+    return {"status": "success", "count": len(history[:limit]), "history": history[:limit]}
+
+
 @router.get("/{junction_id}", response_model=Dict[str, Any], summary="Get a single junction")
 async def get_junction(junction_id: str, request: Request):
     _require_read(request)
@@ -735,6 +792,33 @@ async def ingest_hardware_telemetry(payload: HardwareTelemetryIn):
         {"$set": update_fields}
     )
 
+    # Acknowledge any queued LoRa/HTTP commands for this junction now that live telemetry arrived
+    try:
+        await db.hardware_commands.update_many(
+            {"junction_id": canonical_junc_id, "status": {"$in": ["DISPATCHED", "DISPATCHED_QUEUED", "QUEUED"]}},
+            {"$set": {"status": "ACKNOWLEDGED", "acknowledged_at": now_iso}},
+        )
+    except Exception:
+        pass
+
+    # Detect LoRa link degradation or explicit LoRa fault
+    try:
+        rssi_val = health_dict.get("rssi")
+        fault_txt = str(health_dict.get("fault") or "")
+        is_lora_degraded = (isinstance(rssi_val, (int, float)) and rssi_val < -115) or ("lora" in fault_txt.lower())
+        if is_lora_degraded:
+            from app.services.system_health_service import SystemHealthService, IncidentSeverity, IncidentType
+            await SystemHealthService.create_incident(
+                incident_type=IncidentType.LORA_COMMUNICATION_FAILURE,
+                severity=IncidentSeverity.HIGH,
+                source=f"LoRa:{canonical_junc_id}",
+                junction_id=canonical_junc_id,
+                description=f"LoRa communication degradation at junction {canonical_junc_id} (RSSI={rssi_val} dBm, fault='{fault_txt}').",
+                details={"rssi": rssi_val, "fault": fault_txt, "deviceId": canonical_dev_id},
+            )
+    except Exception as lora_ex:
+        logger.debug("LoRa health check error: %s", lora_ex)
+
     # 6. Publish Real-time SSE Events for Instant MapLibre Synchronization
     sse_payload = {
         "junction_id": canonical_junc_id,
@@ -838,7 +922,8 @@ async def dispatch_hardware_command(junction_id: str, cmd: SignalCommandIn, requ
         except Exception as e:
             logger.warning("Direct HTTP dispatch to %s failed: %s; queued for LoRa/polling delivery.", device_ip, e)
 
-    # 3. Log audit event
+    # 3. Log audit & signal activation/restoration event
+    now_utc = datetime.now(timezone.utc)
     await db.audit_logs.insert_one({
         "module": "SignalControl",
         "action": cmd.command,
@@ -847,7 +932,21 @@ async def dispatch_hardware_command(junction_id: str, cmd: SignalCommandIn, requ
         "approach": target_approach,
         "performedBy": user_info,
         "hardwareAck": hardware_ack,
-        "timestamp": datetime.now(timezone.utc)
+        "timestamp": now_utc
+    })
+    await db.signal_events.insert_one({
+        "junctionId": canonical_junc_id,
+        "state": "NORMAL" if cmd.command == "RESTORE_NORMAL" else cmd.command,
+        "command": cmd.command,
+        "source": "TMC_MANUAL_OVERRIDE",
+        "tripId": None,
+        "ambulanceId": str(user_info),
+        "approach": target_approach,
+        "lights": None,
+        "buzzer": cmd.command == "PREEMPT_EMERGENCY",
+        "hardwareAck": hardware_ack,
+        "reason": cmd.reason,
+        "timestamp": now_utc,
     })
 
     # Broadcast command pending event to TMC dashboards

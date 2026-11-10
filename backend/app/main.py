@@ -189,55 +189,143 @@ async def get_devices(request: Request):
         return []
 
 
+def _is_valid_hardware_gps(lat: Any, lon: Any, gps_fix: Optional[bool] = None) -> bool:
+    """Reject missing, out-of-range, null-island, or unfixed legacy fallback GPS coordinates."""
+    if gps_fix is False:
+        return False
+    if lat is None or lon is None:
+        return False
+    try:
+        f_lat = float(lat)
+        f_lon = float(lon)
+    except (TypeError, ValueError):
+        return False
+    if abs(f_lat) < 0.0001 and abs(f_lon) < 0.0001:
+        return False
+    if abs(f_lat) > 90.0 or abs(f_lon) > 180.0:
+        return False
+    # Reject legacy unfixed NYC fallback from older sketches
+    if abs(f_lat - 40.7128) < 0.001 and abs(f_lon - (-74.0060)) < 0.001:
+        return False
+    return True
+
+
+def _authorize_hardware_request(request: Request) -> None:
+    """Enforce HARDWARE_DEVICE_TOKEN when configured in environment; preserve open demo mode if unset."""
+    configured_single = (os.getenv("HARDWARE_DEVICE_TOKEN") or "").strip()
+    configured_list = (os.getenv("HARDWARE_DEVICE_TOKENS") or "").strip()
+    if not configured_single and not configured_list:
+        return
+    if getattr(request.state, "user_id", None):
+        return
+    token = (request.headers.get("x-device-token") or request.query_params.get("token") or "").strip()
+    allowed = {t.strip() for t in configured_list.split(",") if t.strip()}
+    if configured_single:
+        allowed.add(configured_single)
+    if not token or token not in allowed:
+        from fastapi import HTTPException, status
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid or missing hardware device token")
+
+
+async def _resolve_trip_for_hardware(device_id: str, ambulance_number: Optional[str] = None) -> Optional[Dict[str, Any]]:
+    """
+    Safely match a physical ESP32 unit to its own ACTIVE trip.
+    Prevents one ambulance's hardware telemetry from overwriting another active ambulance's trip.
+    """
+    match_clauses: list[Dict[str, Any]] = [{"hardwareDeviceId": device_id}]
+    if ambulance_number:
+        match_clauses.append({"ambulanceNumber": ambulance_number})
+
+    # Check if device_id is registered to a specific ambulance in db.ambulances
+    amb_doc = await db.ambulances.find_one({
+        "$or": [
+            {"hardwareDeviceId": device_id},
+            {"gcComponentIds": {"$regex": device_id, "$options": "i"}},
+            {"ambulanceId": device_id},
+            {"vehicleNumber": device_id},
+        ]
+    })
+    if amb_doc and amb_doc.get("vehicleNumber"):
+        match_clauses.append({"ambulanceNumber": amb_doc["vehicleNumber"]})
+
+    matched = await db.trips.find_one({"status": "ACTIVE", "$or": match_clauses})
+    if matched:
+        return matched
+
+    # Single-ambulance fallback: only bind if there is exactly 1 active trip AND it has no other hardware bound
+    active_trips = await db.trips.find({"status": "ACTIVE"}).to_list(length=5)
+    if len(active_trips) == 1:
+        sole_trip = active_trips[0]
+        bound_hw = sole_trip.get("hardwareDeviceId")
+        if not bound_hw or bound_hw == device_id:
+            return sole_trip
+
+    return None
+
+
 @app.post("/api/emergency/ambulance/update", tags=["Hardware"])
-async def ambulance_hardware_update(payload: dict):
+async def ambulance_hardware_update(payload: dict, request: Request):
     """
     Direct endpoint for ESP32 ambulance transmitter unit.
     Accepts telemetry/emergency states from hardware and updates active trip and device inventory.
     """
+    _authorize_hardware_request(request)
     device_id = str(payload.get("id") or "ESP32-AMB-001")
+    amb_num = payload.get("ambulanceNumber") or payload.get("ambulance_id")
     is_emergency = bool(payload.get("emergency", False))
     lat = payload.get("lat")
     lon = payload.get("lon")
+    gps_fix = payload.get("gps_fix")
+    has_valid_gps = _is_valid_hardware_gps(lat, lon, gps_fix=gps_fix)
     now_iso = datetime.utcnow().isoformat()
 
     # 1. Update/Upsert device in db.devices so it shows in Admin Devices
+    device_set: Dict[str, Any] = {
+        "deviceId": device_id,
+        "type": "Ambulance Transmitter (ESP32)",
+        "status": "online",
+        "emergencyMode": is_emergency,
+        "lastCommunication": now_iso,
+        "gpsFix": has_valid_gps,
+        "speed": payload.get("speed", 0.0),
+        "heading": payload.get("heading", 0),
+        "ip": payload.get("ip"),
+    }
+    if has_valid_gps:
+        device_set["latitude"] = float(lat)
+        device_set["longitude"] = float(lon)
+
     await db.devices.update_one(
         {"deviceId": device_id},
-        {
-            "$set": {
-                "deviceId": device_id,
-                "type": "Ambulance Transmitter (ESP32)",
-                "status": "online",
-                "emergencyMode": is_emergency,
-                "lastCommunication": now_iso,
-                "latitude": lat,
-                "longitude": lon,
-                "speed": payload.get("speed", 0.0),
-                "heading": payload.get("heading", 0),
-                "ip": payload.get("ip"),
-            }
-        },
+        {"$set": device_set},
         upsert=True,
     )
 
-    # 2. If an active trip exists, link and update it!
-    active_trip = await db.trips.find_one({"status": "ACTIVE"})
+    # 2. Match to the corresponding active trip (never hijack another ambulance's trip)
+    active_trip = await _resolve_trip_for_hardware(device_id, amb_num)
+    corridor_status = None
     if active_trip:
-        update_fields = {
+        update_fields: Dict[str, Any] = {
             "lastLocationUpdate": now_iso,
             "hardwareDeviceId": device_id,
+            "updatedAt": datetime.utcnow(),
         }
-        if lat is not None and lon is not None:
-            update_fields["currentLocation"] = {"latitude": lat, "longitude": lon}
-            update_fields["latitude"] = lat
-            update_fields["longitude"] = lon
+        if has_valid_gps:
+            f_lat, f_lon = float(lat), float(lon)
+            update_fields["currentLocation"] = {"latitude": f_lat, "longitude": f_lon}
+            update_fields["lastLocation"] = {
+                "latitude": f_lat,
+                "longitude": f_lon,
+                "timestamp": int(datetime.utcnow().timestamp() * 1000),
+                "speedKmh": float(payload.get("speed", 0.0) or 0.0),
+            }
+            update_fields["latitude"] = f_lat
+            update_fields["longitude"] = f_lon
 
-            # Record location history
             await db.trip_locations.insert_one({
                 "tripId": str(active_trip["_id"]),
-                "latitude": lat,
-                "longitude": lon,
+                "latitude": f_lat,
+                "longitude": f_lon,
                 "timestamp": int(datetime.utcnow().timestamp() * 1000),
                 "source": "esp32-hardware",
             })
@@ -249,9 +337,7 @@ async def ambulance_hardware_update(payload: dict):
 
         await db.trips.update_one({"_id": active_trip["_id"]}, {"$set": update_fields})
 
-        # Evaluate Corridor Intelligence & Preemption
-        corridor_status = None
-        if lat is not None and lon is not None:
+        if has_valid_gps:
             try:
                 from app.services.corridor_intelligence_service import CorridorIntelligenceService
                 corridor_status = await CorridorIntelligenceService.evaluate_ambulance_progress(
@@ -267,6 +353,7 @@ async def ambulance_hardware_update(payload: dict):
     return {
         "status": "success",
         "emergency": is_emergency,
+        "gpsValid": has_valid_gps,
         "recordedAt": now_iso,
         "activeTripLinked": active_trip is not None,
         "corridorStatus": corridor_status,
@@ -293,49 +380,62 @@ async def websocket_ambulance_endpoint(websocket: WebSocket):
                 continue
 
             device_id = str(payload.get("id") or "ESP32-AMB-001")
+            amb_num = payload.get("ambulanceNumber") or payload.get("ambulance_id")
             is_emergency = bool(payload.get("emergency", False))
             lat = payload.get("lat")
             lon = payload.get("lon")
+            gps_fix = payload.get("gps_fix")
+            has_valid_gps = _is_valid_hardware_gps(lat, lon, gps_fix=gps_fix)
             speed = float(payload.get("speed", 0.0) or 0.0)
             heading = int(payload.get("heading", 0) or 0)
             now_iso = datetime.utcnow().isoformat()
 
             # Update device state in MongoDB
+            device_set: Dict[str, Any] = {
+                "deviceId": device_id,
+                "type": "Ambulance Unit (ESP32 WebSocket)",
+                "status": "online",
+                "emergencyMode": is_emergency,
+                "lastCommunication": now_iso,
+                "gpsFix": has_valid_gps,
+                "speed": speed,
+                "heading": heading,
+            }
+            if has_valid_gps:
+                device_set["latitude"] = float(lat)
+                device_set["longitude"] = float(lon)
+
             await db.devices.update_one(
                 {"deviceId": device_id},
-                {
-                    "$set": {
-                        "deviceId": device_id,
-                        "type": "Ambulance Unit (ESP32 WebSocket)",
-                        "status": "online",
-                        "emergencyMode": is_emergency,
-                        "lastCommunication": now_iso,
-                        "latitude": lat,
-                        "longitude": lon,
-                        "speed": speed,
-                        "heading": heading,
-                    }
-                },
+                {"$set": device_set},
                 upsert=True,
             )
 
-            # Link with active emergency trip if ongoing
-            active_trip = await db.trips.find_one({"status": "ACTIVE"})
+            # Match to the corresponding active trip safely
+            active_trip = await _resolve_trip_for_hardware(device_id, amb_num)
             trip_id = str(active_trip["_id"]) if active_trip else None
 
-            if active_trip and lat is not None and lon is not None:
-                update_fields = {
+            if active_trip and has_valid_gps:
+                f_lat, f_lon = float(lat), float(lon)
+                update_fields: Dict[str, Any] = {
                     "lastLocationUpdate": now_iso,
                     "hardwareDeviceId": device_id,
-                    "currentLocation": {"latitude": lat, "longitude": lon},
-                    "latitude": lat,
-                    "longitude": lon,
+                    "currentLocation": {"latitude": f_lat, "longitude": f_lon},
+                    "lastLocation": {
+                        "latitude": f_lat,
+                        "longitude": f_lon,
+                        "timestamp": int(datetime.utcnow().timestamp() * 1000),
+                        "speedKmh": speed,
+                    },
+                    "latitude": f_lat,
+                    "longitude": f_lon,
+                    "updatedAt": datetime.utcnow(),
                 }
 
                 await db.trip_locations.insert_one({
                     "tripId": trip_id,
-                    "latitude": lat,
-                    "longitude": lon,
+                    "latitude": f_lat,
+                    "longitude": f_lon,
                     "timestamp": int(datetime.utcnow().timestamp() * 1000),
                     "source": "esp32-websocket",
                 })
@@ -347,20 +447,28 @@ async def websocket_ambulance_endpoint(websocket: WebSocket):
 
                 await db.trips.update_one({"_id": active_trip["_id"]}, {"$set": update_fields})
 
-                # Broadcast live location instantly to all connected dashboards on Vercel
-                await broadcaster.broadcast("ambulance_location", {
+                # Broadcast live location instantly to all connected dashboards
+                loc_payload = {
                     "tripId": trip_id,
-                    "latitude": lat,
-                    "longitude": lon,
+                    "latitude": f_lat,
+                    "longitude": f_lon,
+                    "speedKmh": speed,
                     "speed": speed,
                     "heading": heading,
+                    "ambulanceNumber": active_trip.get("ambulanceNumber"),
+                    "driverName": active_trip.get("driverName"),
+                    "hospitalName": active_trip.get("hospitalName"),
+                    "isEmergency": is_emergency or bool(active_trip.get("emergencyActive", True)),
                     "emergencyMode": is_emergency,
                     "timestamp": now_iso,
-                })
+                }
+                await broadcaster.broadcast("ambulance_location", loc_payload)
+                await broadcaster.broadcast("ambulance:location_updated", loc_payload, target_trip_id=trip_id)
 
                 if is_emergency:
                     await broadcaster.broadcast("emergency_alert", {
                         "tripId": trip_id,
+                        "ambulanceNumber": active_trip.get("ambulanceNumber"),
                         "reason": "Ambulance hardware physical emergency toggle",
                         "timestamp": now_iso,
                     })
@@ -371,8 +479,8 @@ async def websocket_ambulance_endpoint(websocket: WebSocket):
                     from app.services.corridor_intelligence_service import CorridorIntelligenceService
                     corridor_res = await CorridorIntelligenceService.evaluate_ambulance_progress(
                         trip=active_trip,
-                        latitude=lat,
-                        longitude=lon,
+                        latitude=f_lat,
+                        longitude=f_lon,
                         speed_kmh=speed,
                         heading=heading
                     )
@@ -555,14 +663,15 @@ class EmergencyCommandPayload(BaseModel):
 
 
 @app.post("/api/trip/emergency-command")
-async def handle_emergency_command(payload: EmergencyCommandPayload):
+async def handle_emergency_command(payload: EmergencyCommandPayload, request: Request):
     """
     Direct Driver Software -> Render -> Traffic Master ESP32 -> Signal -> ACK Flow.
-    1. Validates ambulance ID.
+    1. Validates device/user authorization & ambulance ID.
     2. Broadcasts emergency command to connected physical Traffic Master ESP32(s).
     3. Awaits physical acknowledgement (EMERGENCY_ACK) up to 5.0 seconds.
     4. Returns exact physical status to Driver Software.
     """
+    _authorize_hardware_request(request)
     amb_id = payload.ambulance_id.strip() or "AMB001"
     now_ts = payload.timestamp or int(datetime.utcnow().timestamp() * 1000)
 

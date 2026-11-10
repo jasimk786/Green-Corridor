@@ -31,6 +31,7 @@ GPS_STALE_TIMEOUT = float(os.getenv("GPS_STALE_TIMEOUT", "15.0"))
 LORA_ACK_TIMEOUT = float(os.getenv("LORA_ACK_TIMEOUT", "6.0"))
 WEBSOCKET_TIMEOUT = float(os.getenv("WEBSOCKET_TIMEOUT", "10.0"))
 EMERGENCY_ACTIVATION_TIMEOUT = float(os.getenv("EMERGENCY_ACTIVATION_TIMEOUT", "5.0"))
+STALE_TRIP_AUTO_CANCEL_SEC = float(os.getenv("STALE_TRIP_AUTO_CANCEL_SEC", "600.0"))
 
 # =====================================================================
 # ENUMS & CONSTANTS
@@ -739,6 +740,105 @@ class SystemHealthService:
                     logger.debug("Failed parsing heartbeat for junction %s: %s", j_id, parse_err)
         except Exception as j_err:
             logger.debug("Error checking junction timeouts: %s", j_err)
+
+        # 4. Auto-cancel abandoned/stale ACTIVE emergency sessions & release corridor locks
+        try:
+            active_trips = await db.trips.find({"status": "ACTIVE"}).to_list(length=100)
+            for trip_doc in active_trips:
+                t_id = str(trip_doc["_id"])
+                last_loc = trip_doc.get("lastLocation") or {}
+                last_ts_ms = last_loc.get("timestamp")
+                last_dt = None
+                if last_ts_ms:
+                    try:
+                        last_dt = datetime.utcfromtimestamp(float(last_ts_ms) / 1000.0)
+                    except Exception:
+                        last_dt = None
+                if not last_dt:
+                    updated_at = trip_doc.get("updatedAt") or trip_doc.get("startedAt")
+                    if isinstance(updated_at, datetime):
+                        last_dt = updated_at
+                    elif isinstance(updated_at, str):
+                        try:
+                            last_dt = datetime.fromisoformat(updated_at.replace("Z", "+00:00")).replace(tzinfo=None)
+                        except Exception:
+                            last_dt = None
+                if not last_dt:
+                    continue
+
+                idle_sec = (now_dt - last_dt).total_seconds()
+                if idle_sec > STALE_TRIP_AUTO_CANCEL_SEC:
+                    await db.trips.update_one(
+                        {"_id": trip_doc["_id"], "status": "ACTIVE"},
+                        {"$set": {
+                            "status": "CANCELLED",
+                            "emergencyActive": False,
+                            "completedAt": now_dt,
+                            "completionReason": "AUTO_CANCELLED_TIMEOUT",
+                            "updatedAt": now_dt,
+                        }},
+                    )
+                    try:
+                        from app.services.corridor_intelligence_service import CorridorIntelligenceService
+                        await CorridorIntelligenceService.handle_route_deviation(t_id, [])
+                    except Exception:
+                        pass
+                    await db.junction_reservations.update_many(
+                        {"trip_id": t_id, "status": {"$in": ["RESERVED", "ACTIVE_CROSSING", "QUEUED"]}},
+                        {"$set": {"status": "RELEASED", "cleared_at": now_dt, "updated_at": now_dt}},
+                    )
+                    amb_num = trip_doc.get("ambulanceNumber")
+                    if amb_num:
+                        await db.ambulances.update_many(
+                            {"$or": [{"vehicleNumber": amb_num}, {"ambulanceId": amb_num}]},
+                            {"$set": {"status": "Available", "updatedAt": now_dt}},
+                        )
+                    await cls.record_trip_timeline(
+                        trip_id=t_id,
+                        event_name="AUTO_CANCELLED_TIMEOUT",
+                        severity="WARNING",
+                        description=f"Emergency session auto-cancelled after {int(idle_sec)}s of telemetry silence; corridor signals released.",
+                        metadata={"idleSeconds": int(idle_sec), "ambulanceNumber": amb_num},
+                    )
+                    await broadcaster.broadcast("trip:auto_cancelled", {
+                        "tripId": t_id,
+                        "ambulanceNumber": amb_num,
+                        "reason": "AUTO_CANCELLED_TIMEOUT",
+                        "idleSeconds": int(idle_sec),
+                    }, target_trip_id=t_id)
+        except Exception as trip_err:
+            logger.debug("Error checking stale active trips: %s", trip_err)
+
+        # 5. Detect unacknowledged LoRa-queued hardware commands (> LORA_ACK_TIMEOUT)
+        try:
+            pending_cmds = await db.hardware_commands.find(
+                {"status": {"$in": ["DISPATCHED", "DISPATCHED_QUEUED", "QUEUED"]}}
+            ).sort("dispatched_at", -1).limit(50).to_list(length=50)
+            for cmd in pending_cmds:
+                disp = cmd.get("dispatched_at")
+                if not disp:
+                    continue
+                try:
+                    disp_dt = datetime.fromisoformat(str(disp).replace("Z", "+00:00")).replace(tzinfo=None)
+                except Exception:
+                    continue
+                age = (now_dt - disp_dt).total_seconds()
+                if age > LORA_ACK_TIMEOUT:
+                    j_id = cmd.get("junction_id", "UNKNOWN")
+                    await db.hardware_commands.update_one(
+                        {"_id": cmd["_id"]},
+                        {"$set": {"status": "ACK_TIMEOUT"}},
+                    )
+                    await cls.create_incident(
+                        incident_type=IncidentType.LORA_COMMUNICATION_FAILURE,
+                        severity=IncidentSeverity.HIGH,
+                        source=f"LoRa:{j_id}",
+                        junction_id=j_id,
+                        description=f"LoRa command {cmd.get('command')} to junction {j_id} unacknowledged after {round(age, 1)}s.",
+                        details={"command_id": cmd.get("command_id"), "timeoutSec": LORA_ACK_TIMEOUT},
+                    )
+        except Exception as lora_err:
+            logger.debug("Error checking LoRa command ACKs: %s", lora_err)
 
     # =================================================================
     # 5. TRIP TIMELINE RECORDER

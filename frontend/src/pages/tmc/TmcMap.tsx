@@ -6,57 +6,16 @@ import { junctionApi } from '@/services/junctionService';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Card, CardContent } from '@/components/ui/card';
-import { AlertCircle, Ambulance, Bell, Hospital, Loader2, MapPin, RefreshCw, Signal, Siren, Star, CheckCircle2, AlertTriangle, Radio, Navigation, ShieldAlert, WifiOff } from 'lucide-react';
+import { AlertCircle, Ambulance, Bell, Loader2, MapPin, RefreshCw, Signal } from 'lucide-react';
 import { realtimeService } from '@/services/realtimeService';
-import { MapCompass } from '@/components/MapCompass';
-import { MapContainer, Marker, Polyline, Popup, TileLayer, useMap, Circle as LeafletCircle } from 'react-leaflet';
-import L from 'leaflet';
-import 'leaflet/dist/leaflet.css';
+import {
+  GreenCorridorMap,
+  MapAmbulanceItem,
+  MapHospital,
+  MapTrafficSignal,
+} from '@/components/map/GreenCorridorMap';
 
 const DEFAULT_CENTER: [number, number] = [12.2958, 76.6394];
-
-const makeIcon = (color: string, label: string) =>
-  new L.DivIcon({
-    className: 'tmc-map-icon',
-    html: `<div style="width:40px;height:40px;border-radius:50%;background:${color};color:white;display:flex;align-items:center;justify-content:center;border:3px solid white;box-shadow:0 4px 12px rgba(0,0,0,0.3);font-weight:700;font-size:15px">${label}</div>`,
-    iconSize: [40, 40],
-    iconAnchor: [20, 20],
-  });
-
-const normalIcon = makeIcon('#2563eb', 'A');
-const emergencyIcon = makeIcon('#dc2626', '!');
-const hospitalIcon = makeIcon('#16a34a', 'H');
-const signalIcon = makeIcon('#f59e0b', 'S');
-const activeGreenCorridorIcon = makeIcon('#10b981', '<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2" fill="white"/></svg>');
-const currentLocationIcon = makeIcon('#7c3aed', 'You');
-
-const FitBounds: React.FC<{ points: [number, number][] }> = ({ points }) => {
-  const map = useMap();
-  useEffect(() => {
-    console.log('FitBounds points:', points);
-    if (points.length === 0) { map.setView(DEFAULT_CENTER, 11, { animate: true }); return; }
-    if (points.length === 1) { map.setView(points[0], 14, { animate: true }); return; }
-    map.fitBounds(L.latLngBounds(points), { padding: [45, 45], maxZoom: 15, animate: true });
-  }, [map, points]);
-  return null;
-};
-
-const CurrentLocationControl: React.FC<{ location: [number, number] | null }> = ({ location }) => {
-  const map = useMap();
-  if (!location) return null;
-  return (
-    <div className="leaflet-top leaflet-right" style={{ pointerEvents: 'auto' }}>
-      <button
-        type="button"
-        className="leaflet-control rounded border bg-white px-3 py-2 text-xs font-medium shadow hover:bg-slate-50"
-        onClick={() => map.setView(location, Math.max(map.getZoom(), 15), { animate: true })}
-        title="Center map on current location"
-      >
-        Center on current location
-      </button>
-    </div>
-  );
-};
 
 interface LiveAmb {
   tripId: string;
@@ -84,48 +43,6 @@ interface LiveAmb {
 }
 
 interface MapSignal { id: string; name?: string; latitude: number; longitude: number; status?: string; }
-
-const AnimatedAmbulanceMarker: React.FC<{ ambulance: LiveAmb; icon: L.DivIcon }> = ({ ambulance, icon }) => {
-  const target: [number, number] = [ambulance.latitude, ambulance.longitude];
-  const [position, setPosition] = useState<[number, number]>(target);
-  const previous = useRef<[number, number]>(target);
-
-  useEffect(() => {
-    const start = previous.current;
-    const startedAt = performance.now();
-    const duration = 28000;
-    let frame = 0;
-    const animate = (now: number) => {
-      const progress = Math.min(1, (now - startedAt) / duration);
-      const eased = 1 - (1 - progress) ** 3;
-      setPosition([
-        start[0] + (target[0] - start[0]) * eased,
-        start[1] + (target[1] - start[1]) * eased,
-      ]);
-      if (progress < 1) frame = requestAnimationFrame(animate);
-      else previous.current = target;
-    };
-    frame = requestAnimationFrame(animate);
-    return () => cancelAnimationFrame(frame);
-  }, [ambulance.latitude, ambulance.longitude]);
-
-  return (
-    <Marker position={position} icon={icon}>
-      <Popup>
-        <div className="text-sm min-w-[180px]">
-          <p className="font-semibold">{ambulance.ambulanceNumber || 'AMB'}</p>
-          <p className="text-green-700">Current GPS location</p>
-          <p className="font-mono text-xs">{ambulance.latitude.toFixed(6)}, {ambulance.longitude.toFixed(6)}</p>
-          <p>Driver: {ambulance.driverName || '—'}</p>
-          {ambulance.destination && <p>To: {ambulance.destination}</p>}
-          <p>Traffic: {ambulance.trafficLevel || 'low'}{ambulance.redSignals ? ` · ${ambulance.redSignals} red signals` : ''}</p>
-          {ambulance.routeDistanceKm !== undefined && <p>{ambulance.routeDistanceKm.toFixed(2)} km · ETA {ambulance.routeEtaMin !== undefined ? `${Math.round(ambulance.routeEtaMin)} min` : '—'}</p>}
-          {ambulance.isEmergency && <p className="text-destructive font-medium flex items-center gap-1"><Siren className="h-3.5 w-3.5 animate-pulse inline" /> Emergency Active</p>}
-        </div>
-      </Popup>
-    </Marker>
-  );
-};
 
 async function fetchRoute(oLat: number, oLng: number, dLat: number, dLng: number): Promise<[number, number][]> {
   try {
@@ -322,25 +239,83 @@ export const TmcMap: React.FC = () => {
   }, [ambulances, statusFilter]);
 
   const selectedAmbulance = useMemo(() => {
-    return ambulances.find(a => a.tripId === selectedTripId) || null;
-  }, [ambulances, selectedTripId]);
-
-  const points = useMemo<[number, number][]>(() => {
-    const ambPoints = filteredAmbulances.flatMap((a) => {
-      const pts: [number, number][] = [[a.latitude, a.longitude]];
-      if (a.destinationLatitude && a.destinationLongitude) pts.push([a.destinationLatitude, a.destinationLongitude]);
-      return pts;
-    });
-    const signalPoints = signals.map((s) => [s.latitude, s.longitude] as [number, number]);
-    const junctionPoints = junctions.flatMap((j) =>
-      Object.values(j.approaches ?? {}).map((appr: any) => [appr.latitude, appr.longitude] as [number, number])
+    return (
+      filteredAmbulances.find(a => a.tripId === selectedTripId) ||
+      filteredAmbulances[0] ||
+      null
     );
-    const allPoints = [...ambPoints, ...signalPoints, ...junctionPoints];
-    const validPoints = allPoints.filter(p => p && Number.isFinite(p[0]) && Number.isFinite(p[1]) && !(p[0] === 0 && p[1] === 0) && Math.abs(p[0]) <= 90 && Math.abs(p[1]) <= 180);
-    if (validPoints.length > 0) return validPoints;
-    if (currentLocation && Number.isFinite(currentLocation[0]) && Number.isFinite(currentLocation[1])) return [currentLocation];
-    return [];
-  }, [ambulances, signals, junctions, currentLocation]);
+  }, [filteredAmbulances, selectedTripId]);
+
+  const mapAmbulances = useMemo<MapAmbulanceItem[]>(
+    () =>
+      filteredAmbulances.map((a) => ({
+        id: a.tripId,
+        tripId: a.tripId,
+        vehicleNumber: a.ambulanceNumber || 'AMB',
+        driverName: a.driverName || '—',
+        position: [a.latitude, a.longitude],
+        isEmergency: Boolean(a.isEmergency),
+        bearing: a.bearing,
+        speedKmh: a.speedKmh,
+        destination: a.destination,
+      })),
+    [filteredAmbulances]
+  );
+
+  const mapHospitals = useMemo<MapHospital[]>(() => {
+    const seen = new Map<string, MapHospital>();
+    filteredAmbulances.forEach((a) => {
+      if (
+        a.destinationLatitude !== undefined &&
+        a.destinationLongitude !== undefined &&
+        Number.isFinite(a.destinationLatitude) &&
+        Number.isFinite(a.destinationLongitude)
+      ) {
+        const key = `${a.destination || 'hosp'}-${a.destinationLatitude.toFixed(4)}-${a.destinationLongitude.toFixed(4)}`;
+        if (!seen.has(key)) {
+          seen.set(key, {
+            id: key,
+            name: a.destination || 'Destination Hospital',
+            latitude: a.destinationLatitude,
+            longitude: a.destinationLongitude,
+          });
+        }
+      }
+    });
+    return Array.from(seen.values());
+  }, [filteredAmbulances]);
+
+  const mapSignals = useMemo<MapTrafficSignal[]>(
+    () =>
+      signals.map((s) => ({
+        id: s.id,
+        name: s.name || 'Traffic Signal',
+        latitude: s.latitude,
+        longitude: s.longitude,
+        status: s.status || 'RED',
+      })),
+    [signals]
+  );
+
+  const activeRouteCoordinates = useMemo<[number, number][]>(() => {
+    if (!selectedAmbulance) return [];
+    return routePaths[selectedAmbulance.tripId] || [];
+  }, [selectedAmbulance, routePaths]);
+
+  const activeRouteColor = useMemo(() => {
+    if (!selectedAmbulance) return '#16a34a';
+    if (selectedAmbulance.trafficLevel?.includes('high') || (selectedAmbulance.redSignals || 0) >= 3) return '#dc2626';
+    if (selectedAmbulance.trafficLevel?.includes('moderate') || (selectedAmbulance.redSignals || 0) > 0) return '#f59e0b';
+    return '#16a34a';
+  }, [selectedAmbulance]);
+
+  const mapCenter = useMemo<[number, number]>(() => {
+    if (selectedAmbulance) return [selectedAmbulance.latitude, selectedAmbulance.longitude];
+    if (currentLocation && Number.isFinite(currentLocation[0]) && Number.isFinite(currentLocation[1])) {
+      return currentLocation;
+    }
+    return DEFAULT_CENTER;
+  }, [selectedAmbulance, currentLocation]);
 
   const load = async (manual = false) => {
     if (manual) setIsRefreshing(true);
@@ -552,97 +527,30 @@ export const TmcMap: React.FC = () => {
           <span className="text-muted-foreground">Based on live route and signal data</span>
         </div>
         <div className="relative z-0 isolate">
-          <MapCompass />
-          <MapContainer center={DEFAULT_CENTER} zoom={11} scrollWheelZoom style={{ height: 500, width: '100%' }}>
-            <TileLayer attribution='&copy; OpenStreetMap contributors' url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png" />
-          <FitBounds points={points} />
-          <CurrentLocationControl location={currentLocation} />
-          {currentLocation && <Marker position={currentLocation} icon={currentLocationIcon}><Popup><div className="text-sm"><p className="font-semibold text-violet-700">Current device location</p><p className="font-mono text-xs">{currentLocation[0].toFixed(6)}, {currentLocation[1].toFixed(6)}</p></div></Popup></Marker>}
-          {filteredAmbulances.map((a) => {
-            const path = routePaths[a.tripId];
-            return (
-              <React.Fragment key={a.tripId}>
-                {path && path.length > 1 && <Polyline positions={path} color={a.trafficLevel?.includes('high') || (a.redSignals || 0) >= 3 ? '#dc2626' : a.trafficLevel?.includes('moderate') || (a.redSignals || 0) > 0 ? '#f59e0b' : '#16a34a'} weight={6} opacity={0.85} />}
-                {a.destinationLatitude !== undefined && a.destinationLongitude !== undefined && <Marker position={[a.destinationLatitude, a.destinationLongitude]} icon={hospitalIcon}><Popup><div className="text-sm"><p className="font-semibold flex items-center gap-1"><Hospital className="h-4 w-4 text-green-600" />Destination hospital</p><p>{a.destination || 'Hospital'}</p></div></Popup></Marker>}
-                <AnimatedAmbulanceMarker ambulance={a} icon={a.isEmergency ? emergencyIcon : normalIcon} />
-              </React.Fragment>
-            );
-          })}
-          {signals.map((signal) => <Marker key={signal.id} position={[signal.latitude, signal.longitude]} icon={signalIcon}><Popup><div className="text-sm"><p className="font-semibold flex items-center gap-1"><Signal className="h-4 w-4 text-amber-500" />{signal.name || 'Traffic signal'}</p><p>Status: {signal.status || 'Unknown'}</p><p className="font-mono text-xs">{signal.id}</p></div></Popup></Marker>)}
-        {/* Junction markers and activation radius */}
-        {junctions.map((j) => {
-          const jId = String(j.junction_id || j.id || j._id);
-          const activeCorridor = corridorStates[jId] || corridorStates[j.name] || corridorStates[j.junction_id];
-          const approachEntries = Object.entries(j.approaches ?? {});
-          const radius = Number(j.activation_radius_m || 500);
-
-          // Calculate center of junction from approaches
-          let centerLat = Number(j.latitude);
-          let centerLng = Number(j.longitude);
-          if ((!centerLat || !centerLng) && approachEntries.length > 0) {
-            const lats = approachEntries.map(([_, a]: [string, any]) => Number(a.latitude)).filter(Number.isFinite);
-            const lngs = approachEntries.map(([_, a]: [string, any]) => Number(a.longitude)).filter(Number.isFinite);
-            if (lats.length > 0 && lngs.length > 0) {
-              centerLat = lats.reduce((a, b) => a + b, 0) / lats.length;
-              centerLng = lngs.reduce((a, b) => a + b, 0) / lngs.length;
-            }
-          }
-
-          const markers = approachEntries.map(([key, appr]: [string, any]) => {
-            const isApproachingKey = activeCorridor && activeCorridor.approachDirection.toLowerCase() === key.toLowerCase();
-            return (
-              <Marker
-                key={`${j.id || jId}-${key}`}
-                position={[appr.latitude, appr.longitude]}
-                icon={isApproachingKey ? activeGreenCorridorIcon : signalIcon}
-              >
-                <Popup>
-                  <div className="text-sm">
-                    <p className="font-semibold flex items-center justify-between gap-1">
-                      <span>Junction {j.name || j.junction_id}</span>
-                      {activeCorridor && (
-                        <Badge className="bg-emerald-600 text-white text-[9px] px-1 py-0">
-                          CORRIDOR ACTIVE
-                        </Badge>
-                      )}
-                    </p>
-                    <p>Approach: <strong className="uppercase">{key}</strong> {isApproachingKey ? <span className="inline-flex items-center text-emerald-600 font-bold ml-1"><Star className="h-3.5 w-3.5 inline text-amber-500 fill-amber-500 mr-1" /> (GREEN+BLUE PRIORITY)</span> : null}</p>
-                    {activeCorridor && (
-                      <div className="mt-1.5 p-2 bg-slate-900 text-white rounded text-xs space-y-0.5">
-                        <p className="font-mono text-emerald-400">Ambulance: {activeCorridor.ambulanceId}</p>
-                        <p className="font-mono text-slate-300">Distance: {Math.round(activeCorridor.distanceM)}m</p>
-                        <p className="font-mono text-amber-400">Buzzer: {activeCorridor.buzzerActive ? 'ACTIVE (85dB)' : 'OFF'}</p>
-                        <p className="font-mono text-xs text-slate-400">State: {activeCorridor.state}</p>
-                      </div>
-                    )}
-                    <p className="font-mono text-xs text-slate-500 mt-1">{appr.latitude.toFixed(6)}, {appr.longitude.toFixed(6)}</p>
-                  </div>
-                </Popup>
-              </Marker>
-            );
-          });
-
-          return (
-            <React.Fragment key={j.id || jId}>
-              {Number.isFinite(centerLat) && Number.isFinite(centerLng) && (
-                <LeafletCircle
-                  center={[centerLat, centerLng]}
-                  radius={radius}
-                  pathOptions={{
-                    color: activeCorridor ? '#10b981' : '#64748b',
-                    fillColor: activeCorridor ? '#10b981' : '#94a3b8',
-                    fillOpacity: activeCorridor ? 0.25 : 0.08,
-                    weight: activeCorridor ? 3 : 1,
-                    dashArray: activeCorridor ? undefined : '4, 4',
-                  }}
-                />
-              )}
-              {markers}
-            </React.Fragment>
-          );
-        })}
-        </MapContainer>
+          <GreenCorridorMap
+            center={mapCenter}
+            zoom={12}
+            height={520}
+            userLocation={currentLocation}
+            ambulances={mapAmbulances}
+            hospitals={mapHospitals}
+            trafficSignals={mapSignals}
+            junctions={junctions}
+            routeCoordinates={activeRouteCoordinates}
+            routeColor={activeRouteColor}
+            showTrafficControls={true}
+          />
         </div>
+        {Object.keys(corridorStates).length > 0 && (
+          <div className="flex flex-wrap gap-2 border-t px-4 py-2.5 bg-emerald-500/10 text-xs">
+            <span className="font-semibold text-emerald-700">Active Green Corridors:</span>
+            {Object.entries(corridorStates).map(([jId, c]) => (
+              <Badge key={jId} variant="secondary" className="bg-emerald-600 text-white">
+                {jId}: {c.approachDirection.toUpperCase()} · {c.ambulanceId} ({Math.round(c.distanceM)}m)
+              </Badge>
+            ))}
+          </div>
+        )}
       </Card>
 
       {isLoading ? (
@@ -652,7 +560,11 @@ export const TmcMap: React.FC = () => {
       ) : (
         <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
           {ambulances.map((a) => (
-            <Card key={a.tripId} className={a.isEmergency ? 'border-destructive/50' : ''}>
+            <Card
+              key={a.tripId}
+              onClick={() => setSelectedTripId(a.tripId)}
+              className={`cursor-pointer transition-colors ${a.isEmergency ? 'border-destructive/50' : ''} ${selectedAmbulance?.tripId === a.tripId ? 'ring-2 ring-primary' : ''}`}
+            >
               <CardContent className="p-4 space-y-1 text-sm">
                 <div className="flex items-center justify-between">
                   <span className="font-semibold">{a.ambulanceNumber || 'AMB'}</span>

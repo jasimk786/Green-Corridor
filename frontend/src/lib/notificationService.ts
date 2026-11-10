@@ -1,8 +1,6 @@
-import { useEffect, useState, useRef } from "react";
-import { useToast } from "@/hooks/use-toast";
+import { useEffect, useState, useCallback } from "react";
 import { Notification, NotificationSeverity, NotificationType } from "./notificationTypes";
-
-const NOTIFICATION_TIMEOUT = 5000; // Auto-dismiss after 5 seconds
+import { realtimeService } from "@/services/realtimeService";
 
 export type UseNotificationReturn = {
   notifications: Notification[];
@@ -16,22 +14,19 @@ export type UseNotificationReturn = {
 export const useNotification = (userRole: string, userId: string): UseNotificationReturn => {
   const [notifications, setNotifications] = useState<Notification[]>([]);
   const [unreadCount, setUnreadCount] = useState(0);
-  const [isConnected, setIsConnected] = useState(false);
-  const tokenRef = useRef<string | null>(null);
-  const { toast } = useToast();
 
   // Add a new notification
-  const addNotification = (notification: Omit<Notification, "id" | "timestamp">) => {
+  const addNotification = useCallback((notification: Omit<Notification, "id" | "timestamp">) => {
     const newNotification: Notification = {
       ...notification,
-      id: `${notification.type}-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`,
+      id: `${notification.type}-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`,
       timestamp: new Date().toISOString(),
       read: false,
     };
 
-    setNotifications(prev => [newNotification, ...prev]);
+    setNotifications(prev => [newNotification, ...prev].slice(0, 50));
     setUnreadCount(prev => prev + 1);
-  };
+  }, []);
 
   // Mark a specific notification as read
   const markAsRead = (id: string) => {
@@ -57,43 +52,73 @@ export const useNotification = (userRole: string, userId: string): UseNotificati
     setUnreadCount(prev => Math.max(0, prev - 1));
   };
 
-  // Connect to SSE endpoint
+  // Subscribe to real-time SSE hub (uses VITE_API_BASE_URL automatically)
   useEffect(() => {
-    const eventSource = new EventSource(`/api/notification/stream?user_role=${userRole}&user_id=${userId}`);
+    if (!userId) return;
+    const unsubs = [
+      realtimeService.subscribe("trip:started", (d: any) => {
+        addNotification({
+          type: "emergency" as NotificationType,
+          title: "Emergency Trip Started",
+          message: `${d.ambulanceNumber || "Ambulance"} dispatched to ${d.hospitalName || "Hospital"}`,
+          severity: "high",
+          relatedId: d.tripId,
+          relatedType: "trip",
+        });
+      }),
+      realtimeService.subscribe("ambulance:destination_reached", (d: any) => {
+        addNotification({
+          type: "info" as NotificationType,
+          title: "Hospital Arrival Confirmed",
+          message: `${d.ambulanceNumber || "Ambulance"} arrived at ${d.hospitalName || "hospital"} (${d.totalDurationMin || 1} min)`,
+          severity: "low",
+          relatedId: d.tripId,
+          relatedType: "trip",
+        });
+      }),
+      realtimeService.subscribe("trip:completed", (d: any) => {
+        addNotification({
+          type: "info" as NotificationType,
+          title: "Journey Completed",
+          message: `${d.ambulanceNumber || "Ambulance"} trip to ${d.hospitalName || "hospital"} completed`,
+          severity: "low",
+          relatedId: d.tripId,
+          relatedType: "trip",
+        });
+      }),
+      realtimeService.subscribe("trip:auto_cancelled", (d: any) => {
+        addNotification({
+          type: "warning" as NotificationType,
+          title: "Emergency Session Auto-Cancelled",
+          message: `${d.ambulanceNumber || "Ambulance"} timed out due to telemetry silence; signals restored.`,
+          severity: "medium",
+          relatedId: d.tripId,
+          relatedType: "trip",
+        });
+      }),
+      realtimeService.subscribe("system:incident_alert", (d: any) => {
+        addNotification({
+          type: "alert" as NotificationType,
+          title: d.type?.replace(/_/g, " ") || "System Alert",
+          message: d.description || "Hardware or communication fault detected",
+          severity: (String(d.severity || "medium").toLowerCase() as NotificationSeverity),
+          relatedType: "device",
+        });
+      }),
+      realtimeService.subscribe("road:incident_reported", (d: any) => {
+        addNotification({
+          type: "warning" as NotificationType,
+          title: `Road ${d.type || "Blockage"} Reported`,
+          message: d.description || "Traffic incident reported on corridor",
+          severity: "high",
+        });
+      }),
+    ];
 
-    eventSource.onopen = () => {
-      setIsConnected(true);
-    };
-
-    eventSource.onerror = (error) => {
-      console.error("SSE error:", error);
-      setIsConnected(false);
-    };
-
-    eventSource.onmessage = (event) => {
-      try {
-        const data = JSON.parse(event.data);
-        if (data.type && data.message) {
-          addNotification({
-            type: data.type as NotificationType,
-            title: data.title || "Notification",
-            message: data.message,
-            severity: data.severity as NotificationSeverity || "medium",
-            action: data.action,
-            relatedId: data.relatedId,
-            relatedType: data.relatedType as "trip" | "user" | "device" | "ambulance",
-          });
-        }
-      } catch (e) {
-        console.error("Failed to parse SSE message:", e);
-      }
-    };
-
-    // Cleanup on unmount
     return () => {
-      eventSource.close();
+      unsubs.forEach((fn) => fn());
     };
-  }, [userRole, userId]);
+  }, [userRole, userId, addNotification]);
 
   return {
     notifications,

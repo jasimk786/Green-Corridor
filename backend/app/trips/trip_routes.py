@@ -169,6 +169,35 @@ def calculate_distance_km(lat1: float, lon1: float, lat2: float, lon2: float) ->
     return earth_radius_km * c
 
 
+async def _sync_ambulance_availability(ambulance_number: Optional[str], new_status: str) -> None:
+    """Keep db.ambulances availability status synchronized with active trip lifecycle."""
+    if not ambulance_number or ambulance_number == "UNKNOWN":
+        return
+    try:
+        await db.ambulances.update_many(
+            {"$or": [{"vehicleNumber": ambulance_number}, {"ambulanceId": ambulance_number}, {"id": ambulance_number}]},
+            {"$set": {"status": new_status, "updatedAt": datetime.utcnow()}},
+        )
+    except Exception:
+        pass
+
+
+async def _release_trip_corridor_resources(trip_id: str) -> None:
+    """Release junction signal locks and active multi-ambulance reservations for a trip."""
+    try:
+        await CorridorIntelligenceService.handle_route_deviation(trip_id, [])
+    except Exception as ce:
+        print(f"Error releasing corridor state for trip {trip_id}: {ce}")
+    try:
+        now = datetime.utcnow()
+        await db.junction_reservations.update_many(
+            {"trip_id": trip_id, "status": {"$in": ["RESERVED", "ACTIVE_CROSSING", "QUEUED"]}},
+            {"$set": {"status": "RELEASED", "cleared_at": now, "updated_at": now}},
+        )
+    except Exception as re_err:
+        print(f"Error releasing reservations for trip {trip_id}: {re_err}")
+
+
 class TripStartPayload(BaseModel):
     hospitalId: str = Field(..., description="Destination hospital ID")
     latitude: float = Field(..., description="Starting latitude")
@@ -424,6 +453,8 @@ async def start_trip(payload: TripStartPayload, request: Request):
     trip["_id"] = res.inserted_id
     trip["id"] = str(res.inserted_id)
 
+    await _sync_ambulance_availability(ambulance_num, "Emergency" if trip.get("emergencyActive", True) else "On Trip")
+
     # Initial trip location entry
     await db.trip_locations.insert_one({
         "tripId": str(res.inserted_id),
@@ -613,6 +644,8 @@ async def location_update(payload: LocationUpdatePayload, request: Request):
                     }
                 },
             )
+            await _release_trip_corridor_resources(payload.tripId)
+            await _sync_ambulance_availability(active_trip.get("ambulanceNumber"), "Available")
 
             arrival_payload = {
                 "tripId": payload.tripId,
@@ -700,16 +733,20 @@ async def end_trip(payload: TripEndPayload, request: Request):
     if not trip:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Trip not found")
 
+    if role == "driver":
+        trip_driver_id = str(trip.get("driverId") or "")
+        trip_driver_code = str(trip.get("driverCode") or "")
+        if trip_driver_id != str(user_id) and trip_driver_code != str(user_id):
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Not authorized to end another driver's trip")
+
     now = datetime.utcnow()
     started_at = trip.get("startedAt")
     total_duration_min = 1
     if isinstance(started_at, datetime):
         total_duration_min = max(1, int((now - started_at).total_seconds() / 60.0))
 
-    try:
-        await CorridorIntelligenceService.handle_route_deviation(str(oid), [])
-    except Exception as ce:
-        print(f"Error releasing junctions on trip end: {ce}")
+    await _release_trip_corridor_resources(str(oid))
+    await _sync_ambulance_availability(trip.get("ambulanceNumber"), "Available")
 
     await db.trips.update_one(
         {"_id": oid},
@@ -755,10 +792,8 @@ async def cancel_trip(payload: TripEndPayload, request: Request):
     if role == "driver":
         query["driverId"] = str(user_id)
 
-    try:
-        await CorridorIntelligenceService.handle_route_deviation(str(oid), [])
-    except Exception as ce:
-        print(f"Error releasing junctions on trip cancel: {ce}")
+    existing_trip = await db.trips.find_one(query)
+    await _release_trip_corridor_resources(str(oid))
 
     res = await db.trips.update_one(
         query,
@@ -770,6 +805,9 @@ async def cancel_trip(payload: TripEndPayload, request: Request):
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Active trip not found or already completed/cancelled",
         )
+
+    if existing_trip:
+        await _sync_ambulance_availability(existing_trip.get("ambulanceNumber"), "Available")
 
     return {"success": True, "message": "Trip cancelled"}
 
@@ -868,6 +906,8 @@ async def manual_alert_clear(payload: ManualAlertClearPayload, request: Request)
             "$push": {"emergencyEvents": {"$each": [clear_event], "$slice": -30}},
         },
     )
+    await _release_trip_corridor_resources(str(trip.get("_id")))
+    await _sync_ambulance_availability(trip.get("ambulanceNumber"), "On Trip")
 
     return {
         "status": "MANUAL_ALERT_CLEARED",

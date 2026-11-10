@@ -7,10 +7,13 @@ import time
 import base64
 import logging
 from typing import Optional, List, Dict, Any, Tuple
-from fastapi import APIRouter, Response, Query, Request
+from fastapi import APIRouter, Response, Query, Request, HTTPException, status
+from pydantic import BaseModel, Field
+from datetime import datetime, timezone
 from math import radians, sin, cos, sqrt, atan2
 from app.database.mongodb import db
 from app.utils.serializers import doc_to_dict
+from app.realtime.event_broadcaster import broadcaster
 import httpx
 
 logger = logging.getLogger(__name__)
@@ -146,6 +149,35 @@ async def get_traffic_flow_tile(z: int, x: int, y: int):
     return Response(content=TRANSPARENT_PNG_BYTES, media_type="image/png")
 
 
+async def _fetch_manual_road_incidents(minLat: float, minLng: float, maxLat: float, maxLng: float) -> List[Dict[str, Any]]:
+    """Fetch active TMC/driver-reported road blockages and accidents inside bounding box."""
+    items: List[Dict[str, Any]] = []
+    try:
+        manual_docs = await db.road_incidents.find({
+            "status": "ACTIVE",
+            "latitude": {"$gte": minLat, "$lte": maxLat},
+            "longitude": {"$gte": minLng, "$lte": maxLng},
+        }).sort("createdAt", -1).limit(50).to_list(length=50)
+        for m in manual_docs:
+            items.append({
+                "id": str(m.get("incidentId") or m.get("_id")),
+                "type": m.get("type", "Road Blockage"),
+                "iconCategory": 8 if "block" in str(m.get("type", "")).lower() or "closed" in str(m.get("type", "")).lower() else 1,
+                "description": m.get("description") or "Reported road blockage",
+                "severity": m.get("severity", "Severe / Blocking"),
+                "coordinates": [float(m["latitude"]), float(m["longitude"])],
+                "lineCoordinates": None,
+                "fromRoad": m.get("roadName") or "Reported Location",
+                "toRoad": m.get("area") or "Corridor Segment",
+                "source": "TMC_REPORTED",
+                "reportedBy": m.get("reportedByName") or m.get("reportedByRole"),
+                "startTime": m.get("createdAt").isoformat() if isinstance(m.get("createdAt"), datetime) else str(m.get("createdAt") or ""),
+            })
+    except Exception as m_err:
+        logger.debug("Manual road incidents fetch skipped: %s", m_err)
+    return items
+
+
 @router.get("/traffic/incidents")
 async def get_traffic_incidents(
     minLat: float = Query(..., description="South bounding latitude"),
@@ -155,15 +187,16 @@ async def get_traffic_incidents(
 ):
     """
     Retrieve live TomTom Traffic Incidents (Accidents, Road closures, Construction, Jams)
-    within the current viewport.
+    plus manually reported TMC/driver road blockages within the current viewport.
     """
     api_key = (os.getenv("TOMTOM_API_KEY") or "").strip()
     if not api_key or api_key == "your_tomtom_api_key_here":
+        manual_items = await _fetch_manual_road_incidents(minLat, minLng, maxLat, maxLng)
         return {
             "configured": False,
             "provider": "TomTom",
-            "count": 0,
-            "incidents": [],
+            "count": len(manual_items),
+            "incidents": manual_items,
             "message": "TomTom API key not configured in TOMTOM_API_KEY",
             "lastUpdated": time.time(),
         }
@@ -248,6 +281,9 @@ async def get_traffic_incidents(
     except Exception as e:
         logger.warning(f"TomTom incidents API error: {e}")
 
+    # Include active manually-reported road blockages/accidents within viewport
+    incidents.extend(await _fetch_manual_road_incidents(minLat, minLng, maxLat, maxLng))
+
     result = {
         "configured": True,
         "provider": "TomTom Live Traffic",
@@ -257,6 +293,115 @@ async def get_traffic_incidents(
     }
     _INCIDENTS_CACHE[cache_key] = {"time": now, "data": result}
     return result
+
+
+class RoadIncidentCreate(BaseModel):
+    type: str = Field("Road Blockage", description="Road Blockage, Accident, Road Construction, Flooding, Lane Closed")
+    severity: str = Field("Severe / Blocking", description="Minor, Moderate, Major, Severe / Blocking")
+    latitude: float = Field(..., ge=-90, le=90)
+    longitude: float = Field(..., ge=-180, le=180)
+    roadName: Optional[str] = Field(None, max_length=200)
+    area: Optional[str] = Field(None, max_length=200)
+    description: str = Field(..., min_length=3, max_length=500)
+
+
+@router.get("/road-incidents")
+async def list_road_incidents(request: Request, status_filter: str = Query("ACTIVE", alias="status")):
+    """List reported road blockages and accidents."""
+    query: Dict[str, Any] = {}
+    if status_filter and status_filter.upper() != "ALL":
+        query["status"] = status_filter.upper()
+    docs = await db.road_incidents.find(query).sort("createdAt", -1).limit(100).to_list(length=100)
+    return [doc_to_dict(d) for d in docs]
+
+
+@router.post("/road-incidents")
+async def report_road_incident(payload: RoadIncidentCreate, request: Request):
+    """Allow TMC, Admin, or Driver to report a live road blockage or accident."""
+    if not getattr(request.state, "user_id", None):
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Authentication required")
+    role = str(getattr(request.state, "role", "tmc"))
+    user_id = str(getattr(request.state, "user_id", ""))
+    user_name = getattr(request.state, "name", None) or getattr(request.state, "username", None) or role.upper()
+
+    now = datetime.now(timezone.utc)
+    incident_id = f"ROAD-{int(now.timestamp())}-{str(user_id)[-4:].upper()}"
+    doc = {
+        "incidentId": incident_id,
+        "type": payload.type.strip(),
+        "severity": payload.severity.strip(),
+        "latitude": float(payload.latitude),
+        "longitude": float(payload.longitude),
+        "roadName": (payload.roadName or "").strip() or "Reported Roadway",
+        "area": (payload.area or "").strip() or "Mysuru Corridor",
+        "description": payload.description.strip(),
+        "status": "ACTIVE",
+        "reportedBy": user_id,
+        "reportedByRole": role,
+        "reportedByName": user_name,
+        "createdAt": now,
+        "updatedAt": now,
+    }
+    await db.road_incidents.insert_one(doc)
+    _INCIDENTS_CACHE.clear()
+
+    await db.audit_logs.insert_one({
+        "module": "RoadIncident",
+        "action": "REPORT_ROAD_BLOCKAGE",
+        "incidentId": incident_id,
+        "type": doc["type"],
+        "severity": doc["severity"],
+        "roadName": doc["roadName"],
+        "performedBy": user_id,
+        "role": role,
+        "timestamp": now,
+    })
+
+    event_data = {
+        "incidentId": incident_id,
+        "type": doc["type"],
+        "severity": doc["severity"],
+        "latitude": doc["latitude"],
+        "longitude": doc["longitude"],
+        "roadName": doc["roadName"],
+        "description": doc["description"],
+        "reportedBy": user_name,
+        "timestamp": now.isoformat(),
+    }
+    try:
+        await broadcaster.broadcast("road:incident_reported", event_data)
+    except Exception:
+        pass
+
+    return {"status": "REPORTED", "incident": doc_to_dict(doc)}
+
+
+@router.patch("/road-incidents/{incident_id}/resolve")
+async def resolve_road_incident(incident_id: str, request: Request):
+    """Clear an active road blockage/accident (TMC/Admin only)."""
+    if not getattr(request.state, "user_id", None):
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Authentication required")
+    role = str(getattr(request.state, "role", "")).lower()
+    if role not in {"admin", "tmc", "tmc-operator", "tmc-supervisor", "tmc_operator", "tmc_supervisor"}:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="TMC or Admin role required to clear road incidents")
+
+    from bson import ObjectId
+    query: Dict[str, Any] = {"incidentId": incident_id}
+    if ObjectId.is_valid(incident_id):
+        query = {"$or": [{"incidentId": incident_id}, {"_id": ObjectId(incident_id)}]}
+
+    now = datetime.now(timezone.utc)
+    res = await db.road_incidents.update_one(query, {"$set": {"status": "RESOLVED", "resolvedAt": now, "updatedAt": now}})
+    if res.matched_count == 0:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Road incident not found")
+    _INCIDENTS_CACHE.clear()
+
+    try:
+        await broadcaster.broadcast("road:incident_resolved", {"incidentId": incident_id, "resolvedAt": now.isoformat()})
+    except Exception:
+        pass
+
+    return {"status": "RESOLVED", "incidentId": incident_id}
 
 
 @router.get("/my-location")
