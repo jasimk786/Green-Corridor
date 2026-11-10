@@ -631,7 +631,7 @@ async def websocket_traffic_master_endpoint(websocket: WebSocket):
                     await ingest_hardware_telemetry(HardwareTelemetryIn(
                         junction_id=msg.get("junction_id") or "001",
                         hardware_device_id=msg.get("hardware_device_id") or controller_id,
-                        sequence_num=int(msg.get("sequence_num") or msg.get("seq") or 999),
+                        sequence_num=int(msg.get("sequence_num") or msg.get("seq") or 0),
                         operating_mode="EMERGENCY_PREEMPTION",
                         reported_states=em_states,
                         device_health={"hardware_fault": False, "rssi_dbm": msg.get("rssi", -60)}

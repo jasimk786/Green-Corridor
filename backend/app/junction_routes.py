@@ -696,7 +696,7 @@ async def ingest_hardware_telemetry(payload: HardwareTelemetryIn):
     # 3. Sequence Number Validation & Duplicate / Stale Rejection
     last_seq = _device_seq_cache.get(canonical_dev_id, junction.get("last_sequence_num", 0))
 
-    if seq_num == last_seq and seq_num > 0:
+    if seq_num > 0 and seq_num == last_seq:
         # Duplicate packet received
         logger.info("Duplicate telemetry packet #%d ignored from device %s", seq_num, canonical_dev_id)
         return {
@@ -706,9 +706,15 @@ async def ingest_hardware_telemetry(payload: HardwareTelemetryIn):
             "acknowledged": True
         }
 
-    if seq_num < last_seq:
-        # Check if hardware reboot occurred (e.g. sequence restarted from 1 while previous was large)
-        if seq_num < 20 and last_seq > 50:
+    if seq_num > 0 and seq_num < last_seq:
+        # Check if hardware reboot occurred (fresh device uptime, boot seq <= 2, or sequence restarted from large counter)
+        raw_uptime_ms = getattr(data.device_health, "uptime_ms", None) if data.device_health else None
+        raw_uptime_sec = getattr(data.device_health, "uptime_sec", None) if data.device_health else None
+        fresh_boot = (
+            (isinstance(raw_uptime_ms, (int, float)) and 0 < raw_uptime_ms < 20000)
+            or (isinstance(raw_uptime_sec, (int, float)) and 0 < raw_uptime_sec < 20)
+        )
+        if fresh_boot or (seq_num <= 2 and last_seq > 3) or (seq_num < 20 and last_seq > 25):
             logger.warning("Hardware reboot detected on device %s! Sequence reset from #%d to #%d", canonical_dev_id, last_seq, seq_num)
             await db.audit_logs.insert_one({
                 "module": "Hardware",
@@ -729,8 +735,9 @@ async def ingest_hardware_telemetry(payload: HardwareTelemetryIn):
                 "acknowledged": False
             }
 
-    # Cache latest verified sequence
-    _device_seq_cache[canonical_dev_id] = seq_num
+    # Cache latest verified sequence (ignore synthetic seq_num=0 sync)
+    effective_seq = seq_num if seq_num > 0 else last_seq
+    _device_seq_cache[canonical_dev_id] = effective_seq
 
     # 4. Deterministic Hardware Safety Interlock Check
     # Ensure no conflicting greens are active simultaneously
@@ -783,7 +790,7 @@ async def ingest_hardware_telemetry(payload: HardwareTelemetryIn):
         "reported_states": reported_dict,
         "device_health": health_dict,
         "last_heartbeat": now_iso,
-        "last_sequence_num": seq_num,
+        "last_sequence_num": effective_seq,
         "updatedAt": datetime.now(timezone.utc)
     }
 
@@ -828,7 +835,7 @@ async def ingest_hardware_telemetry(payload: HardwareTelemetryIn):
         "operating_mode": data.operating_mode,
         "reported_states": reported_dict,
         "device_health": health_dict,
-        "last_sequence_num": seq_num,
+        "last_sequence_num": effective_seq,
         "last_heartbeat": now_iso,
         "safety_fault": is_safety_fault,
         "timestamp": now_iso
