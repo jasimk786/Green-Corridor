@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { MapPin, Activity, Loader2, LocateFixed, CheckCircle2, AlertTriangle, Building2, Bell } from 'lucide-react';
@@ -6,12 +6,13 @@ import { realtimeService } from '@/services/realtimeService';
 import { tripApi } from '@/services/api';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
 import { useToast } from '@/hooks/use-toast';
-import { MapContainer, Marker, Polyline, Popup, TileLayer, useMap, Circle } from 'react-leaflet';
-import L from 'leaflet';
-import 'leaflet/dist/leaflet.css';
 import { useMedicalOfficer } from '@/contexts/MedicalOfficerContext';
 import { Button } from '@/components/ui/button';
-import { MapCompass } from '@/components/MapCompass';
+import {
+  GreenCorridorMap,
+  MapAmbulanceItem,
+  MapHospital,
+} from '@/components/map/GreenCorridorMap';
 
 // --- Types for Live Data ---
 export interface LiveAmbulance {
@@ -30,47 +31,6 @@ export interface LiveAmbulance {
   routeProgress: number;
   routeCoordinates: [number, number][];
 }
-
-// --- Icons ---
-const createMarkerIcon = (color: string, label: string, pulse = false) => new L.DivIcon({
-  className: 'custom-map-icon',
-  html: `
-    <div style="
-      width: 40px; height: 40px; border-radius: 50%;
-      background: ${color}; color: white;
-      display: flex; align-items: center; justify-content: center;
-      border: 3px solid white; box-shadow: 0 4px 10px rgba(0,0,0,0.3);
-      font-weight: bold; font-size: 16px;
-      ${pulse ? 'animation: pulse-ring 2s ease-out infinite;' : ''}
-    ">${label}</div>
-    ${pulse ? `<style>
-      @keyframes pulse-ring {
-        0% { box-shadow: 0 0 0 0 ${color}80; }
-        70% { box-shadow: 0 0 0 15px ${color}00; }
-        100% { box-shadow: 0 0 0 0 ${color}00; }
-      }
-    </style>` : ''}
-  `,
-  iconSize: [40, 40],
-  iconAnchor: [20, 20],
-});
-
-const redIcon = createMarkerIcon('#dc2626', 'A', true);
-const yellowIcon = createMarkerIcon('#eab308', 'A');
-const greenIcon = createMarkerIcon('#22c55e', 'A');
-const hospitalIcon = createMarkerIcon('#3b82f6', 'H');
-
-// --- Helper: Focus Map ---
-const MapController: React.FC<{ focusCoords?: [number, number] | null }> = ({ focusCoords }) => {
-  const map = useMap();
-  useEffect(() => {
-    if (focusCoords) {
-      map.flyTo(focusCoords, 15, { animate: true, duration: 1.5 });
-    }
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [focusCoords?.[0], focusCoords?.[1], map]);
-  return null;
-};
 
 
 // --- Hook: Ambulance data from context ---
@@ -157,6 +117,8 @@ export const LiveMap = () => {
   const { hospitals, user, isDataLoaded } = useMedicalOfficer();
   const { toast } = useToast();
   const [selectedAmbulanceCoords, setSelectedAmbulanceCoords] = useState<[number, number] | null>(null);
+  const [selectedTripId, setSelectedTripId] = useState<string | null>(null);
+  const [recenterNonce, setRecenterNonce] = useState(0);
   const [arrivalAlert, setArrivalAlert] = useState<{
     hospitalName: string;
     ambulanceNumber: string;
@@ -262,11 +224,75 @@ export const LiveMap = () => {
   // Custom hook for active trips
   const liveAmbulances = useLiveAmbulanceData(mapCenter);
 
-  const getIconForStatus = (status: string) => {
-    if (status === 'Critical Emergency') return redIcon;
-    if (status === 'Patient Pickup') return yellowIcon;
-    return greenIcon;
-  };
+  const selectedAmbulance = useMemo(
+    () => liveAmbulances.find((a) => a.tripId === selectedTripId) || liveAmbulances[0] || null,
+    [liveAmbulances, selectedTripId]
+  );
+
+  const [activeRoutePath, setActiveRoutePath] = useState<[number, number][]>([]);
+
+  useEffect(() => {
+    if (!selectedAmbulance) {
+      setActiveRoutePath([]);
+      return;
+    }
+    let cancelled = false;
+    const { latitude, longitude, destLat, destLng, routeCoordinates } = selectedAmbulance;
+    fetch(
+      `https://router.project-osrm.org/route/v1/driving/${longitude},${latitude};${destLng},${destLat}?overview=full&geometries=geojson`
+    )
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (cancelled) return;
+        const coords = data?.routes?.[0]?.geometry?.coordinates;
+        if (Array.isArray(coords) && coords.length >= 2) {
+          setActiveRoutePath(coords.map((pt: [number, number]) => [pt[1], pt[0]]));
+        } else {
+          setActiveRoutePath(routeCoordinates);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setActiveRoutePath(routeCoordinates);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedAmbulance]);
+
+  const mapHospitals = useMemo<MapHospital[]>(
+    () =>
+      hospitals
+        .filter(
+          (hosp) =>
+            hosp.latitude != null &&
+            hosp.longitude != null &&
+            !isNaN(hosp.latitude) &&
+            !isNaN(hosp.longitude)
+        )
+        .map((hosp) => ({
+          id: String(hosp.id || (hosp as any)._id),
+          name: hosp.name,
+          address: hosp.emergencyDetails,
+          latitude: hosp.latitude,
+          longitude: hosp.longitude,
+        })),
+    [hospitals]
+  );
+
+  const mapAmbulances = useMemo<MapAmbulanceItem[]>(
+    () =>
+      liveAmbulances.map((amb) => ({
+        id: amb.id,
+        tripId: amb.tripId,
+        vehicleNumber: amb.vehicleNumber,
+        driverName: amb.driverName,
+        position: [amb.latitude, amb.longitude],
+        isEmergency: amb.status === 'Critical Emergency',
+        speedKmh: amb.speedKmh,
+        destination: amb.destination,
+      })),
+    [liveAmbulances]
+  );
 
   const getRouteColor = (status: string) => {
     if (status === 'Critical Emergency') return '#dc2626';
@@ -321,65 +347,18 @@ export const LiveMap = () => {
         {/* MAP SECTION */}
         <Card className="flex-1 overflow-hidden shadow-soft flex flex-col">
           <div className="flex-1 relative bg-muted z-0 isolate min-h-[400px]">
-            <MapCompass />
-            <MapContainer
-              center={mapCenter}
-              zoom={14}
-              className="h-full w-full absolute inset-0 z-0"
-              zoomControl={false}
-            >
-              <TileLayer
-                attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
-                url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
-              />
-              <MapController focusCoords={selectedAmbulanceCoords || mapCenter} />
-
-
-              {/* Render Hospitals */}
-              {hospitals
-                .filter((hosp) => hosp.latitude != null && hosp.longitude != null && !isNaN(hosp.latitude) && !isNaN(hosp.longitude))
-                .map((hosp) => (
-                <Marker key={`hosp-${hosp.id}`} position={[hosp.latitude, hosp.longitude]} icon={hospitalIcon}>
-                  <Popup>
-                    <strong>{hosp.name}</strong>
-                    <br />
-                    {hosp.emergencyDetails}
-                  </Popup>
-                </Marker>
-              ))}
-
-              {/* Render Ambulances & Routes */}
-              {liveAmbulances.map((amb) => (
-                <React.Fragment key={amb.id}>
-                  <Polyline
-                    positions={amb.routeCoordinates}
-                    color={getRouteColor(amb.status)}
-                    weight={5}
-                    opacity={0.6}
-                    dashArray="10, 10"
-                  />
-                  <Marker position={[amb.latitude, amb.longitude]} icon={getIconForStatus(amb.status)}>
-                    <Popup className="min-w-[260px]">
-                      <div className="space-y-2">
-                        <div className="font-bold text-lg border-b pb-1">
-                          {amb.id} — {amb.vehicleNumber}
-                        </div>
-                        <div className="text-sm space-y-1">
-                          <p><strong>Driver:</strong> {amb.driverName}</p>
-                          <p><strong>Trip ID:</strong> {amb.tripId}</p>
-                          <p><strong>Status:</strong> {amb.status}</p>
-                          <p><strong>Destination:</strong> {amb.destination}</p>
-                          <p><strong>Current Location:</strong> {amb.latitude.toFixed(5)}, {amb.longitude.toFixed(5)}</p>
-                          <p><strong>ETA:</strong> {Math.ceil(amb.etaMin)} mins</p>
-                          <p><strong>Speed:</strong> {Math.round(amb.speedKmh)} km/h</p>
-                          <p><strong>Progress:</strong> {Math.round(amb.routeProgress)}%</p>
-                        </div>
-                      </div>
-                    </Popup>
-                  </Marker>
-                </React.Fragment>
-              ))}
-            </MapContainer>
+            <GreenCorridorMap
+              center={selectedAmbulanceCoords || mapCenter}
+              zoom={13}
+              height="100%"
+              className="h-full"
+              hospitals={mapHospitals}
+              ambulances={mapAmbulances}
+              routeCoordinates={activeRoutePath}
+              routeColor={selectedAmbulance ? getRouteColor(selectedAmbulance.status) : '#22c55e'}
+              showTrafficControls={true}
+              recenterNonce={recenterNonce}
+            />
           </div>
         </Card>
 
@@ -399,8 +378,14 @@ export const LiveMap = () => {
               {liveAmbulances.map((amb) => (
                 <div
                   key={amb.id}
-                  className="p-4 hover:bg-muted/50 cursor-pointer transition-colors"
-                  onClick={() => setSelectedAmbulanceCoords([amb.latitude, amb.longitude])}
+                  className={`p-4 hover:bg-muted/50 cursor-pointer transition-colors ${
+                    selectedAmbulance?.tripId === amb.tripId ? 'bg-muted/60' : ''
+                  }`}
+                  onClick={() => {
+                    setSelectedTripId(amb.tripId);
+                    setSelectedAmbulanceCoords([amb.latitude, amb.longitude]);
+                    setRecenterNonce((n) => n + 1);
+                  }}
                 >
                   <div className="flex justify-between items-start mb-2">
                     <div>

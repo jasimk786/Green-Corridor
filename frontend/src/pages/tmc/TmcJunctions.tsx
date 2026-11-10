@@ -69,6 +69,20 @@ export const TmcJunctions: React.FC = () => {
   const [viewMode, setViewMode] = useState<'boxes' | 'table'>('boxes');
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | 'active' | 'disabled' | 'online' | 'emergency'>('all');
+  const [activationHistory, setActivationHistory] = useState<any[]>([]);
+  const [historyLoading, setHistoryLoading] = useState(false);
+
+  const loadHistory = async () => {
+    setHistoryLoading(true);
+    try {
+      const hist = await junctionApi.getActivationHistory(undefined, 50);
+      setActivationHistory(hist);
+    } catch {
+      setActivationHistory([]);
+    } finally {
+      setHistoryLoading(false);
+    }
+  };
 
   const load = async () => {
     setLoading(true);
@@ -81,6 +95,7 @@ export const TmcJunctions: React.FC = () => {
     } finally {
       setLoading(false);
     }
+    void loadHistory();
   };
 
   useEffect(() => {
@@ -1016,6 +1031,68 @@ export const TmcJunctions: React.FC = () => {
           </form>
         </DialogContent>
       </Dialog>
+
+      {/* Emergency Signal Activation & Restoration History */}
+      <Card className="border-slate-200 dark:border-slate-800 shadow-sm">
+        <CardHeader className="flex flex-row items-center justify-between pb-3 border-b border-slate-100 dark:border-slate-800">
+          <div>
+            <CardTitle className="text-base font-bold flex items-center gap-2">
+              <GitCommit className="h-4 w-4 text-emerald-600" />
+              Emergency Signal Activation & Restoration History
+            </CardTitle>
+            <p className="text-xs text-muted-foreground mt-0.5">
+              Chronological preemption triggers, TMC manual overrides, and normal signal restorations
+            </p>
+          </div>
+          <Button variant="outline" size="sm" onClick={() => void loadHistory()} disabled={historyLoading}>
+            <RefreshCw className={`h-3.5 w-3.5 mr-1.5 ${historyLoading ? 'animate-spin' : ''}`} />
+            Refresh Log
+          </Button>
+        </CardHeader>
+        <CardContent className="pt-4">
+          {activationHistory.length === 0 ? (
+            <p className="text-sm text-muted-foreground py-6 text-center">No signal activations or restorations logged yet.</p>
+          ) : (
+            <div className="overflow-x-auto max-h-80 overflow-y-auto">
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>Time</TableHead>
+                    <TableHead>Junction</TableHead>
+                    <TableHead>Command / State</TableHead>
+                    <TableHead>Approach</TableHead>
+                    <TableHead>Source / Ambulance</TableHead>
+                    <TableHead>ACK</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {activationHistory.map((ev) => (
+                    <TableRow key={ev.id}>
+                      <TableCell className="text-xs whitespace-nowrap">{ev.timestamp ? new Date(ev.timestamp).toLocaleString() : '—'}</TableCell>
+                      <TableCell className="font-mono text-xs font-semibold">{ev.junction_id || '—'}</TableCell>
+                      <TableCell>
+                        <Badge className={String(ev.command || ev.state).includes('EMERGENCY') || String(ev.command || ev.state).includes('PREEMPT') ? 'bg-red-600 text-white' : 'bg-emerald-600 text-white'}>
+                          {ev.command || ev.state}
+                        </Badge>
+                      </TableCell>
+                      <TableCell className="text-xs uppercase font-medium">{ev.approach || 'ALL'}</TableCell>
+                      <TableCell className="text-xs">
+                        <span className="font-medium">{ev.ambulance_id || 'System'}</span>
+                        {ev.reason && <div className="text-[11px] text-muted-foreground truncate max-w-[200px]">{ev.reason}</div>}
+                      </TableCell>
+                      <TableCell>
+                        <Badge variant="outline" className="text-[10px]">
+                          {ev.hardware_ack === true ? 'HW ACK' : ev.hardware_ack === false ? 'QUEUED' : 'RECORDED'}
+                        </Badge>
+                      </TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            </div>
+          )}
+        </CardContent>
+      </Card>
     </div>
   );
 };

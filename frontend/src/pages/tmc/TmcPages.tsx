@@ -1,7 +1,8 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import React, { useEffect, useState } from 'react';
-import { Activity, AlertCircle, AlertTriangle, CheckCircle, CheckCircle2, Edit, Plus, RefreshCw, Signal, Sparkles, Trash2, Zap } from 'lucide-react';
-import { tmcApi, tripApi } from '@/services/api';
+import { Activity, AlertCircle, AlertTriangle, CheckCircle, CheckCircle2, Download, Edit, FileText, MapPin, Plus, RefreshCw, Signal, Sparkles, Trash2, Zap } from 'lucide-react';
+import { tmcApi, tripApi, roadIncidentApi, reportsApi } from '@/services/api';
+import { downloadCsvReport, openPrintablePdfReport, SystemAnalyticsPayload } from '@/utils/reportExport';
 import { realtimeService } from '@/services/realtimeService';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -568,14 +569,28 @@ export const TmcAlerts: React.FC = () => {
   const [lastUpdated, setLastUpdated] = useState<Date | null>(null);
   const [severityFilter, setSeverityFilter] = useState<string>('ALL');
   const [actionInProgress, setActionInProgress] = useState<string | null>(null);
+  const [roadIncidents, setRoadIncidents] = useState<any[]>([]);
+  const [isRoadDialogOpen, setIsRoadDialogOpen] = useState(false);
+  const [isSubmittingRoad, setIsSubmittingRoad] = useState(false);
+  const [roadForm, setRoadForm] = useState({
+    type: 'Road Blockage',
+    severity: 'Severe / Blocking',
+    roadName: '',
+    area: 'Mysuru Corridor',
+    latitude: '12.2958',
+    longitude: '76.6394',
+    description: '',
+  });
 
   const load = async () => {
     setIsLoading(true);
     try {
-      const [sysAlerts, incidents] = await Promise.allSettled([
+      const [sysAlerts, incidents, roadData] = await Promise.allSettled([
         tmcApi.getAlerts(),
         tripApi.getIncidents({ limit: 40 }),
+        roadIncidentApi.list('ACTIVE'),
       ]);
+      setRoadIncidents(roadData.status === 'fulfilled' && Array.isArray(roadData.value) ? roadData.value : []);
 
       const formattedIncidents: AlertItem[] =
         incidents.status === 'fulfilled' && Array.isArray(incidents.value)
@@ -749,12 +764,59 @@ export const TmcAlerts: React.FC = () => {
           {lastUpdated && <p className="text-xs text-muted-foreground mt-0.5">Last synchronized {lastUpdated.toLocaleTimeString()}</p>}
         </div>
         <div className="flex items-center gap-2">
+          <Button size="sm" onClick={() => setIsRoadDialogOpen(true)} className="bg-rose-600 hover:bg-rose-700 text-white">
+            <MapPin className="h-4 w-4 mr-1.5" />
+            Report Blockage / Accident
+          </Button>
           <Button variant="outline" size="sm" onClick={() => void load()} disabled={isLoading}>
             <RefreshCw className={`h-4 w-4 mr-2 ${isLoading ? 'animate-spin' : ''}`} />
             Refresh
           </Button>
         </div>
       </div>
+
+      {/* Active TMC / Driver Reported Road Blockages & Accidents */}
+      {roadIncidents.length > 0 && (
+        <Card className="border-rose-200 dark:border-rose-900 bg-rose-50/30 dark:bg-rose-950/20">
+          <CardHeader className="pb-2">
+            <CardTitle className="text-sm font-bold flex items-center gap-2 text-rose-700 dark:text-rose-400">
+              <AlertTriangle className="h-4 w-4" />
+              Active Road Blockages & Accidents ({roadIncidents.length})
+            </CardTitle>
+          </CardHeader>
+          <CardContent className="space-y-2">
+            {roadIncidents.map((r) => (
+              <div key={r.incidentId || r.id} className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 p-2.5 rounded-lg bg-white dark:bg-slate-900 border border-rose-200/70 dark:border-rose-900/50 text-xs">
+                <div>
+                  <div className="flex items-center gap-2">
+                    <Badge variant="destructive" className="text-[10px]">{r.type}</Badge>
+                    <span className="font-semibold">{r.roadName}</span>
+                    <span className="text-muted-foreground">({r.severity})</span>
+                  </div>
+                  <p className="text-muted-foreground mt-0.5">{r.description}</p>
+                  <p className="font-mono text-[10px] text-slate-500 mt-0.5">{Number(r.latitude).toFixed(5)}, {Number(r.longitude).toFixed(5)}</p>
+                </div>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  className="h-7 text-xs shrink-0"
+                  onClick={async () => {
+                    try {
+                      await roadIncidentApi.resolve(r.incidentId || r.id);
+                      setRoadIncidents((prev) => prev.filter((item) => (item.incidentId || item.id) !== (r.incidentId || r.id)));
+                      toast({ title: 'Blockage Cleared', description: `${r.roadName} marked as cleared.` });
+                    } catch {
+                      toast({ title: 'Error', description: 'Could not clear blockage.', variant: 'destructive' });
+                    }
+                  }}
+                >
+                  Clear Blockage
+                </Button>
+              </div>
+            ))}
+          </CardContent>
+        </Card>
+      )}
 
       {/* Severity Filter Tabs */}
       <div className="flex flex-wrap items-center gap-2 border-b border-slate-200 dark:border-slate-800 pb-3">
@@ -891,6 +953,129 @@ export const TmcAlerts: React.FC = () => {
           })}
         </div>
       )}
+
+      {/* Report Road Blockage / Accident Dialog */}
+      <Dialog open={isRoadDialogOpen} onOpenChange={setIsRoadDialogOpen}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <AlertTriangle className="h-5 w-5 text-rose-600" />
+              Report Road Blockage or Accident
+            </DialogTitle>
+            <DialogDescription>
+              Broadcast an active road obstruction so emergency routes and map overlays reflect the hazard immediately.
+            </DialogDescription>
+          </DialogHeader>
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              const lat = parseFloat(roadForm.latitude);
+              const lng = parseFloat(roadForm.longitude);
+              if (isNaN(lat) || isNaN(lng) || !roadForm.description.trim()) return;
+              setIsSubmittingRoad(true);
+              try {
+                const res = await roadIncidentApi.report({
+                  type: roadForm.type,
+                  severity: roadForm.severity,
+                  roadName: roadForm.roadName || 'Reported Roadway',
+                  area: roadForm.area,
+                  latitude: lat,
+                  longitude: lng,
+                  description: roadForm.description.trim(),
+                });
+                if (res?.incident) {
+                  setRoadIncidents((prev) => [res.incident, ...prev]);
+                }
+                toast({ title: 'Road Blockage Reported', description: 'Live map & ambulance dispatch updated.' });
+                setIsRoadDialogOpen(false);
+                setRoadForm((f) => ({ ...f, roadName: '', description: '' }));
+              } catch (err: any) {
+                toast({ title: 'Report Failed', description: err?.response?.data?.detail || 'Could not report blockage.', variant: 'destructive' });
+              } finally {
+                setIsSubmittingRoad(false);
+              }
+            }}
+            className="space-y-3 py-1"
+          >
+            <div className="grid grid-cols-2 gap-3">
+              <div className="space-y-1">
+                <Label className="text-xs">Incident Type</Label>
+                <select
+                  className="flex h-9 w-full rounded-md border bg-background px-2.5 text-xs"
+                  value={roadForm.type}
+                  onChange={(e) => setRoadForm({ ...roadForm, type: e.target.value })}
+                >
+                  <option value="Road Blockage">Road Blockage</option>
+                  <option value="Accident">Accident</option>
+                  <option value="Road Construction">Road Construction</option>
+                  <option value="Flooding">Flooding</option>
+                  <option value="Lane Closed">Lane Closed</option>
+                </select>
+              </div>
+              <div className="space-y-1">
+                <Label className="text-xs">Severity</Label>
+                <select
+                  className="flex h-9 w-full rounded-md border bg-background px-2.5 text-xs"
+                  value={roadForm.severity}
+                  onChange={(e) => setRoadForm({ ...roadForm, severity: e.target.value })}
+                >
+                  <option value="Severe / Blocking">Severe / Blocking</option>
+                  <option value="Major">Major</option>
+                  <option value="Moderate">Moderate</option>
+                  <option value="Minor">Minor</option>
+                </select>
+              </div>
+            </div>
+            <div className="space-y-1">
+              <Label className="text-xs">Road / Intersection Name</Label>
+              <Input
+                value={roadForm.roadName}
+                onChange={(e) => setRoadForm({ ...roadForm, roadName: e.target.value })}
+                placeholder="e.g. Sayyaji Rao Road near Mission Hospital"
+              />
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div className="space-y-1">
+                <Label className="text-xs">Latitude *</Label>
+                <Input
+                  type="number"
+                  step="any"
+                  value={roadForm.latitude}
+                  onChange={(e) => setRoadForm({ ...roadForm, latitude: e.target.value })}
+                  required
+                />
+              </div>
+              <div className="space-y-1">
+                <Label className="text-xs">Longitude *</Label>
+                <Input
+                  type="number"
+                  step="any"
+                  value={roadForm.longitude}
+                  onChange={(e) => setRoadForm({ ...roadForm, longitude: e.target.value })}
+                  required
+                />
+              </div>
+            </div>
+            <div className="space-y-1">
+              <Label className="text-xs">Description *</Label>
+              <Input
+                value={roadForm.description}
+                onChange={(e) => setRoadForm({ ...roadForm, description: e.target.value })}
+                placeholder="Describe lane closure or accident details..."
+                required
+              />
+            </div>
+            <DialogFooter className="pt-2">
+              <Button type="button" variant="outline" onClick={() => setIsRoadDialogOpen(false)} disabled={isSubmittingRoad}>
+                Cancel
+              </Button>
+              <Button type="submit" disabled={isSubmittingRoad} className="bg-rose-600 hover:bg-rose-700 text-white">
+                {isSubmittingRoad ? 'Reporting...' : 'Publish Blockage Alert'}
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 };
@@ -899,15 +1084,21 @@ export const TmcAlerts: React.FC = () => {
 export const TmcReports: React.FC = () => {
   const [stats, setStats] = useState<{ activeEmergencies?: number; ambulances?: number; signals?: number; alerts?: number }>({});
   const [reports, setReports] = useState<any[]>([]);
+  const [analytics, setAnalytics] = useState<SystemAnalyticsPayload | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState('');
   const [lastUpdated, setLastUpdated] = useState<Date | null>(null);
 
   const load = async () => {
       setIsLoading(true);
-      const [statsResult, reportsResult] = await Promise.allSettled([tmcApi.getStats(), tmcApi.getReports()]);
+      const [statsResult, reportsResult, analyticsResult] = await Promise.allSettled([
+        tmcApi.getStats(),
+        tmcApi.getReports(),
+        reportsApi.getAnalytics(),
+      ]);
       setStats(statsResult.status === 'fulfilled' && statsResult.value ? statsResult.value : {});
       setReports(reportsResult.status === 'fulfilled' && Array.isArray(reportsResult.value) ? reportsResult.value : []);
+      setAnalytics(analyticsResult.status === 'fulfilled' ? analyticsResult.value : null);
       setError(statsResult.status === 'rejected' && reportsResult.status === 'rejected' ? 'Unable to load reports.' : '');
       setLastUpdated(new Date());
       setIsLoading(false);
@@ -918,23 +1109,84 @@ export const TmcReports: React.FC = () => {
   const emergencyReports = reports.filter((item) => Boolean(item.emergency_active ?? item.emergencyActive));
   const completedReports = reports.filter((item) => String(item.status || '').toUpperCase() === 'COMPLETED');
 
+  const exportCsv = () => {
+    downloadCsvReport(
+      'green-corridor-tmc-report',
+      ['Trip ID', 'Ambulance', 'Driver', 'Hospital', 'Distance (km)', 'ETA (min)', 'Status', 'Started'],
+      reports.map((item) => [
+        item.tripId || item.id || '',
+        item.driver?.ambulanceNumber || item.ambulanceNumber || '',
+        item.driver?.name || item.driverName || '',
+        item.hospitalName || item.destination?.name || '',
+        item.route?.distanceKm ?? item.routeDistanceKm ?? '',
+        item.route?.etaMin ?? item.routeEtaMin ?? '',
+        item.status || '',
+        item.startedAt || '',
+      ])
+    );
+  };
+
+  const exportPdf = () => {
+    openPrintablePdfReport('Green Corridor — TMC Emergency Operations Report', analytics, reports);
+  };
+
   return (
     <div className="space-y-6">
-      <div className="flex items-center justify-between gap-4"><div><h1 className="text-2xl font-bold">Reports</h1><p className="text-muted-foreground">System-wide statistics and trip summaries</p>{lastUpdated && <p className="text-xs text-muted-foreground">Last updated {lastUpdated.toLocaleTimeString()}</p>}</div><Button variant="outline" size="sm" onClick={() => void load()} disabled={isLoading}><RefreshCw className={`mr-2 h-4 w-4 ${isLoading ? 'animate-spin' : ''}`} />Refresh</Button></div>
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div>
+          <h1 className="text-2xl font-bold">Analytics & Reports</h1>
+          <p className="text-muted-foreground">Emergency journey statistics, junction activations & exportable reports</p>
+          {lastUpdated && <p className="text-xs text-muted-foreground">Last updated {lastUpdated.toLocaleTimeString()}</p>}
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <Button variant="outline" size="sm" onClick={() => void load()} disabled={isLoading}><RefreshCw className={`mr-2 h-4 w-4 ${isLoading ? 'animate-spin' : ''}`} />Refresh</Button>
+          <Button variant="outline" size="sm" onClick={exportCsv} disabled={reports.length === 0}><Download className="mr-2 h-4 w-4" />Export CSV</Button>
+          <Button size="sm" onClick={exportPdf} className="bg-emerald-600 hover:bg-emerald-700 text-white"><FileText className="mr-2 h-4 w-4" />Export PDF</Button>
+        </div>
+      </div>
       {error && <p role="alert" className="rounded-md bg-destructive/10 p-3 text-sm text-destructive">{error}</p>}
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         {[
           { label: 'Active Emergencies', value: stats.activeEmergencies ?? (isLoading ? '…' : 0) },
           { label: 'Ambulances', value: stats.ambulances ?? (isLoading ? '…' : 0) },
           { label: 'Traffic Signals', value: stats.signals ?? (isLoading ? '…' : 0) },
-          { label: 'Total Alerts', value: stats.alerts ?? (isLoading ? '…' : 0) },
+          { label: 'Avg Travel Time', value: analytics?.summary?.avgTravelTimeMin !== null && analytics?.summary?.avgTravelTimeMin !== undefined ? `${analytics.summary.avgTravelTimeMin} min` : '—' },
         ].map(({ label, value }) => (
           <Card key={label}><CardContent className="p-6"><p className="text-3xl font-bold">{value}</p><p className="text-sm text-muted-foreground mt-1">{label}</p></CardContent></Card>
         ))}
       </div>
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        {[['Total Trips', reports.length], ['Emergency Trips', emergencyReports.length], ['Completed Trips', completedReports.length], ['Active Trips', reports.filter((item) => String(item.status || '').toUpperCase() === 'ACTIVE').length]].map(([label, value]) => <Card key={label as string}><CardContent className="p-6"><p className="text-3xl font-bold">{isLoading ? '…' : value}</p><p className="mt-1 text-sm text-muted-foreground">{label as string}</p></CardContent></Card>)}
+        {[
+          ['Total Trips', analytics?.summary?.totalTrips ?? reports.length],
+          ['Emergency Trips', analytics?.summary?.emergencyTrips ?? emergencyReports.length],
+          ['Completed Trips', analytics?.summary?.completedTrips ?? completedReports.length],
+          [`Est. Time Saved (${analytics?.summary?.verifiedTimeSavedSampleCount ?? 0} verified)`, analytics?.summary?.totalEstimatedTimeSavedMin !== null && analytics?.summary?.totalEstimatedTimeSavedMin !== undefined ? `${analytics.summary.totalEstimatedTimeSavedMin} min` : '—'],
+        ].map(([label, value]) => <Card key={label as string}><CardContent className="p-6"><p className="text-3xl font-bold">{isLoading ? '…' : value}</p><p className="mt-1 text-sm text-muted-foreground">{label as string}</p></CardContent></Card>)}
       </div>
+      {analytics && analytics.junctionStats.length > 0 && (
+        <Card>
+          <CardHeader><CardTitle>Junction-Wise Signal Activations</CardTitle></CardHeader>
+          <CardContent>
+            <div className="overflow-x-auto">
+              <Table>
+                <TableHeader><TableRow><TableHead>Junction ID</TableHead><TableHead>Name</TableHead><TableHead>Status</TableHead><TableHead>Activations</TableHead><TableHead>Restorations</TableHead><TableHead>Incidents</TableHead></TableRow></TableHeader>
+                <TableBody>
+                  {analytics.junctionStats.map((j) => (
+                    <TableRow key={j.junction_id}>
+                      <TableCell className="font-mono text-xs">{j.junction_id}</TableCell>
+                      <TableCell className="font-medium text-xs">{j.name}</TableCell>
+                      <TableCell><Badge variant="outline" className="text-[10px]">{j.status}</Badge></TableCell>
+                      <TableCell className="font-mono text-xs">{j.activations}</TableCell>
+                      <TableCell className="font-mono text-xs">{j.restorations}</TableCell>
+                      <TableCell className="font-mono text-xs">{j.incidents}</TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            </div>
+          </CardContent>
+        </Card>
+      )}
       <Card><CardHeader><CardTitle>Recent trip reports</CardTitle></CardHeader><CardContent>{reports.length === 0 && !isLoading ? <p className="py-8 text-center text-sm text-muted-foreground">No trip reports available.</p> : <div className="overflow-x-auto"><Table><TableHeader><TableRow><TableHead>Trip</TableHead><TableHead>Ambulance / Driver</TableHead><TableHead>Hospital</TableHead><TableHead>Status</TableHead><TableHead>Distance / ETA</TableHead><TableHead>Started</TableHead></TableRow></TableHeader><TableBody>{reports.slice(0, 100).map((item, index) => <TableRow key={String(item.id || item._id || item.tripId || index)}><TableCell className="font-mono text-xs">{item.tripId || item.id || '—'}</TableCell><TableCell>{item.driver?.ambulanceNumber || item.ambulanceNumber || '—'}<div className="text-xs text-muted-foreground">{item.driver?.name || item.driverName || '—'}</div></TableCell><TableCell>{item.hospitalName || item.destination?.name || '—'}</TableCell><TableCell><Badge className={item.emergency_active || item.emergencyActive ? 'bg-red-500' : ''}>{item.status || '—'}</Badge></TableCell><TableCell>{item.route?.distanceKm ?? item.routeDistanceKm ? `${Number(item.route?.distanceKm ?? item.routeDistanceKm).toFixed(2)} km` : '—'}{item.route?.etaMin ?? item.routeEtaMin ? ` · ${Math.round(Number(item.route?.etaMin ?? item.routeEtaMin))} min` : ''}</TableCell><TableCell className="text-xs text-muted-foreground">{item.startedAt ? new Date(item.startedAt).toLocaleString() : '—'}</TableCell></TableRow>)}</TableBody></Table></div>}</CardContent></Card>
     </div>
   );

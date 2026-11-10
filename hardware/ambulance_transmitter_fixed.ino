@@ -77,8 +77,8 @@ HardwareSerial GPS_Serial(2); // UART2 for GPS
 WebServer server(80);  // HTTP server for receiving commands from backend/frontend
 
 // ============ Position & State ============
-float ambulance_lat = 40.7128;    // fallback NYC
-float ambulance_lon = -74.0060;
+float ambulance_lat = 0.0;        // 0.0 until GPS fix acquired
+float ambulance_lon = 0.0;
 float ambulance_speed = 0.0;
 int ambulance_heading = 0;
 bool gps_fix = false;
@@ -273,7 +273,7 @@ void sendLocationToWebsite() {
   
   if (gps_fix) {
     snprintf(jsonBuffer, sizeof(jsonBuffer),
-      "{\"id\":\"%llu\",\"emergency\":%s,\"lat\":%.6f,\"lon\":%.6f,\"speed\":%.1f,\"heading\":%d}",
+      "{\"id\":\"%llu\",\"emergency\":%s,\"gps_fix\":true,\"lat\":%.6f,\"lon\":%.6f,\"speed\":%.1f,\"heading\":%d}",
       deviceId,
       emergency_mode ? "true" : "false",
       ambulance_lat,
@@ -283,7 +283,7 @@ void sendLocationToWebsite() {
     );
   } else {
     snprintf(jsonBuffer, sizeof(jsonBuffer),
-      "{\"id\":\"%llu\",\"emergency\":%s,\"x\":%.1f,\"y\":%.1f,\"speed\":0,\"heading\":0}",
+      "{\"id\":\"%llu\",\"emergency\":%s,\"gps_fix\":false,\"x\":%.1f,\"y\":%.1f,\"speed\":0,\"heading\":0}",
       deviceId,
       emergency_mode ? "true" : "false",
       simulated_x,

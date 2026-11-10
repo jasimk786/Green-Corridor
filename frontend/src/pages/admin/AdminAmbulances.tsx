@@ -36,10 +36,10 @@ const AdminAmbulances: React.FC = () => {
   const load = async () => {
     setIsLoading(true);
     try {
-      const [data, hospitalData, liveData] = await Promise.all([
-        adminApi.getLiveAmbulances(),
-        adminExtApi.getHospitals(),
+      const [registeredData, hospitalData, liveData] = await Promise.all([
         adminExtApi.getAmbulances(),
+        adminExtApi.getHospitals(),
+        adminApi.getLiveAmbulances(),
       ]);
       const normalize = (item: any, index: number): Ambulance => ({
         ...item,
@@ -56,9 +56,35 @@ const AdminAmbulances: React.FC = () => {
             }
           : undefined,
       });
-      setAmbulances(Array.isArray(data) ? data.map(normalize) : []);
+      const liveNormalized = Array.isArray(liveData) ? liveData.map(normalize) : [];
+      const registeredNormalized = Array.isArray(registeredData) ? registeredData.map(normalize) : [];
+      // Merge live telemetry into registered ambulances so GPS & emergency status are always up to date
+      const merged = registeredNormalized.map((amb) => {
+        const liveMatch = liveNormalized.find(
+          (l) =>
+            (amb.ambulanceNumber && l.ambulanceNumber === amb.ambulanceNumber) ||
+            l.id === amb.id
+        );
+        if (!liveMatch) return amb;
+        return {
+          ...amb,
+          status: (liveMatch as any).emergency_active ? 'Emergency' : 'On Trip',
+          location: liveMatch.location,
+          lastUpdate: liveMatch.lastUpdate,
+        };
+      });
+      // Append any active live trips not in registered list
+      liveNormalized.forEach((l) => {
+        const exists = merged.some(
+          (m) => (l.ambulanceNumber && m.ambulanceNumber === l.ambulanceNumber) || m.id === l.id
+        );
+        if (!exists) {
+          merged.push({ ...l, status: (l as any).emergency_active ? 'Emergency' : 'On Trip' });
+        }
+      });
+      setAmbulances(merged);
       setHospitals(Array.isArray(hospitalData) ? hospitalData : []);
-      setLiveAmbulances(Array.isArray(liveData) ? liveData.map(normalize) : []);
+      setLiveAmbulances(liveNormalized);
     } finally {
       setIsLoading(false);
     }

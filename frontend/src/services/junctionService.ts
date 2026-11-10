@@ -176,4 +176,22 @@ export const junctionApi = {
     const response = await api.post('/junctions/telemetry', payload);
     return response.data;
   },
+  getActivationHistory: async (junctionId?: string, limit = 100): Promise<Array<{
+    id: string;
+    source: string;
+    junction_id: string;
+    state: string;
+    command: string;
+    approach?: string;
+    trip_id?: string | null;
+    ambulance_id?: string | null;
+    hardware_ack?: boolean | null;
+    reason?: string | null;
+    timestamp: string;
+  }>> => {
+    const response = await api.get('/junctions/history/activations', {
+      params: { ...(junctionId ? { junction_id: junctionId } : {}), limit },
+    });
+    return Array.isArray(response.data?.history) ? response.data.history : [];
+  },
 };

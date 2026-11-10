@@ -10,10 +10,11 @@ Provides endpoints for:
 
 from datetime import datetime
 from typing import Any, Dict, List, Optional
-from fastapi import APIRouter, HTTPException, Query, status
+from fastapi import APIRouter, HTTPException, Query, Request, status
 from pydantic import BaseModel, Field
 
 from app.database.mongodb import db
+from app.operations_routes import _require
 from app.services.system_health_service import (
     SystemHealthService,
     IncidentSeverity,
@@ -87,8 +88,9 @@ async def list_incidents(
 
 
 @router.post("/incidents/{incident_id}/acknowledge")
-async def acknowledge_incident(incident_id: str, acknowledged_by: str = "TMC Operator"):
+async def acknowledge_incident(incident_id: str, request: Request, acknowledged_by: str = "TMC Operator"):
     """Acknowledges an open incident."""
+    _require(request, {"admin", "tmc-operator", "tmc-supervisor", "tmc"})
     inc = await db.incidents.find_one({"incident_id": incident_id})
     if not inc:
         raise HTTPException(status_code=404, detail="Incident not found")
@@ -102,8 +104,9 @@ async def acknowledge_incident(incident_id: str, acknowledged_by: str = "TMC Ope
 
 
 @router.post("/incidents/{incident_id}/resolve")
-async def resolve_incident(incident_id: str, payload: ResolveIncidentIn):
+async def resolve_incident(incident_id: str, payload: ResolveIncidentIn, request: Request):
     """Resolves an incident with mandatory resolution notes."""
+    _require(request, {"admin", "tmc-operator", "tmc-supervisor", "tmc"})
     result = await SystemHealthService.resolve_incident(
         incident_id=incident_id,
         resolved_by=payload.resolved_by,

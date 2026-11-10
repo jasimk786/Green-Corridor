@@ -5,84 +5,13 @@ import { Card, CardContent } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Ambulance, AlertCircle, Bell, Loader2, MapPin, RefreshCw } from 'lucide-react';
-import { MapContainer, Marker, Polyline, Popup, TileLayer, useMap } from 'react-leaflet';
-import L from 'leaflet';
-import 'leaflet/dist/leaflet.css';
-import { MapCompass } from '@/components/MapCompass';
+import {
+  GreenCorridorMap,
+  MapAmbulanceItem,
+  MapHospital,
+} from '@/components/map/GreenCorridorMap';
 
-const DEFAULT_CENTER: [number, number] = [28.6139, 77.2090];
-
-const ambulanceMarkerIcon = new L.DivIcon({
-  className: 'admin-ambulance-icon',
-  html: `
-    <div style="
-      width: 42px;
-      height: 42px;
-      border-radius: 50%;
-      background: #2563eb;
-      color: white;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      border: 3px solid white;
-      box-shadow: 0 4px 14px rgba(37, 99, 235, 0.45);
-      font-size: 18px;
-      font-weight: 700;
-    ">A</div>
-  `,
-  iconSize: [42, 42],
-  iconAnchor: [21, 21],
-});
-
-const emergencyAmbulanceMarkerIcon = new L.DivIcon({
-  className: 'admin-ambulance-emergency-icon',
-  html: `
-    <div style="
-      width: 42px;
-      height: 42px;
-      border-radius: 50%;
-      background: #dc2626;
-      color: white;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      border: 3px solid white;
-      box-shadow: 0 4px 14px rgba(220, 38, 38, 0.5);
-      font-size: 18px;
-      font-weight: 700;
-    ">!</div>
-  `,
-  iconSize: [42, 42],
-  iconAnchor: [21, 21],
-});
-
-interface FitAmbulanceBoundsProps {
-  points: [number, number][];
-}
-
-const FitAmbulanceBounds: React.FC<FitAmbulanceBoundsProps> = ({ points }) => {
-  const map = useMap();
-
-  useEffect(() => {
-    if (points.length === 0) {
-      map.setView(DEFAULT_CENTER, 11, { animate: true });
-      return;
-    }
-
-    if (points.length === 1) {
-      map.setView(points[0], 14, { animate: true });
-      return;
-    }
-
-    map.fitBounds(L.latLngBounds(points), {
-      padding: [45, 45],
-      maxZoom: 15,
-      animate: true,
-    });
-  }, [map, points]);
-
-  return null;
-};
+const DEFAULT_CENTER: [number, number] = [12.2958, 76.6394];
 
 interface AmbulanceLocation {
   id: string;
@@ -243,23 +172,64 @@ const LiveTracking: React.FC = () => {
   const [isLoading, setIsLoading] = useState(true);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [routePaths, setRoutePaths] = useState<Record<string, [number, number][]>>({});
+  const [selectedTripId, setSelectedTripId] = useState<string | null>(null);
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
   const previousTripsRef = useRef<Map<string, { routeNote?: string; isGpsStale?: boolean; routeSwitchCount?: number }>>(new Map());
 
-  const mapBoundsPoints = useMemo<[number, number][]>(
+  const selectedAmbulance = useMemo(
+    () => ambulances.find((a) => a.tripId === selectedTripId) || ambulances[0] || null,
+    [ambulances, selectedTripId]
+  );
+
+  const mapAmbulances = useMemo<MapAmbulanceItem[]>(
     () =>
-      ambulances.flatMap((item) => {
-        const points: [number, number][] = [[item.latitude, item.longitude]];
-        if (
-          item.destinationLatitude !== undefined &&
-          item.destinationLongitude !== undefined
-        ) {
-          points.push([item.destinationLatitude, item.destinationLongitude]);
-        }
-        return points;
-      }),
+      ambulances.map((amb) => ({
+        id: amb.id,
+        tripId: amb.tripId,
+        vehicleNumber: amb.ambulanceNumber,
+        driverName: amb.driverName,
+        position: [amb.latitude, amb.longitude],
+        isEmergency: amb.isEmergency,
+        destination: amb.destination,
+      })),
     [ambulances]
   );
+
+  const mapHospitals = useMemo<MapHospital[]>(() => {
+    const seen = new Map<string, MapHospital>();
+    ambulances.forEach((amb) => {
+      if (
+        amb.destinationLatitude !== undefined &&
+        amb.destinationLongitude !== undefined &&
+        Number.isFinite(amb.destinationLatitude) &&
+        Number.isFinite(amb.destinationLongitude)
+      ) {
+        const key = `${amb.destination || 'hosp'}-${amb.destinationLatitude.toFixed(4)}-${amb.destinationLongitude.toFixed(4)}`;
+        if (!seen.has(key)) {
+          seen.set(key, {
+            id: key,
+            name: amb.destination || 'Destination Hospital',
+            address: amb.hospitalAddress,
+            latitude: amb.destinationLatitude,
+            longitude: amb.destinationLongitude,
+          });
+        }
+      }
+    });
+    return Array.from(seen.values());
+  }, [ambulances]);
+
+  const mapCenter = useMemo<[number, number]>(() => {
+    if (selectedAmbulance) {
+      return [selectedAmbulance.latitude, selectedAmbulance.longitude];
+    }
+    return DEFAULT_CENTER;
+  }, [selectedAmbulance]);
+
+  const activeRouteCoordinates = useMemo<[number, number][]>(() => {
+    if (!selectedAmbulance) return [];
+    return routePaths[selectedAmbulance.tripId] || [];
+  }, [selectedAmbulance, routePaths]);
 
   const formatLastUpdate = (timestamp?: number) => {
     if (!timestamp || !Number.isFinite(timestamp)) {
@@ -530,112 +500,16 @@ const LiveTracking: React.FC = () => {
 
         {/* Live Map */}
         <Card className="shadow-soft overflow-hidden relative z-0 isolate">
-          <MapCompass />
-          <MapContainer
-            className="admin-live-tracking-map"
-            center={DEFAULT_CENTER}
-            zoom={11}
-            scrollWheelZoom
-          >
-            <TileLayer
-              attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
-              url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
-            />
-
-            <FitAmbulanceBounds points={mapBoundsPoints} />
-
-            {ambulances.map((amb) => {
-              const path = routePaths[amb.tripId];
-              if (!path || path.length < 2) {
-                return null;
-              }
-
-              return (
-                <Polyline
-                  key={`route-${amb.tripId}`}
-                  positions={path}
-                  color={amb.isEmergency ? '#dc2626' : '#2563eb'}
-                  weight={4}
-                  opacity={0.8}
-                />
-              );
-            })}
-
-            {ambulances.map((amb) => (
-              <Marker
-                key={amb.id}
-                position={[amb.latitude, amb.longitude]}
-                icon={amb.isEmergency ? emergencyAmbulanceMarkerIcon : ambulanceMarkerIcon}
-              >
-                <Popup>
-                  <div className="min-w-[220px] text-sm">
-                    <p className="font-semibold">{amb.ambulanceNumber}</p>
-                    <p className="text-muted-foreground">Driver: {amb.driverName}</p>
-                    <p className="text-muted-foreground">Trip: {amb.tripId}</p>
-                    <p className="text-muted-foreground">
-                      Last update: {formatLastUpdate(amb.lastUpdate)}
-                    </p>
-                    {amb.destination && (
-                      <p className="text-muted-foreground">Destination: {amb.destination}</p>
-                    )}
-                    {amb.hospitalAddress && (
-                      <p className="text-muted-foreground">Hospital address: {amb.hospitalAddress}</p>
-                    )}
-                    <p className="text-muted-foreground">
-                      Route: {amb.routeDistanceKm !== undefined ? `${amb.routeDistanceKm.toFixed(2)} km` : 'Updating...'}
-                      {amb.routeEtaMin !== undefined ? ` | ETA ${Math.round(amb.routeEtaMin)} min` : ''}
-                    </p>
-                    {(amb.plannedEtaMin !== undefined || amb.currentEtaMin !== undefined) && (
-                      <p className={`font-medium ${getEtaDriftClass(amb.etaDriftStatus)}`}>
-                        Planned ETA: {amb.plannedEtaMin !== undefined ? `${Math.round(amb.plannedEtaMin)} min` : '--'} | Current ETA: {amb.currentEtaMin !== undefined ? `${Math.round(amb.currentEtaMin)} min` : '--'}
-                      </p>
-                    )}
-                    {amb.predictedEtaMin !== undefined && (
-                      <p className="font-medium text-primary">
-                        Predicted ETA: {Math.round(amb.predictedEtaMin)} min
-                        {amb.predictionConfidence !== undefined ? ` (${Math.round(amb.predictionConfidence * 100)}% confidence)` : ''}
-                      </p>
-                    )}
-                    <p className={getEtaDriftClass(amb.etaDriftStatus)}>{getEtaDriftLabel(amb)}</p>
-                    {amb.routeNote && (
-                      <p className="text-muted-foreground">Route note: {amb.routeNote}</p>
-                    )}
-                    {(amb.routeSwitchCount || 0) > 0 && (
-                      <p className="text-muted-foreground">
-                        Reroutes: {amb.routeSwitchCount}
-                        {amb.routeLastSwitchReason ? ` | Reason: ${amb.routeLastSwitchReason}` : ''}
-                        {amb.routeLastSwitchFrom || amb.routeLastSwitchTo ? ` | ${amb.routeLastSwitchFrom || 'current'} -> ${amb.routeLastSwitchTo || 'next'}` : ''}
-                      </p>
-                    )}
-                    {amb.routeLastSwitchedAt && (
-                      <p className="text-muted-foreground">Last reroute at: {new Date(amb.routeLastSwitchedAt).toLocaleTimeString()}</p>
-                    )}
-                    {amb.signalDensityPerKm !== undefined && (
-                      <p className="text-muted-foreground">Signal density: {amb.signalDensityPerKm.toFixed(2)} / km</p>
-                    )}
-                    <p className="text-muted-foreground">
-                      Health: Battery {amb.health?.batteryLevel !== undefined ? `${Math.round(amb.health.batteryLevel)}%` : '--'} | Signal {(amb.health?.signalType || 'unknown').toUpperCase()} | GPS age {amb.health?.gpsAgeSec !== undefined ? `${amb.health.gpsAgeSec}s` : '--'}
-                    </p>
-                    {amb.isEmergency && (
-                      <p className="text-destructive font-medium">
-                        Emergency trigger: {amb.emergencyLastReason || 'Priority requested'}
-                        {amb.emergencyLastDeviceId ? ` | Device ${amb.emergencyLastDeviceId}` : ''}
-                        {amb.emergencyLastAlertAt ? ` | ${new Date(amb.emergencyLastAlertAt).toLocaleTimeString()}` : ''}
-                      </p>
-                    )}
-                    {(amb.destinationLatitude !== undefined && amb.destinationLongitude !== undefined) && (
-                      <p className="text-muted-foreground">
-                        Destination point: {amb.destinationLatitude.toFixed(5)}, {amb.destinationLongitude.toFixed(5)}
-                      </p>
-                    )}
-                    <p className="text-muted-foreground mt-1">
-                      {amb.latitude.toFixed(5)}, {amb.longitude.toFixed(5)}
-                    </p>
-                  </div>
-                </Popup>
-              </Marker>
-            ))}
-          </MapContainer>
+          <GreenCorridorMap
+            center={mapCenter}
+            zoom={12}
+            height={500}
+            ambulances={mapAmbulances}
+            hospitals={mapHospitals}
+            routeCoordinates={activeRouteCoordinates}
+            routeColor={selectedAmbulance?.isEmergency ? '#dc2626' : '#2563eb'}
+            showTrafficControls={true}
+          />
         </Card>
 
         {/* Active Ambulances List */}
@@ -652,9 +526,13 @@ const LiveTracking: React.FC = () => {
         ) : (
           <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
             {ambulances.map((ambulance) => (
-              <Card key={ambulance.id} className={`shadow-soft transition-shadow hover:shadow-medium ${
-                ambulance.isEmergency ? 'border-destructive/50' : ''
-              }`}>
+              <Card
+                key={ambulance.id}
+                onClick={() => setSelectedTripId(ambulance.tripId)}
+                className={`shadow-soft transition-shadow hover:shadow-medium cursor-pointer ${
+                  ambulance.isEmergency ? 'border-destructive/50' : ''
+                } ${selectedAmbulance?.tripId === ambulance.tripId ? 'ring-2 ring-primary' : ''}`}
+              >
                 <CardContent className="p-4">
                   <div className="flex items-start justify-between">
                     <div className="flex items-center gap-3">

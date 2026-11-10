@@ -229,23 +229,47 @@ async def admin_hospitals(request: Request):
 @router.get("/api/admin/ambulances")
 async def admin_ambulances(request: Request):
     _require(request, {"admin"})
-    drivers = await db.users.find({"role": "driver"}).sort("createdAt", -1).limit(500).to_list(length=500)
-    drivers = await db.drivers.find({"status": {"$in": ["ACTIVE", "APPROVED"]}}).sort("createdAt", -1).limit(500).to_list(length=500)
+    drivers = await db.drivers.find({"status": {"$in": ["ACTIVE", "APPROVED", "Active"]}}).sort("createdAt", -1).limit(500).to_list(length=500)
     result = []
+    seen_vehicles = set()
     for driver in drivers:
         hospital_id = driver.get("hospitalId")
         hospital = await db.hospitals.find_one({"id": hospital_id}) if hospital_id else None
         if hospital is None and hospital_id:
             hospital = await db.hospitals.find_one({"_id": hospital_id})
+        amb_num = driver.get("ambulanceNumber")
+        amb_doc = await db.ambulances.find_one({"vehicleNumber": amb_num}) if amb_num else None
+        if amb_num:
+            seen_vehicles.add(str(amb_num).upper())
         result.append({
             "id": str(driver.get("id") or driver.get("_id")),
-            "ambulanceNumber": driver.get("ambulanceNumber"),
-            "vehicleNumber": driver.get("ambulanceNumber"),
-            "vehicleType": driver.get("vehicleType") or "Ambulance",
-            "status": driver.get("status"),
+            "ambulanceNumber": amb_num,
+            "vehicleNumber": amb_num,
+            "vehicleType": (amb_doc or {}).get("vehicleType") or driver.get("vehicleType") or "Ambulance",
+            "status": (amb_doc or {}).get("status") or "Available",
+            "driverAccountStatus": driver.get("status"),
             "assignedDriverId": str(driver.get("id") or driver.get("_id")),
             "driverName": driver.get("name"),
             "driverEmail": driver.get("email"),
+            "hospitalId": hospital_id,
+            "hospitalName": hospital.get("name") if hospital else None,
+        })
+
+    # Include standalone registered ambulances in db.ambulances not matched above
+    extra_ambulances = await db.ambulances.find().sort("createdAt", -1).limit(200).to_list(length=200)
+    for amb in extra_ambulances:
+        vnum = amb.get("vehicleNumber")
+        if vnum and str(vnum).upper() in seen_vehicles:
+            continue
+        hospital_id = amb.get("hospitalId")
+        hospital = await db.hospitals.find_one({"id": hospital_id}) if hospital_id else None
+        result.append({
+            "id": str(amb.get("id") or amb.get("_id")),
+            "ambulanceNumber": vnum,
+            "vehicleNumber": vnum,
+            "vehicleType": amb.get("vehicleType") or "Ambulance",
+            "status": amb.get("status") or "Available",
+            "assignedDriverId": amb.get("assignedDriverId"),
             "hospitalId": hospital_id,
             "hospitalName": hospital.get("name") if hospital else None,
         })
@@ -264,3 +288,148 @@ async def admin_software_error_reports(request: Request):
     _require(request, {"admin"})
     docs = await db.audit_logs.find({"module": "Software Error"}).sort("timestamp", -1).limit(500).to_list(length=500)
     return [doc_to_dict(doc) for doc in docs]
+
+
+def _parse_dt(val):
+    if isinstance(val, datetime):
+        return val.replace(tzinfo=None) if val.tzinfo else val
+    if isinstance(val, str):
+        try:
+            return datetime.fromisoformat(val.replace("Z", "+00:00")).replace(tzinfo=None)
+        except Exception:
+            return None
+    return None
+
+
+@router.get("/api/reports/analytics")
+async def get_system_analytics(request: Request):
+    """
+    Comprehensive verified analytics for Admin & TMC Reports:
+    - Total/Completed/Active/Cancelled/Emergency trips
+    - Average ambulance travel duration
+    - Verified estimated time saved (strictly calculated only when BOTH baseline route.etaMin and actual duration exist)
+    - Junction-wise activation & restoration counts
+    - Ambulance usage breakdown
+    - Communication & hardware failure counts
+    """
+    _require(request, {"admin", "tmc-operator", "tmc-supervisor", "tmc"})
+
+    trips = await db.trips.find().sort("startedAt", -1).limit(1000).to_list(length=1000)
+    junctions = await db.junctions.find().to_list(length=300)
+    signal_events = await db.signal_events.find().sort("timestamp", -1).limit(1000).to_list(length=1000)
+    incidents = await db.incidents.find().sort("timestamp", -1).limit(500).to_list(length=500)
+
+    total_trips = len(trips)
+    completed = [t for t in trips if str(t.get("status", "")).upper() == "COMPLETED"]
+    active = [t for t in trips if str(t.get("status", "")).upper() == "ACTIVE"]
+    cancelled = [t for t in trips if str(t.get("status", "")).upper() == "CANCELLED"]
+    emergency_trips = [t for t in trips if t.get("emergencyActive") or str(t.get("emergencyReason", "")).strip()]
+
+    durations_min = []
+    time_saved_samples = []
+    amb_map = {}
+
+    for t in trips:
+        amb_num = str(t.get("ambulanceNumber") or "UNASSIGNED").strip()
+        if amb_num not in amb_map:
+            amb_map[amb_num] = {
+                "ambulanceNumber": amb_num,
+                "totalTrips": 0,
+                "completedTrips": 0,
+                "emergencyTrips": 0,
+                "totalDistanceKm": 0.0,
+            }
+        amb_map[amb_num]["totalTrips"] += 1
+        if t.get("emergencyActive") or t.get("emergencyReason"):
+            amb_map[amb_num]["emergencyTrips"] += 1
+
+        dist_km = t.get("totalDistanceKm") or t.get("distanceTravelledKm") or (t.get("route") or {}).get("distanceKm") or 0
+        try:
+            amb_map[amb_num]["totalDistanceKm"] += float(dist_km or 0)
+        except (TypeError, ValueError):
+            pass
+
+        if str(t.get("status", "")).upper() == "COMPLETED":
+            amb_map[amb_num]["completedTrips"] += 1
+            s_dt = _parse_dt(t.get("startedAt"))
+            e_dt = _parse_dt(t.get("completedAt"))
+            actual_min = None
+            if s_dt and e_dt and e_dt >= s_dt:
+                actual_min = (e_dt - s_dt).total_seconds() / 60.0
+            elif isinstance(t.get("totalDurationMin"), (int, float)) and t["totalDurationMin"] > 0:
+                actual_min = float(t["totalDurationMin"])
+
+            if actual_min is not None and 0.2 <= actual_min <= 600:
+                durations_min.append(actual_min)
+                baseline_eta = (t.get("route") or {}).get("etaMin")
+                if isinstance(baseline_eta, (int, float)) and baseline_eta > 0:
+                    saved = max(0.0, float(baseline_eta) - actual_min)
+                    time_saved_samples.append(saved)
+
+    for entry in amb_map.values():
+        entry["totalDistanceKm"] = round(entry["totalDistanceKm"], 2)
+
+    # Junction-wise activation & restoration stats
+    junc_stats_map = {}
+    for j in junctions:
+        jid = str(j.get("junction_id") or j.get("_id"))
+        junc_stats_map[jid] = {
+            "junction_id": jid,
+            "name": j.get("name") or jid,
+            "status": j.get("status") or "OFFLINE",
+            "activations": 0,
+            "restorations": 0,
+            "incidents": 0,
+        }
+
+    for ev in signal_events:
+        jid = str(ev.get("junctionId") or "")
+        if not jid:
+            continue
+        if jid not in junc_stats_map:
+            junc_stats_map[jid] = {"junction_id": jid, "name": jid, "status": "UNKNOWN", "activations": 0, "restorations": 0, "incidents": 0}
+        st = str(ev.get("state") or ev.get("command") or "").upper()
+        if st in {"EMERGENCY_ACTIVE", "AMBULANCE_CROSSING", "PREEMPT_EMERGENCY"}:
+            junc_stats_map[jid]["activations"] += 1
+        elif st in {"NORMAL", "RESTORING", "RESTORE_NORMAL"}:
+            junc_stats_map[jid]["restorations"] += 1
+
+    comm_failure_counts: dict[str, int] = {}
+    for inc in incidents:
+        itype = str(inc.get("type") or "OTHER")
+        comm_failure_counts[itype] = comm_failure_counts.get(itype, 0) + 1
+        jid = inc.get("junction_id")
+        if jid and str(jid) in junc_stats_map:
+            junc_stats_map[str(jid)]["incidents"] += 1
+
+    return {
+        "summary": {
+            "totalTrips": total_trips,
+            "completedTrips": len(completed),
+            "activeTrips": len(active),
+            "cancelledTrips": len(cancelled),
+            "emergencyTrips": len(emergency_trips),
+            "avgTravelTimeMin": round(sum(durations_min) / len(durations_min), 1) if durations_min else None,
+            "totalEstimatedTimeSavedMin": round(sum(time_saved_samples), 1) if time_saved_samples else None,
+            "avgTimeSavedPerTripMin": round(sum(time_saved_samples) / len(time_saved_samples), 1) if time_saved_samples else None,
+            "verifiedTimeSavedSampleCount": len(time_saved_samples),
+        },
+        "junctionStats": list(junc_stats_map.values()),
+        "ambulanceUsage": sorted(amb_map.values(), key=lambda x: x["totalTrips"], reverse=True),
+        "communicationFailures": {
+            "total": len(incidents),
+            "byType": comm_failure_counts,
+            "recent": [
+                {
+                    "incidentId": i.get("incident_id"),
+                    "type": i.get("type"),
+                    "severity": i.get("severity"),
+                    "source": i.get("source"),
+                    "status": i.get("status"),
+                    "timestamp": i.get("timestamp"),
+                    "description": i.get("description"),
+                }
+                for i in incidents[:20]
+            ],
+        },
+    }
