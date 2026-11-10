@@ -32,9 +32,15 @@ class RealtimeService {
     }
 
     const token = localStorage.getItem('token') || '';
-    const baseUrl = import.meta.env.VITE_API_BASE_URL || import.meta.env.VITE_API_URL || 'http://localhost:8000/api';
-    const cleanBase = baseUrl.replace(/\/+$/, '');
-    const url = new URL(`${cleanBase}/realtime/stream`);
+    let configuredBase = (import.meta.env.VITE_API_BASE_URL || import.meta.env.VITE_API_URL || '').trim();
+    if (configuredBase && !configuredBase.endsWith('/api') && !configuredBase.endsWith('/api/')) {
+      configuredBase = `${configuredBase.replace(/\/+$/, '')}/api`;
+    }
+    const cleanBase = (configuredBase || '/api').replace(/\/+$/, '');
+    const streamUrlStr = cleanBase.startsWith('http')
+      ? `${cleanBase}/realtime/stream`
+      : `${window.location.origin}${cleanBase.startsWith('/') ? '' : '/'}${cleanBase}/realtime/stream`;
+    const url = new URL(streamUrlStr);
     if (token) url.searchParams.set('token', token);
     if (this.tripId) url.searchParams.set('tripId', this.tripId);
 
@@ -116,6 +122,10 @@ class RealtimeService {
       this.isConnecting = false;
       console.warn('[RealtimeService] Failed to initialize EventSource:', err);
     }
+  }
+
+  public isConnected(): boolean {
+    return this.eventSource?.readyState === EventSource.OPEN;
   }
 
   public disconnect() {

@@ -113,13 +113,14 @@ async def realtime_stream(request: Request, tripId: Optional[str] = Query(None))
     """SSE endpoint for real-time live ambulance tracking and corridor events."""
     user_id = getattr(request.state, "user_id", None)
     import secrets
-    client_id = f"client-{user_id or secrets.token_hex(4)}-{int(datetime.utcnow().timestamp())}"
+    client_id = f"client-{user_id or 'anon'}-{secrets.token_hex(6)}"
     return StreamingResponse(
         sse_event_stream(request, client_id),
         media_type="text/event-stream",
         headers={
-            "Cache-Control": "no-cache",
+            "Cache-Control": "no-cache, no-transform",
             "Connection": "keep-alive",
+            "Content-Encoding": "identity",
             "X-Accel-Buffering": "no",
         }
     )

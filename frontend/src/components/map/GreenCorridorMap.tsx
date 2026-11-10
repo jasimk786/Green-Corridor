@@ -1253,6 +1253,33 @@ export const GreenCorridorMap: React.FC<GreenCorridorMapProps> = ({
     };
   }, []);
 
+  // 11b. Adaptive background junction telemetry sync when SSE is unavailable/buffered
+  useEffect(() => {
+    let cancelled = false;
+    let timerId: number;
+    const syncJunctions = async () => {
+      try {
+        const list = await junctionApi.list();
+        if (!cancelled && Array.isArray(list) && list.length > 0) {
+          setLiveJunctions(list);
+          setSelectedJunction((curr) =>
+            curr ? list.find((j) => j.junction_id === curr.junction_id) || curr : curr
+          );
+        }
+      } catch {
+        // Ignore transient network errors during background sync
+      }
+      if (!cancelled) {
+        timerId = window.setTimeout(() => void syncJunctions(), realtimeService.isConnected() ? 6000 : 1500);
+      }
+    };
+    timerId = window.setTimeout(() => void syncJunctions(), realtimeService.isConnected() ? 6000 : 1500);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timerId);
+    };
+  }, []);
+
   // 12. Update Real-Time Physical Traffic Junction Markers on MapLibre
   useEffect(() => {
     const map = mapRef.current;
@@ -1370,19 +1397,23 @@ export const GreenCorridorMap: React.FC<GreenCorridorMapProps> = ({
       el.style.border = border;
       el.style.boxShadow = shadow;
 
-      // 4-pip mini light status indicator inside the marker
+      // 4-pip mini light status indicator inside the marker (supports Red, Yellow, Green + Blue outline)
       const nG = rep.north?.green ? '#10b981' : rep.north?.yellow ? '#fbbf24' : '#ef4444';
       const eG = rep.east?.green ? '#10b981' : rep.east?.yellow ? '#fbbf24' : '#ef4444';
       const sG = rep.south?.green ? '#10b981' : rep.south?.yellow ? '#fbbf24' : '#ef4444';
       const wG = rep.west?.green ? '#10b981' : rep.west?.yellow ? '#fbbf24' : '#ef4444';
+      const nB = rep.north?.blue ? 'box-shadow:0 0 0 1.5px #3b82f6;' : '';
+      const eB = rep.east?.blue ? 'box-shadow:0 0 0 1.5px #3b82f6;' : '';
+      const sB = rep.south?.blue ? 'box-shadow:0 0 0 1.5px #3b82f6;' : '';
+      const wB = rep.west?.blue ? 'box-shadow:0 0 0 1.5px #3b82f6;' : '';
 
       el.innerHTML = `
         ${badgeHtml}
         <div style="display:grid;grid-template-columns:1fr 1fr;gap:2.5px;width:18px;height:18px;">
-          <div style="background:${nG};border-radius:50%;" title="North Approach"></div>
-          <div style="background:${eG};border-radius:50%;" title="East Approach"></div>
-          <div style="background:${wG};border-radius:50%;" title="West Approach"></div>
-          <div style="background:${sG};border-radius:50%;" title="South Approach"></div>
+          <div style="background:${nG};${nB}border-radius:50%;" title="North Approach"></div>
+          <div style="background:${eG};${eB}border-radius:50%;" title="East Approach"></div>
+          <div style="background:${wG};${wB}border-radius:50%;" title="West Approach"></div>
+          <div style="background:${sG};${sB}border-radius:50%;" title="South Approach"></div>
         </div>
       `;
     });

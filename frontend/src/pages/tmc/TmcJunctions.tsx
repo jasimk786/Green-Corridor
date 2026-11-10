@@ -146,6 +146,31 @@ export const TmcJunctions: React.FC = () => {
     };
   }, []);
 
+  // Live fallback sync: fast 1.5s poll when SSE is disconnected/buffered, 6s background reconciliation otherwise
+  useEffect(() => {
+    let cancelled = false;
+    let timerId: number;
+    const syncSilent = async () => {
+      try {
+        const data = await junctionApi.list();
+        if (!cancelled && Array.isArray(data)) {
+          setJunctions(data);
+        }
+      } catch {
+        // Keep existing state on transient error
+      }
+      if (!cancelled) {
+        const delayMs = realtimeService.isConnected() ? 6000 : 1500;
+        timerId = window.setTimeout(() => void syncSilent(), delayMs);
+      }
+    };
+    timerId = window.setTimeout(() => void syncSilent(), realtimeService.isConnected() ? 6000 : 1500);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timerId);
+    };
+  }, []);
+
   const openCreate = () => {
     const nextNum = String(junctions.length + 1).padStart(3, '0');
     setEditing({
