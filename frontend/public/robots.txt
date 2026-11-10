@@ -1,14 +1,12 @@
-User-agent: Googlebot
-Allow: /
-
-User-agent: Bingbot
-Allow: /
-
-User-agent: Twitterbot
-Allow: /
-
-User-agent: facebookexternalhit
-Allow: /
-
 User-agent: *
 Allow: /
+Disallow: /admin
+Disallow: /tmc
+Disallow: /driver
+Disallow: /medical-officer
+Disallow: /problem-statements
+Disallow: /login
+Disallow: /signup
+Disallow: /api/
+
+Sitemap: https://green-corridor-henna.vercel.app/sitemap.xml

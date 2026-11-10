@@ -44,6 +44,11 @@ async def lifespan(app: FastAPI):
         await db.drivers.create_index("driverId", unique=True, sparse=True)
 
         await db.trips.create_index([("status", 1), ("startedAt", -1)])
+        await db.signal_events.create_index([("junctionId", 1), ("timestamp", -1)])
+        await db.incidents.create_index([("status", 1), ("timestamp", -1)])
+        await db.road_incidents.create_index([("status", 1), ("createdAt", -1)])
+        await db.hardware_commands.create_index([("status", 1), ("dispatched_at", -1)])
+        await db.audit_logs.create_index([("timestamp", -1)])
         from app.services.multi_ambulance_coordination_service import MultiAmbulanceCoordinationService
         await MultiAmbulanceCoordinationService.initialize_indexes()
         await db.trip_locations.create_index([("tripId", 1), ("timestamp", -1)])
@@ -125,6 +130,47 @@ if extra_origins:
 
 origins = list(dict.fromkeys(origins))
 
+import time
+from starlette.responses import JSONResponse
+
+MAX_REQUEST_BODY_BYTES = int(os.getenv("MAX_REQUEST_BODY_BYTES", str(2 * 1024 * 1024)))
+
+
+@app.middleware("http")
+async def security_headers_and_observability_middleware(request: Request, call_next):
+    content_length = request.headers.get("content-length")
+    if content_length:
+        try:
+            if int(content_length) > MAX_REQUEST_BODY_BYTES:
+                return JSONResponse(
+                    status_code=413,
+                    content={"detail": "Request payload exceeds maximum allowed size"},
+                )
+        except ValueError:
+            pass
+
+    start_time = time.perf_counter()
+    response = await call_next(request)
+    duration_ms = round((time.perf_counter() - start_time) * 1000.0, 2)
+
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("X-Frame-Options", "DENY")
+    response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+    response.headers.setdefault("Permissions-Policy", "geolocation=(self), camera=(), microphone=()")
+    response.headers.setdefault("X-Process-Time-Ms", str(duration_ms))
+
+    # Structured non-sensitive access log for high-latency or error responses
+    if response.status_code >= 500 or duration_ms > 2000.0:
+        logger.warning(
+            "http_request method=%s path=%s status=%s duration_ms=%s",
+            request.method,
+            request.url.path,
+            response.status_code,
+            duration_ms,
+        )
+    return response
+
+
 app.add_middleware(JWTAuthMiddleware)
 
 # CORS must be added AFTER JWTAuthMiddleware so it becomes the outermost layer in FastAPI
@@ -173,7 +219,17 @@ async def root():
 
 @app.get("/health", tags=["Health"])
 async def health_check():
-    return {"status": "healthy", "database": "connected", "service": "Green Corridor"}
+    db_status = "connected"
+    try:
+        if hasattr(db, "command"):
+            await db.command("ping")
+    except Exception as e:
+        logger.error("Health check MongoDB ping failed: %s", e)
+        return JSONResponse(
+            status_code=503,
+            content={"status": "degraded", "database": "unreachable", "service": "Green Corridor"},
+        )
+    return {"status": "healthy", "database": db_status, "service": "Green Corridor"}
 
 
 @app.get("/api/admin/devices", tags=["Admin"])
