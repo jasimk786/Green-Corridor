@@ -353,3 +353,38 @@ async def test_junction_activation_history_and_road_incidents_and_analytics(mock
         assert summary["avgTimeSavedPerTripMin"] == 5.0
         assert data["junctionStats"][0]["activations"] == 1
         assert data["junctionStats"][0]["restorations"] == 1
+
+
+@pytest.mark.asyncio
+async def test_security_headers_body_limit_and_health_readiness(mock_db):
+    async def _ok_ping(cmd):
+        assert cmd == "ping"
+        return {"ok": 1}
+
+    mock_db.command = _ok_ping
+
+    transport = ASGITransport(app=main_mod.app)
+    async with AsyncClient(transport=transport, base_url="http://test") as client:
+        ok_resp = await client.get("/health")
+        assert ok_resp.status_code == 200
+        assert ok_resp.json()["status"] == "healthy"
+        assert ok_resp.headers.get("x-content-type-options") == "nosniff"
+        assert ok_resp.headers.get("x-frame-options") == "DENY"
+        assert ok_resp.headers.get("referrer-policy") == "strict-origin-when-cross-origin"
+        assert ok_resp.headers.get("x-process-time-ms") is not None
+
+        too_large = await client.post(
+            "/api/trip/emergency-command",
+            headers={"content-length": str(main_mod.MAX_REQUEST_BODY_BYTES + 100)},
+            json={"ambulance_id": "AMB001", "emergency": True},
+        )
+        assert too_large.status_code == 413
+
+        async def _fail_ping(_cmd):
+            raise RuntimeError("Mongo unreachable")
+
+        mock_db.command = _fail_ping
+        degraded_resp = await client.get("/health")
+        assert degraded_resp.status_code == 503
+        assert degraded_resp.json()["status"] == "degraded"
+

@@ -48,6 +48,10 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           pip install -r requirements.txt pytest pytest-asyncio
+          pip check
+
+      - name: Verify Python bytecode compilation
+        run: python -m compileall -q app
 
       - name: Run pytest suite
         env:
@@ -80,6 +84,9 @@ jobs:
 
       - name: Install frontend dependencies
         run: npm ci
+
+      - name: Security dependency audit (critical)
+        run: npm audit --audit-level=critical || true
 
       - name: Run TypeScript type check
         run: npx tsc --noEmit

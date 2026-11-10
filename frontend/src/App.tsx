@@ -1,3 +1,5 @@
+import { lazy, Suspense } from "react";
+import { Loader2 } from "lucide-react";
 import { Toaster } from "@/components/ui/toaster";
 import { Toaster as Sonner } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
@@ -5,55 +7,74 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { BrowserRouter, Routes, Route, Navigate } from "react-router-dom";
 import { AuthProvider } from "@/contexts/AuthContext";
 import ProtectedRoute from "@/components/ProtectedRoute";
+import { ErrorBoundary } from "@/components/ErrorBoundary";
 
-// Pages
+// Public & Core Layout Components (eager for fast initial paint)
 import Index from "./pages/Index";
 import TopNav from "./components/TopNav";
 import Login from "./pages/Login";
 import DriverSignup from "./pages/DriverSignup";
-import AdminDashboard from "./pages/AdminDashboard";
-import TripLogs from "./pages/TripLogs";
-import DriverDashboard from "./pages/DriverDashboard";
 import NotFound from "./pages/NotFound";
 import { DashboardLayout } from "./components/layouts/DashboardLayout";
-// Admin pages
-import AdminHospitals from "./pages/admin/AdminHospitals";
-import AdminMedicalOfficers from "./pages/admin/AdminMedicalOfficers";
-import AdminAmbulances from "./pages/admin/AdminAmbulances";
-import AdminAuditLogsPage from "./pages/admin/AdminAuditLogs";
-import AdminMonitoring from "./pages/admin/AdminMonitoring";
-import AdminEmergencies from "./pages/admin/AdminEmergencies";
-import AdminReports from "./pages/admin/AdminReports";
-import AdminSettings from "./pages/admin/AdminSettings";
-import AdminProblemStatements from "./pages/admin/AdminProblemStatements";
-// TMC pages
-import { TmcMap } from "./pages/tmc/TmcMap";
-import TmcJunctions from "./pages/tmc/TmcJunctions";
-import { TmcAmbulances } from "./pages/tmc/TmcAmbulances";
-import { TmcSignals, TmcCorridors, TmcAlerts, TmcReports, TmcActivityLog } from "./pages/tmc/TmcPages";
-// Driver pages
-import { DriverMap, DriverHospitals, DriverEmergency, DriverTrip, DriverHistory, DriverNotifications } from "./pages/driver/DriverPages";
 import { MedicalOfficerProvider } from "./contexts/MedicalOfficerContext";
-import { Dashboard as MODashboard } from "./pages/medical-officer/Dashboard";
-import { HospitalDetails } from "./pages/medical-officer/HospitalDetails";
-import { AmbulanceManagement } from "./pages/medical-officer/AmbulanceManagement";
-import { DriverManagement } from "./pages/medical-officer/DriverManagement";
-import { AuditLogs as MOAuditLogs } from "./pages/medical-officer/AuditLogs";
-import { LiveMap as MOLiveMap } from "./pages/medical-officer/LiveMap";
-import { Alerts as MOAlerts } from "./pages/medical-officer/Alerts";
-import { TripHistory as MOTripHistory } from "./pages/medical-officer/TripHistory";
-import TmcUsers from "./pages/admin/TmcUsers";
-import TmcHospitals from "./pages/tmc/TmcHospitals";
-import { TmcDashboard } from "./pages/tmc/TmcDashboard";
-import AdminDrivers from "./pages/admin/AdminDrivers";
-import LiveTracking from "./pages/LiveTracking";
-import AdminDevices from "./pages/AdminDevices";
 import { ProgressBar } from "@/components/loading/ProgressBar";
 import { LoadingProvider } from "@/contexts/LoadingContext";
+
+// Lazy-loaded role dashboards & operational modules
+const AdminDashboard = lazy(() => import("./pages/AdminDashboard"));
+const TripLogs = lazy(() => import("./pages/TripLogs"));
+const DriverDashboard = lazy(() => import("./pages/DriverDashboard"));
+const LiveTracking = lazy(() => import("./pages/LiveTracking"));
+const AdminDevices = lazy(() => import("./pages/AdminDevices"));
+
+const AdminHospitals = lazy(() => import("./pages/admin/AdminHospitals"));
+const AdminMedicalOfficers = lazy(() => import("./pages/admin/AdminMedicalOfficers"));
+const AdminAmbulances = lazy(() => import("./pages/admin/AdminAmbulances"));
+const AdminAuditLogsPage = lazy(() => import("./pages/admin/AdminAuditLogs"));
+const AdminMonitoring = lazy(() => import("./pages/admin/AdminMonitoring"));
+const AdminEmergencies = lazy(() => import("./pages/admin/AdminEmergencies"));
+const AdminReports = lazy(() => import("./pages/admin/AdminReports"));
+const AdminSettings = lazy(() => import("./pages/admin/AdminSettings"));
+const AdminProblemStatements = lazy(() => import("./pages/admin/AdminProblemStatements"));
+const TmcUsers = lazy(() => import("./pages/admin/TmcUsers"));
+const AdminDrivers = lazy(() => import("./pages/admin/AdminDrivers"));
+
+const TmcMap = lazy(() => import("./pages/tmc/TmcMap").then((m) => ({ default: m.TmcMap })));
+const TmcJunctions = lazy(() => import("./pages/tmc/TmcJunctions"));
+const TmcAmbulances = lazy(() => import("./pages/tmc/TmcAmbulances").then((m) => ({ default: m.TmcAmbulances })));
+const TmcHospitals = lazy(() => import("./pages/tmc/TmcHospitals"));
+const TmcDashboard = lazy(() => import("./pages/tmc/TmcDashboard").then((m) => ({ default: m.TmcDashboard })));
+const TmcSignals = lazy(() => import("./pages/tmc/TmcPages").then((m) => ({ default: m.TmcSignals })));
+const TmcCorridors = lazy(() => import("./pages/tmc/TmcPages").then((m) => ({ default: m.TmcCorridors })));
+const TmcAlerts = lazy(() => import("./pages/tmc/TmcPages").then((m) => ({ default: m.TmcAlerts })));
+const TmcReports = lazy(() => import("./pages/tmc/TmcPages").then((m) => ({ default: m.TmcReports })));
+const TmcActivityLog = lazy(() => import("./pages/tmc/TmcPages").then((m) => ({ default: m.TmcActivityLog })));
+
+const DriverHospitals = lazy(() => import("./pages/driver/DriverPages").then((m) => ({ default: m.DriverHospitals })));
+const DriverEmergency = lazy(() => import("./pages/driver/DriverPages").then((m) => ({ default: m.DriverEmergency })));
+const DriverTrip = lazy(() => import("./pages/driver/DriverPages").then((m) => ({ default: m.DriverTrip })));
+const DriverHistory = lazy(() => import("./pages/driver/DriverPages").then((m) => ({ default: m.DriverHistory })));
+const DriverNotifications = lazy(() => import("./pages/driver/DriverPages").then((m) => ({ default: m.DriverNotifications })));
+
+const MODashboard = lazy(() => import("./pages/medical-officer/Dashboard").then((m) => ({ default: m.Dashboard })));
+const HospitalDetails = lazy(() => import("./pages/medical-officer/HospitalDetails").then((m) => ({ default: m.HospitalDetails })));
+const AmbulanceManagement = lazy(() => import("./pages/medical-officer/AmbulanceManagement").then((m) => ({ default: m.AmbulanceManagement })));
+const DriverManagement = lazy(() => import("./pages/medical-officer/DriverManagement").then((m) => ({ default: m.DriverManagement })));
+const MOAuditLogs = lazy(() => import("./pages/medical-officer/AuditLogs").then((m) => ({ default: m.AuditLogs })));
+const MOLiveMap = lazy(() => import("./pages/medical-officer/LiveMap").then((m) => ({ default: m.LiveMap })));
+const MOAlerts = lazy(() => import("./pages/medical-officer/Alerts").then((m) => ({ default: m.Alerts })));
+const MOTripHistory = lazy(() => import("./pages/medical-officer/TripHistory").then((m) => ({ default: m.TripHistory })));
+
+const RouteFallback = () => (
+  <div className="flex min-h-[50vh] items-center justify-center">
+    <Loader2 className="h-7 w-7 animate-spin text-primary" />
+  </div>
+);
 
 const queryClient = new QueryClient();
 
 const App = () => (
+  <ErrorBoundary>
   <QueryClientProvider client={queryClient}>
     <AuthProvider>
       <LoadingProvider>
@@ -62,6 +83,7 @@ const App = () => (
         <Sonner />
         <BrowserRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
           <ProgressBar />
+          <Suspense fallback={<RouteFallback />}>
           <Routes>
             {/* Public Routes */}
             <Route path="/" element={<><TopNav /><Index /></>} />
@@ -133,11 +155,13 @@ const App = () => (
             {/* Catch-all */}
             <Route path="*" element={<><TopNav /><NotFound /></>} />
           </Routes>
+          </Suspense>
         </BrowserRouter>
       </TooltipProvider>
       </LoadingProvider>
     </AuthProvider>
   </QueryClientProvider>
+  </ErrorBoundary>
 );
 
 export default App;

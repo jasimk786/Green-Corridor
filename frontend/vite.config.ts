@@ -41,7 +41,7 @@ export default defineConfig(({ mode }) => ({
             if (id.includes('three')) {
               return 'vendor-three';
             }
-            if (id.includes('leaflet') || id.includes('react-leaflet')) {
+            if (id.includes('maplibre-gl')) {
               return 'vendor-maps';
             }
             if (id.includes('recharts')) {
