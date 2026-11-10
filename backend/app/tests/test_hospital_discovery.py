@@ -14,6 +14,54 @@ from app.services.hospital_discovery_service import (
 )
 
 
+def _sample_overpass_elements():
+    elements = [
+        {
+            "type": "node",
+            "id": 800001,
+            "lat": 12.2982,
+            "lon": 76.6385,
+            "tags": {"name": "Apollo BGS Super Speciality Hospital", "amenity": "hospital", "addr:city": "Mysuru"},
+        },
+        {
+            "type": "node",
+            "id": 800002,
+            "lat": 12.3052,
+            "lon": 76.6552,
+            "tags": {"name": "Government K.R. Hospital", "amenity": "hospital", "operator:type": "government", "addr:city": "Mysuru"},
+        },
+        {
+            "type": "way",
+            "id": 800003,
+            "center": {"lat": 12.3150, "lon": 76.6480},
+            "tags": {"name": "Government Cheluvamba Hospital", "amenity": "hospital", "operator:type": "government", "addr:city": "Mysuru"},
+        },
+    ]
+    for i in range(4, 33):
+        elements.append({
+            "type": "node",
+            "id": 800000 + i,
+            "lat": round(12.255 + (i // 6) * 0.015, 6),
+            "lon": round(76.595 + (i % 6) * 0.015, 6),
+            "tags": {
+                "name": f"Mysuru Medical Centre {i}",
+                "amenity": "hospital",
+                "addr:street": f"Ring Road Sector {i}",
+                "addr:city": "Mysuru",
+            },
+        })
+    return elements
+
+
+@pytest.fixture(autouse=True)
+def mock_overpass_discovery(monkeypatch):
+    """Avoid flaky external Overpass HTTP 502 rate-limits in CI runners."""
+    async def _mock_query(*args, **kwargs):
+        return _sample_overpass_elements()
+
+    monkeypatch.setattr(HospitalDiscoveryService, "query_overpass_elements", _mock_query)
+
+
 def test_haversine_distance():
     """Verify geodesic Haversine distance calculation."""
     # Distance between NIE Mysore (12.2857, 76.6430) and Apollo BGS (12.2982, 76.6385) ~1.46 km
