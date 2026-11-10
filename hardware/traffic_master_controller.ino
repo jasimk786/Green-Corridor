@@ -76,7 +76,15 @@ int direction = 0;              // 0=NORTH, 1=EAST, 2=SOUTH, 3=WEST
 int state = 0;                  // 0=GREEN, 1=YELLOW, 2=RED
 unsigned long timer = 0;
 unsigned long lastHeartbeat = 0;
+unsigned long lastOledUpdate = 0;
+unsigned long lastSlaveSync = 0;
+unsigned long lastEmergencySignalAt = 0;
+int lastSentDir = -1;
+int lastSentState = -1;
+bool lastSentEm = false;
 uint32_t sequenceNum = 0;
+
+const unsigned long EMERGENCY_FAILSAFE_TIMEOUT_MS = 30000;
 
 bool emergency = false;
 int emergencyDir = -1;
@@ -87,9 +95,10 @@ bool loraAvailable = false;
 void broadcastTelemetry(const char* triggerReason);
 void setLight(int d, bool r, bool y, bool g, bool b);
 void allRed();
+void returnToNormal();
 void buzzerOn();
 void buzzerOff();
-void sendSlave(int dir, int trafficState, bool em);
+void sendSlave(int dir, int trafficState, bool em, bool force = false);
 
 // =====================================================
 // HELPER FUNCTIONS
@@ -137,12 +146,20 @@ void buzzerOff() {
   digitalWrite(BUZZER, LOW);
 }
 
-void sendSlave(int dir, int trafficState, bool em) {
+void sendSlave(int dir, int trafficState, bool em, bool force) {
+  unsigned long now = millis();
+  if (!force && dir == lastSentDir && trafficState == lastSentState && em == lastSentEm && (now - lastSlaveSync < 500)) {
+    return;
+  }
   slave.print(dir);
   slave.print(",");
   slave.print(trafficState);
   slave.print(",");
   slave.println(em ? 1 : 0);
+  lastSentDir = dir;
+  lastSentState = trafficState;
+  lastSentEm = em;
+  lastSlaveSync = now;
 }
 
 // =====================================================
@@ -185,7 +202,7 @@ void broadcastTelemetry(const char* triggerReason) {
   }
 
   // 3. Serialize JSON for WebSocket Ingestion to FastAPI Backend & MapLibre
-  StaticJsonDocument<512> doc;
+  StaticJsonDocument<1024> doc;
   doc["type"]               = "TELEMETRY";
   doc["junction_id"]        = JUNCTION_ID;
   doc["hardware_device_id"] = DEVICE_ID;
@@ -244,6 +261,18 @@ void broadcastTelemetry(const char* triggerReason) {
   lastHeartbeat = millis();
 }
 
+void applyNormalLights(bool forceSlave) {
+  allRed();
+  if (state == 0) {
+    if (direction == 0)      setLight(0, false, false, true, false); // NORTH GREEN
+    else if (direction == 1) setLight(1, false, false, true, false); // EAST GREEN
+  } else if (state == 1) {
+    if (direction == 0)      setLight(0, false, true, false, false); // NORTH YELLOW
+    else if (direction == 1) setLight(1, false, true, false, false); // EAST YELLOW
+  }
+  sendSlave(direction, state, false, forceSlave);
+}
+
 // =====================================================
 // NORMAL TRAFFIC SEQUENCE (DETERMINISTIC 4-WAY ROTATION)
 // =====================================================
@@ -251,45 +280,33 @@ void normalSequence() {
   unsigned long now = millis();
 
   switch (state) {
-    case 0: // GREEN
-      allRed();
-      if (direction == 0)      setLight(0, false, false, true, false); // NORTH GREEN
-      else if (direction == 1) setLight(1, false, false, true, false); // EAST GREEN
-
-      sendSlave(direction, 0, false);
-
+    case 0: // GREEN (5s)
+      applyNormalLights(false);
       if (now - timer >= 5000) {
         state = 1;
         timer = now;
-        // Broadcast YELLOW transition
+        applyNormalLights(true);
         broadcastTelemetry("STATE_CHANGE_YELLOW");
       }
       break;
 
-    case 1: // YELLOW (SAFE TRANSITION)
-      allRed();
-      if (direction == 0)      setLight(0, false, true, false, false); // NORTH YELLOW
-      else if (direction == 1) setLight(1, false, true, false, false); // EAST YELLOW
-
-      sendSlave(direction, 1, false);
-
+    case 1: // YELLOW (2s SAFE TRANSITION)
+      applyNormalLights(false);
       if (now - timer >= 2000) {
         state = 2;
         timer = now;
-        // Broadcast ALL-RED clearance
+        applyNormalLights(true);
         broadcastTelemetry("STATE_CHANGE_RED_CLEARANCE");
       }
       break;
 
-    case 2: // ALL-RED CLEARANCE
-      allRed();
-      sendSlave(direction, 2, false);
-
+    case 2: // ALL-RED CLEARANCE (1s)
+      applyNormalLights(false);
       if (now - timer >= 1000) {
         direction = (direction + 1) % 4;
         state = 0;
         timer = now;
-        // Broadcast new direction GREEN
+        applyNormalLights(true);
         broadcastTelemetry("STATE_CHANGE_GREEN");
       }
       break;
@@ -300,28 +317,36 @@ void normalSequence() {
     broadcastTelemetry("PERIODIC_HEARTBEAT");
   }
 
-  // OLED Display
-  display.clearDisplay();
-  display.setCursor(0, 0);
-  display.setTextSize(1);
-  display.print("MODE: NORMAL | ");
-  display.println(isWsConnected ? "WS:OK" : "WS:--");
-  display.print("DIR: "); display.println(getDirName(direction));
-  display.print("STATE: "); display.println(getStateName(state));
-  display.print("SEQ: #"); display.print(sequenceNum);
-  display.print(" | LoRa: "); display.println(loraAvailable ? "OK" : "FAIL");
-  display.display();
+  // OLED Display (throttled to avoid saturating I2C every loop iteration)
+  if (now - lastOledUpdate >= 300) {
+    lastOledUpdate = now;
+    display.clearDisplay();
+    display.setCursor(0, 0);
+    display.setTextSize(1);
+    display.print("MODE: NORMAL | ");
+    display.println(isWsConnected ? "WS:OK" : "WS:--");
+    display.print("DIR: "); display.println(getDirName(direction));
+    display.print("STATE: "); display.println(getStateName(state));
+    display.print("SEQ: #"); display.print(sequenceNum);
+    display.print(" | LoRa: "); display.println(loraAvailable ? "OK" : "FAIL");
+    display.display();
+  }
 }
 
 // =====================================================
 // EMERGENCY MODE (SUPPORT FOR ALL 4 APPROACHES)
 // =====================================================
 void emergencyMode(int dir) {
+  if (dir < 0 || dir > 3) dir = 0;
+  bool wasEmergencySameDir = (emergency && emergencyDir == dir);
   emergency = true;
   emergencyDir = dir;
+  lastEmergencySignalAt = millis();
 
-  Serial.print("🚨 EMERGENCY DIRECTION ACTIVATED: ");
-  Serial.println(getDirName(dir));
+  if (!wasEmergencySameDir) {
+    Serial.print("🚨 EMERGENCY DIRECTION ACTIVATED: ");
+    Serial.println(getDirName(dir));
+  }
 
   // Default: RED + BLUE on all physical approaches
   allRedBlue();
@@ -333,42 +358,51 @@ void emergencyMode(int dir) {
     setLight(1, false, false, true, true);  // EAST GREEN + BLUE
   }
 
-  // Tell Slave ESP32 for South & West
-  sendSlave(dir, 0, true);
+  // Tell Slave ESP32 for South & West (force immediate update on transition)
+  sendSlave(dir, 0, true, !wasEmergencySameDir);
 
   // Turn Buzzer ON
   buzzerOn();
 
   // OLED Display
-  display.clearDisplay();
-  display.setCursor(0, 0);
-  display.println("!!! EMERGENCY !!!");
-  display.print("GREEN: ");
-  display.println(getDirName(dir));
-  display.println("OTHERS: RED + BLUE");
-  display.println("BUZZER: ON (85dB)");
-  display.display();
+  if (!wasEmergencySameDir || (millis() - lastOledUpdate >= 300)) {
+    lastOledUpdate = millis();
+    display.clearDisplay();
+    display.setCursor(0, 0);
+    display.println("!!! EMERGENCY !!!");
+    display.print("GREEN: ");
+    display.println(getDirName(dir));
+    display.println("OTHERS: RED + BLUE");
+    display.println("BUZZER: ON (85dB)");
+    display.display();
+  }
 
-  // Immediately report physical output to software map
-  broadcastTelemetry("EMERGENCY_ACTIVATED");
+  // Report physical output to software map when entering emergency or changed approach
+  if (!wasEmergencySameDir) {
+    broadcastTelemetry("EMERGENCY_ACTIVATED");
+  }
 }
 
 void noGpsEmergencyMode() {
+  bool alreadyActive = (emergency && emergencyDir == 4);
   emergency = true;
   emergencyDir = 4;
+  lastEmergencySignalAt = millis();
 
   allRedBlue();
-  sendSlave(4, 2, true);
+  sendSlave(4, 2, true, !alreadyActive);
   buzzerOn();
 
-  display.clearDisplay();
-  display.setCursor(0, 0);
-  display.println("!!! EMERGENCY !!!");
-  display.println("NO GPS - ALL RED");
-  display.display();
-  Serial.println("NO GPS EMERGENCY");
-
-  broadcastTelemetry("EMERGENCY_NO_GPS");
+  if (!alreadyActive) {
+    lastOledUpdate = millis();
+    display.clearDisplay();
+    display.setCursor(0, 0);
+    display.println("!!! EMERGENCY !!!");
+    display.println("NO GPS - ALL RED");
+    display.display();
+    Serial.println("NO GPS EMERGENCY");
+    broadcastTelemetry("EMERGENCY_NO_GPS");
+  }
 }
 
 void returnToNormal() {
@@ -384,8 +418,9 @@ void returnToNormal() {
   state = 0;
   timer = millis();
 
-  sendSlave(direction, state, false);
+  sendSlave(direction, state, false, true);
 
+  lastOledUpdate = millis();
   display.clearDisplay();
   display.setCursor(0, 0);
   display.println("EMERGENCY CLEARED");
@@ -422,10 +457,11 @@ void webSocketEvent(WStype_t type, uint8_t * payload, size_t length) {
         return;
       }
 
-      const char* msgType  = doc["type"];
+      const char* msgType  = doc["type"] | "";
       const char* ambId    = doc["ambulance_id"] | "AMB001";
       bool isEmergency     = doc["emergency"] | false;
       int reqDirection     = doc["direction"] | 0; // 0=NORTH, 1=EAST, 2=SOUTH, 3=WEST
+      if (reqDirection < 0 || reqDirection > 3) reqDirection = 0;
 
       // --- RECEIVED EMERGENCY COMMAND FROM DRIVER SOFTWARE ---
       if (strcmp(msgType, "EMERGENCY") == 0 && isEmergency) {
@@ -433,10 +469,13 @@ void webSocketEvent(WStype_t type, uint8_t * payload, size_t length) {
         emergencyMode(reqDirection);
 
         // 2. Immediately send Physical ACK back to Render backend
+        sequenceNum++;
         StaticJsonDocument<256> ack;
         ack["type"]         = "EMERGENCY_ACK";
         ack["ambulance_id"] = ambId;
         ack["junction_id"]  = JUNCTION_ID;
+        ack["hardware_device_id"] = DEVICE_ID;
+        ack["sequence_num"] = sequenceNum;
         ack["direction"]    = reqDirection;
         ack["status"]       = "EMERGENCY_ACTIVE";
 
@@ -515,7 +554,13 @@ void setup() {
     Serial.println("\n[WiFi] Offline. Operating in LoRa autonomous fail-safe mode.");
   }
 
-  // Initialize LoRa RA-02 (Local Radio Fail-Safe)
+  // Initialize LoRa RA-02 (Local Radio Fail-Safe with clean hardware reset)
+  pinMode(RST, OUTPUT);
+  digitalWrite(RST, LOW);
+  delay(10);
+  digitalWrite(RST, HIGH);
+  delay(10);
+
   SPI.begin(18, 19, 23, NSS);
   LoRa.setPins(NSS, RST, DIO0);
   if (!LoRa.begin(LORA_FREQ)) {
@@ -528,6 +573,7 @@ void setup() {
 
   allRed();
   timer = millis();
+  sendSlave(direction, state, false, true);
   broadcastTelemetry("BOOT_ALL_RED");
 }
 
@@ -541,6 +587,16 @@ void loop() {
   // Run normal light cycle only when NOT in emergency mode
   if (!emergency) {
     normalSequence();
+  } else {
+    // Keep Slave UART link alive & fail-safe recover if emergency times out without clear/heartbeat
+    sendSlave(emergencyDir, emergencyDir == 4 ? 2 : 0, true, false);
+    if (millis() - lastHeartbeat >= 5000) {
+      broadcastTelemetry("EMERGENCY_HEARTBEAT");
+    }
+    if (millis() - lastEmergencySignalAt >= EMERGENCY_FAILSAFE_TIMEOUT_MS) {
+      Serial.println("⚠️ Emergency fail-safe timeout reached — restoring normal cycle");
+      returnToNormal();
+    }
   }
 
   // -------------------------------------------------

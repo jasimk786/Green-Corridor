@@ -73,7 +73,17 @@ export const TmcSignals: React.FC = () => {
   useEffect(() => {
     void load();
     const timer = window.setInterval(() => void load(), 30000);
-    return () => window.clearInterval(timer);
+    const unsubSignal = realtimeService.subscribe('signal:state_changed', () => {
+      void load();
+    });
+    const unsubStatus = realtimeService.subscribe('junction:status_updated', () => {
+      void load();
+    });
+    return () => {
+      window.clearInterval(timer);
+      unsubSignal();
+      unsubStatus();
+    };
   }, []);
 
   const openAddDialog = () => {
@@ -1221,7 +1231,17 @@ export const TmcActivityLog: React.FC = () => {
   useEffect(() => {
     void load();
     const timer = window.setInterval(() => void load(), 30000);
-    return () => window.clearInterval(timer);
+    const unsubSignal = realtimeService.subscribe('signal:state_changed', () => {
+      void load();
+    });
+    const unsubStatus = realtimeService.subscribe('junction:status_updated', () => {
+      void load();
+    });
+    return () => {
+      window.clearInterval(timer);
+      unsubSignal();
+      unsubStatus();
+    };
   }, []);
 
   const reportError = async (event: React.FormEvent) => {

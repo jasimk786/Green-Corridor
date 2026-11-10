@@ -134,6 +134,7 @@ def mock_db(monkeypatch):
         monkeypatch.setattr(mod, "db", fake_db)
     shs_mod.SystemHealthService._ambulance_health.clear()
     shs_mod.SystemHealthService._junction_health.clear()
+    junction_mod._device_seq_cache.clear()
     map_mod._INCIDENTS_CACHE.clear()
     return fake_db
 
@@ -387,4 +388,42 @@ async def test_security_headers_body_limit_and_health_readiness(mock_db):
         degraded_resp = await client.get("/health")
         assert degraded_resp.status_code == 503
         assert degraded_resp.json()["status"] == "degraded"
+
+
+@pytest.mark.asyncio
+async def test_telemetry_accepts_esp32_reboot_and_syncs_all_four_lights(mock_db):
+    from app.models.junction_schema import HardwareTelemetryIn
+
+    await mock_db.junctions.insert_one({
+        "junction_id": "001",
+        "name": "Mysuru Junction",
+        "hardware_device_id": "ESP32-MASTER-001",
+        "last_sequence_num": 40,
+        "status": "OFFLINE",
+    })
+
+    # After ESP32 reboot, sequence restarts at 1 (<= 25) even though last_seq was 40 <= 50
+    res = await junction_mod.ingest_hardware_telemetry(HardwareTelemetryIn(
+        junction_id="001",
+        hardware_device_id="ESP32-MASTER-001",
+        sequence_num=1,
+        operating_mode="EMERGENCY_PREEMPTION",
+        reported_states={
+            "north": {"red": False, "yellow": False, "green": True, "blue": True},
+            "east": {"red": True, "yellow": False, "green": False, "blue": True},
+            "south": {"red": True, "yellow": False, "green": False, "blue": True},
+            "west": {"red": True, "yellow": False, "green": False, "blue": True},
+        },
+        device_health={"rssi_dbm": -58, "hardware_fault": False},
+    ))
+
+    assert res["status"] == "ACCEPTED"
+    j = await mock_db.junctions.find_one({"junction_id": "001"})
+    assert j is not None
+    assert j["status"] == "EMERGENCY"
+    assert j["reported_states"]["north"]["green"] is True
+    assert j["reported_states"]["north"]["blue"] is True
+    assert j["reported_states"]["east"]["red"] is True
+    assert j["last_sequence_num"] == 1
+
 
