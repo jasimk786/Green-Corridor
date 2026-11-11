@@ -368,12 +368,17 @@ async def ambulance_hardware_update(payload: dict, request: Request):
         }
         if has_valid_gps:
             f_lat, f_lon = float(lat), float(lon)
+            hw_ts = int(payload.get("timestamp") or datetime.utcnow().timestamp() * 1000)
+            update_fields["movementMode"] = "REAL_GPS"
             update_fields["currentLocation"] = {"latitude": f_lat, "longitude": f_lon}
             update_fields["lastLocation"] = {
                 "latitude": f_lat,
                 "longitude": f_lon,
-                "timestamp": int(datetime.utcnow().timestamp() * 1000),
+                "timestamp": hw_ts,
                 "speedKmh": float(payload.get("speed", 0.0) or 0.0),
+                "heading": int(payload.get("heading", 0) or 0),
+                "movementMode": "REAL_GPS",
+                "source": "esp32-http",
             }
             update_fields["latitude"] = f_lat
             update_fields["longitude"] = f_lon
@@ -382,7 +387,8 @@ async def ambulance_hardware_update(payload: dict, request: Request):
                 "tripId": str(active_trip["_id"]),
                 "latitude": f_lat,
                 "longitude": f_lon,
-                "timestamp": int(datetime.utcnow().timestamp() * 1000),
+                "timestamp": hw_ts,
+                "movementMode": "REAL_GPS",
                 "source": "esp32-hardware",
             })
 
@@ -473,15 +479,20 @@ async def websocket_ambulance_endpoint(websocket: WebSocket):
 
             if active_trip and has_valid_gps:
                 f_lat, f_lon = float(lat), float(lon)
+                hw_ts = int(payload.get("timestamp") or datetime.utcnow().timestamp() * 1000)
                 update_fields: Dict[str, Any] = {
                     "lastLocationUpdate": now_iso,
                     "hardwareDeviceId": device_id,
+                    "movementMode": "REAL_GPS",
                     "currentLocation": {"latitude": f_lat, "longitude": f_lon},
                     "lastLocation": {
                         "latitude": f_lat,
                         "longitude": f_lon,
-                        "timestamp": int(datetime.utcnow().timestamp() * 1000),
+                        "timestamp": hw_ts,
                         "speedKmh": speed,
+                        "heading": heading,
+                        "movementMode": "REAL_GPS",
+                        "source": "esp32-websocket",
                     },
                     "latitude": f_lat,
                     "longitude": f_lon,
@@ -492,7 +503,8 @@ async def websocket_ambulance_endpoint(websocket: WebSocket):
                     "tripId": trip_id,
                     "latitude": f_lat,
                     "longitude": f_lon,
-                    "timestamp": int(datetime.utcnow().timestamp() * 1000),
+                    "timestamp": hw_ts,
+                    "movementMode": "REAL_GPS",
                     "source": "esp32-websocket",
                 })
 

@@ -69,10 +69,13 @@ const useLiveAmbulanceData = (center: [number, number]) => {
         speedKmh: startLoc.speedKmh ?? t.currentSpeedKmh ?? t.speedKmh ?? 0,
         tripId: t.id || t._id || '',
         routeProgress: t.routeProgress ?? 50,
-        routeCoordinates: [
-          [lat, lng],
-          [destLat, destLng],
-        ] as [number, number][],
+        routeCoordinates:
+          Array.isArray(t.routeCoordinates) && t.routeCoordinates.length > 1
+            ? (t.routeCoordinates as [number, number][])
+            : ([
+                [lat, lng],
+                [destLat, destLng],
+              ] as [number, number][]),
       });
     }
     setLiveAmbulances(mapped);
@@ -80,8 +83,15 @@ const useLiveAmbulanceData = (center: [number, number]) => {
 
   // Real-time Event Hub Listener for live ambulance movement
   useEffect(() => {
+    realtimeService.connect();
+    const lastTsByTrip = new Map<string, number>();
     const unsubLocation = realtimeService.subscribe('ambulance:location_updated', (data: any) => {
-      if (!data || !data.tripId) return;
+      if (!data || !data.tripId || !Number.isFinite(data.latitude) || !Number.isFinite(data.longitude)) return;
+      const incomingTs = typeof data.timestamp === 'number' ? data.timestamp : Date.parse(String(data.timestamp || '')) || Date.now();
+      const prevTs = lastTsByTrip.get(data.tripId) || 0;
+      if (prevTs > 0 && incomingTs < prevTs) return;
+      lastTsByTrip.set(data.tripId, incomingTs);
+
       setLiveAmbulances((prev) => {
         const idx = prev.findIndex((a) => a.tripId === data.tripId);
         if (idx !== -1) {
@@ -93,10 +103,13 @@ const useLiveAmbulanceData = (center: [number, number]) => {
             longitude: data.longitude,
             speedKmh: data.speedKmh ?? cur.speedKmh,
             etaMin: data.etaMin ?? cur.etaMin,
-            routeCoordinates: [
-              [data.latitude, data.longitude],
-              [cur.destLat, cur.destLng],
-            ],
+            routeCoordinates:
+              cur.routeCoordinates && cur.routeCoordinates.length > 2
+                ? cur.routeCoordinates
+                : [
+                    [data.latitude, data.longitude],
+                    [cur.destLat, cur.destLng],
+                  ],
           };
           return next;
         }
@@ -294,6 +307,19 @@ export const LiveMap = () => {
     [liveAmbulances]
   );
 
+  const allRoutes = useMemo(() => {
+    const palette = ['#2563eb', '#dc2626', '#16a34a', '#9333ea', '#ea580c', '#0d9488'];
+    return liveAmbulances
+      .filter((amb) => Array.isArray(amb.routeCoordinates) && amb.routeCoordinates.length > 1)
+      .map((amb, idx) => ({
+        id: amb.tripId,
+        coordinates: amb.routeCoordinates,
+        color: palette[idx % palette.length],
+        label: `${amb.vehicleNumber} -> ${amb.destination}`,
+        isSelected: selectedAmbulance?.tripId === amb.tripId,
+      }));
+  }, [liveAmbulances, selectedAmbulance]);
+
   const getRouteColor = (status: string) => {
     if (status === 'Critical Emergency') return '#dc2626';
     if (status === 'Patient Pickup') return '#eab308';
@@ -355,6 +381,7 @@ export const LiveMap = () => {
               hospitals={mapHospitals}
               ambulances={mapAmbulances}
               routeCoordinates={activeRoutePath}
+              routes={allRoutes}
               routeColor={selectedAmbulance ? getRouteColor(selectedAmbulance.status) : '#22c55e'}
               showTrafficControls={true}
               recenterNonce={recenterNonce}

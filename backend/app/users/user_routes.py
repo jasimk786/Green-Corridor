@@ -305,7 +305,7 @@ async def live_ambulances(request: Request):
         if not driver_id and amb_num == "UNKNOWN":
             continue
 
-        dedupe_key = str(driver_id) if driver_id else amb_num
+        dedupe_key = str(t["_id"])
         dest = t.get("destination") or {}
         try:
             dest_lat = float(dest["latitude"]) if dest.get("latitude") is not None else None
@@ -344,9 +344,18 @@ async def live_ambulances(request: Request):
 
         entry = {
             "tripId": str(t["_id"]),
+            "sessionId": t.get("sessionId"),
+            "ambulanceNumber": amb_num,
+            "hospitalId": t.get("hospitalId"),
             "hospitalName": t.get("hospitalName"),
             "hospitalAddress": t.get("hospitalAddress"),
             "status": t.get("status"),
+            "conflictResolution": t.get("conflictResolution"),
+            "routeCoordinates": t.get("routeCoordinates") or t.get("approvedRouteCoordinates") or [],
+            "originalRouteCoordinates": t.get("originalRouteCoordinates") or [],
+            "movementMode": t.get("movementMode") or (t.get("lastLocation") or {}).get("movementMode") or "REAL_GPS",
+            "heading": (loc or {}).get("heading") or (t.get("lastLocation") or {}).get("heading") or 0,
+            "speedKmh": (loc or {}).get("speedKmh") or (t.get("lastLocation") or {}).get("speedKmh") or 0,
             "emergency_active": bool(t.get("emergencyActive")),
             "emergency_last_alert_at": t.get("emergencyLastAlertAt"),
             "emergency_last_reason": t.get("emergencyLastReason"),

@@ -531,10 +531,33 @@ async def fetch_tomtom_routes(originLat: float, originLng: float, destLat: float
                     parsed_steps = []
                     instructions = r.get("guidance", {}).get("instructions", [])
                     for inst in instructions:
+                        raw_type = str(inst.get("maneuver", "turn") or "turn").upper()
+                        raw_angle = inst.get("turnAngleInDecimalDegrees")
+                        try:
+                            angle_deg = float(raw_angle) if raw_angle is not None and str(raw_angle) != "" else 0.0
+                        except (TypeError, ValueError):
+                            angle_deg = 0.0
+
+                        norm_type = "turn"
+                        norm_mod = "straight"
+                        if "ARRIVE" in raw_type:
+                            norm_type = "arrive"
+                            norm_mod = ""
+                        elif "DEPART" in raw_type:
+                            norm_type = "depart"
+                            norm_mod = "straight"
+                        elif "UTURN" in raw_type or abs(angle_deg) >= 150:
+                            norm_type = "uturn"
+                            norm_mod = "uturn"
+                        elif "RIGHT" in raw_type or angle_deg > 20:
+                            norm_mod = "right"
+                        elif "LEFT" in raw_type or angle_deg < -20:
+                            norm_mod = "left"
+
                         parsed_steps.append({
                             "instruction": inst.get("message", "Continue on road"),
-                            "type": inst.get("maneuver", "turn"),
-                            "modifier": str(inst.get("turnAngleInDecimalDegrees", "")),
+                            "type": norm_type,
+                            "modifier": norm_mod,
                             "name": inst.get("street", "Road"),
                             "distanceMeters": round(float(inst.get("routeOffsetInMeters", 0)), 1),
                             "durationSeconds": round(float(inst.get("travelTimeInSeconds", 0)), 1),

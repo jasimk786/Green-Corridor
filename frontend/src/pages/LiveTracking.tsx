@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { DashboardLayout } from '@/components/layouts/DashboardLayout';
 import { adminApi } from '@/services/api';
+import { realtimeService } from '@/services/realtimeService';
 import { Card, CardContent } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -25,7 +26,10 @@ interface AmbulanceLocation {
   hospitalAddress?: string;
   destinationLatitude?: number;
   destinationLongitude?: number;
+  routeCoordinates?: [number, number][];
   routeDistanceKm?: number;
+  bearing?: number;
+  speedKmh?: number;
   routeEtaMin?: number;
   routeNote?: string;
   plannedEtaMin?: number;
@@ -64,6 +68,7 @@ interface LiveAmbulanceApiItem {
     latitude?: number;
     longitude?: number;
   };
+  routeCoordinates?: [number, number][];
   route?: {
     distanceKm?: number;
     etaMin?: number;
@@ -189,6 +194,8 @@ const LiveTracking: React.FC = () => {
         vehicleNumber: amb.ambulanceNumber,
         driverName: amb.driverName,
         position: [amb.latitude, amb.longitude],
+        bearing: amb.bearing,
+        speedKmh: amb.speedKmh,
         isEmergency: amb.isEmergency,
         destination: amb.destination,
       })),
@@ -228,8 +235,27 @@ const LiveTracking: React.FC = () => {
 
   const activeRouteCoordinates = useMemo<[number, number][]>(() => {
     if (!selectedAmbulance) return [];
-    return routePaths[selectedAmbulance.tripId] || [];
+    return selectedAmbulance.routeCoordinates || routePaths[selectedAmbulance.tripId] || [];
   }, [selectedAmbulance, routePaths]);
+
+  const allRoutes = useMemo(() => {
+    const palette = ['#2563eb', '#dc2626', '#16a34a', '#9333ea', '#ea580c', '#0d9488'];
+    return ambulances
+      .map((amb, idx) => {
+        const coords = (amb.routeCoordinates && amb.routeCoordinates.length > 1)
+          ? amb.routeCoordinates
+          : routePaths[amb.tripId];
+        if (!coords || coords.length < 2) return null;
+        return {
+          id: amb.tripId,
+          coordinates: coords,
+          color: palette[idx % palette.length],
+          label: `${amb.ambulanceNumber} -> ${amb.destination || 'Hospital'}`,
+          isSelected: selectedAmbulance?.tripId === amb.tripId,
+        };
+      })
+      .filter((r): r is NonNullable<typeof r> => Boolean(r));
+  }, [ambulances, routePaths, selectedAmbulance]);
 
   const formatLastUpdate = (timestamp?: number) => {
     if (!timestamp || !Number.isFinite(timestamp)) {
@@ -268,6 +294,7 @@ const LiveTracking: React.FC = () => {
             hospitalAddress: item.hospitalAddress,
             destinationLatitude: Number.isFinite(destinationLatitude) ? destinationLatitude : undefined,
             destinationLongitude: Number.isFinite(destinationLongitude) ? destinationLongitude : undefined,
+            routeCoordinates: Array.isArray(item.routeCoordinates) && item.routeCoordinates.length > 1 ? item.routeCoordinates : undefined,
             routeDistanceKm: Number.isFinite(routeDistance) ? routeDistance : undefined,
             routeEtaMin: Number.isFinite(routeEta) ? routeEta : undefined,
             routeNote: item.route?.note || undefined,
@@ -367,8 +394,43 @@ const LiveTracking: React.FC = () => {
     const intervalId = window.setInterval(() => {
       void loadLiveAmbulances();
     }, 30000);
+
+    realtimeService.connect();
+    const unsubLocation = realtimeService.subscribe('ambulance:location_updated', (data: any) => {
+      if (!data || !data.tripId || !Number.isFinite(data.latitude) || !Number.isFinite(data.longitude)) {
+        return;
+      }
+      const incomingTs = typeof data.timestamp === 'number' ? data.timestamp : Date.parse(String(data.timestamp || '')) || Date.now();
+      setAmbulances((prev) => {
+        const idx = prev.findIndex((a) => a.tripId === data.tripId);
+        if (idx === -1) return prev;
+        if (prev[idx].lastUpdate && incomingTs < prev[idx].lastUpdate!) {
+          return prev;
+        }
+        const next = [...prev];
+        next[idx] = {
+          ...next[idx],
+          latitude: data.latitude,
+          longitude: data.longitude,
+          bearing: typeof data.heading === 'number' ? data.heading : next[idx].bearing,
+          speedKmh: typeof data.speedKmh === 'number' ? data.speedKmh : next[idx].speedKmh,
+          routeDistanceKm: data.remainingDistanceKm ?? next[idx].routeDistanceKm,
+          routeEtaMin: data.etaMin ?? next[idx].routeEtaMin,
+          lastUpdate: incomingTs,
+          health: {
+            ...next[idx].health,
+            gpsAgeSec: 0,
+            isGpsStale: false,
+            gpsAccuracyM: data.gpsAccuracyM ?? next[idx].health?.gpsAccuracyM,
+          },
+        };
+        return next;
+      });
+    });
+
     return () => {
       window.clearInterval(intervalId);
+      unsubLocation();
     };
   }, []);
 
@@ -383,6 +445,9 @@ const LiveTracking: React.FC = () => {
     const loadRoutePaths = async () => {
       const entries = await Promise.all(
         ambulances.map(async (amb) => {
+          if (amb.routeCoordinates && amb.routeCoordinates.length > 1) {
+            return [amb.tripId, amb.routeCoordinates] as const;
+          }
           if (
             amb.destinationLatitude === undefined ||
             amb.destinationLongitude === undefined
@@ -507,6 +572,7 @@ const LiveTracking: React.FC = () => {
             ambulances={mapAmbulances}
             hospitals={mapHospitals}
             routeCoordinates={activeRouteCoordinates}
+            routes={allRoutes}
             routeColor={selectedAmbulance?.isEmergency ? '#dc2626' : '#2563eb'}
             showTrafficControls={true}
           />

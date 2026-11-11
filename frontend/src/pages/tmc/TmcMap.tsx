@@ -38,6 +38,7 @@ interface LiveAmb {
   status?: string;
   hasRerouted?: boolean;
   rerouteReason?: string;
+  routeCoordinates?: [number, number][];
   health?: { batteryLevel?: number; signalType?: string; gpsAgeSec?: number; isGpsStale?: boolean };
   lastUpdateAt?: number;
 }
@@ -70,6 +71,14 @@ export const TmcMap: React.FC = () => {
     ambulanceId: string;
     distanceM: number;
   }>>({});
+  const [fifoQueues, setFifoQueues] = useState<Record<string, Array<{
+    queue_position: number;
+    trip_id: string;
+    ambulance_id?: string;
+    approach_direction?: string;
+    destination?: string;
+    status: string;
+  }>>>({});
   const [loadError, setLoadError] = useState('');
   const [lastUpdated, setLastUpdated] = useState<Date | null>(null);
   const [currentLocation, setCurrentLocation] = useState<[number, number] | null>(null);
@@ -79,10 +88,16 @@ export const TmcMap: React.FC = () => {
 
   // Real-time EventSource Stream Listener
   useEffect(() => {
+    realtimeService.connect();
     const unsubLocation = realtimeService.subscribe('ambulance:location_updated', (data: any) => {
       if (!data || !data.tripId) return;
+      const incomingTs = typeof data.timestamp === 'number' ? data.timestamp : Date.parse(String(data.timestamp || '')) || Date.now();
       setAmbulances(prev => {
         const idx = prev.findIndex(a => a.tripId === data.tripId);
+        const existingTs = idx !== -1 ? (prev[idx].lastUpdateAt || 0) : 0;
+        if (existingTs > 0 && incomingTs < existingTs) {
+          return prev;
+        }
         const updated: LiveAmb = {
           tripId: data.tripId,
           ambulanceNumber: data.ambulanceNumber || (idx !== -1 ? prev[idx].ambulanceNumber : 'AMB'),
@@ -90,6 +105,7 @@ export const TmcMap: React.FC = () => {
           destination: data.hospitalName || (idx !== -1 ? prev[idx].destination : 'Hospital'),
           latitude: data.latitude,
           longitude: data.longitude,
+          bearing: typeof data.heading === 'number' ? data.heading : (idx !== -1 ? prev[idx].bearing : 0),
           destinationLatitude: idx !== -1 ? prev[idx].destinationLatitude : (data.destination?.latitude ? Number(data.destination.latitude) : undefined),
           destinationLongitude: idx !== -1 ? prev[idx].destinationLongitude : (data.destination?.longitude ? Number(data.destination.longitude) : undefined),
           routeDistanceKm: data.remainingDistanceKm ?? (idx !== -1 ? prev[idx].routeDistanceKm : undefined),
@@ -105,7 +121,7 @@ export const TmcMap: React.FC = () => {
             gpsAgeSec: 0,
             isGpsStale: false,
           },
-          lastUpdateAt: Date.now(),
+          lastUpdateAt: incomingTs,
         };
 
         if (idx !== -1) {
@@ -217,6 +233,19 @@ export const TmcMap: React.FC = () => {
       ].slice(0, 20));
     });
 
+    const unsubFifoQueue = realtimeService.subscribe('junction:fifo_queue_updated', (data: any) => {
+      if (!data || !data.junctionId) return;
+      setFifoQueues(prev => {
+        const next = { ...prev };
+        if (Array.isArray(data.queue) && data.queue.length > 0) {
+          next[data.junctionId] = data.queue;
+        } else {
+          delete next[data.junctionId];
+        }
+        return next;
+      });
+    });
+
     return () => {
       unsubLocation();
       unsubRoute();
@@ -225,6 +254,7 @@ export const TmcMap: React.FC = () => {
       unsubCorridorCleared();
       unsubCorridorConflict();
       unsubPriorityIncident();
+      unsubFifoQueue();
     };
   }, []);
 
@@ -299,8 +329,27 @@ export const TmcMap: React.FC = () => {
 
   const activeRouteCoordinates = useMemo<[number, number][]>(() => {
     if (!selectedAmbulance) return [];
-    return routePaths[selectedAmbulance.tripId] || [];
+    return selectedAmbulance.routeCoordinates || routePaths[selectedAmbulance.tripId] || [];
   }, [selectedAmbulance, routePaths]);
+
+  const allRoutes = useMemo(() => {
+    const palette = ['#2563eb', '#dc2626', '#16a34a', '#9333ea', '#ea580c', '#0d9488'];
+    return filteredAmbulances
+      .map((a, idx) => {
+        const coords = (a.routeCoordinates && a.routeCoordinates.length > 1)
+          ? a.routeCoordinates
+          : routePaths[a.tripId];
+        if (!coords || coords.length < 2) return null;
+        return {
+          id: a.tripId,
+          coordinates: coords,
+          color: palette[idx % palette.length],
+          label: `${a.ambulanceNumber || 'AMB'} -> ${a.destination || 'Hospital'}`,
+          isSelected: selectedAmbulance?.tripId === a.tripId,
+        };
+      })
+      .filter((r): r is NonNullable<typeof r> => Boolean(r));
+  }, [filteredAmbulances, routePaths, selectedAmbulance]);
 
   const activeRouteColor = useMemo(() => {
     if (!selectedAmbulance) return '#16a34a';
@@ -320,12 +369,22 @@ export const TmcMap: React.FC = () => {
   const load = async (manual = false) => {
     if (manual) setIsRefreshing(true);
     try {
-      const [data, signalData, junctionData] = await Promise.all([
+      const [data, signalData, junctionData, fifoData] = await Promise.all([
         tmcApi.getLiveTrips(),
         tmcApi.getSignals(),
         junctionApi.list(),
+        junctionApi.getFifoQueues().catch(() => []),
       ]);
       setJunctions(junctionData as any);
+      if (Array.isArray(fifoData)) {
+        const nextQueues: Record<string, any[]> = {};
+        fifoData.forEach((j: any) => {
+          if (j?.junction_id && Array.isArray(j.queue) && j.queue.length > 0) {
+            nextQueues[j.junction_id] = j.queue;
+          }
+        });
+        setFifoQueues(nextQueues);
+      }
 
       const mapped = (data as any[])
         .map((i, idx) => {
@@ -354,6 +413,11 @@ export const TmcMap: React.FC = () => {
           trafficLevel: String(i.route?.trafficLevel ?? i.trafficLevel ?? '').toLowerCase() || undefined,
           redSignals: Number(i.route?.redSignals ?? i.redSignals ?? 0),
           signalCount: Number(i.route?.signalCount ?? i.signalCount ?? 0),
+          routeCoordinates: Array.isArray(i.routeCoordinates) && i.routeCoordinates.length > 1
+            ? (i.routeCoordinates as [number, number][])
+            : Array.isArray(i.approvedRouteCoordinates) && i.approvedRouteCoordinates.length > 1
+              ? (i.approvedRouteCoordinates as [number, number][])
+              : undefined,
           health: i.health || i.deviceHealth,
         }));
 
@@ -415,6 +479,9 @@ export const TmcMap: React.FC = () => {
     void (async () => {
       const entries = await Promise.all(
         ambulances.map(async (a) => {
+          if (a.routeCoordinates && a.routeCoordinates.length > 1) {
+            return [a.tripId, a.routeCoordinates] as const;
+          }
           if (!a.destinationLatitude || !a.destinationLongitude) return [a.tripId, []] as const;
           const path = await fetchRoute(a.latitude, a.longitude, a.destinationLatitude, a.destinationLongitude);
           return [a.tripId, path] as const;
@@ -537,6 +604,7 @@ export const TmcMap: React.FC = () => {
             trafficSignals={mapSignals}
             junctions={junctions}
             routeCoordinates={activeRouteCoordinates}
+            routes={allRoutes}
             routeColor={activeRouteColor}
             showTrafficControls={true}
           />
@@ -547,6 +615,16 @@ export const TmcMap: React.FC = () => {
             {Object.entries(corridorStates).map(([jId, c]) => (
               <Badge key={jId} variant="secondary" className="bg-emerald-600 text-white">
                 {jId}: {c.approachDirection.toUpperCase()} · {c.ambulanceId} ({Math.round(c.distanceM)}m)
+              </Badge>
+            ))}
+          </div>
+        )}
+        {Object.keys(fifoQueues).length > 0 && (
+          <div className="flex flex-wrap gap-2 border-t px-4 py-2.5 bg-blue-500/10 text-xs">
+            <span className="font-semibold text-blue-700">Junction FIFO Queues:</span>
+            {Object.entries(fifoQueues).map(([jId, q]) => (
+              <Badge key={`fifo-${jId}`} variant="secondary" className="bg-blue-600 text-white">
+                {jId}: {q.map((item) => `#${item.queue_position} ${item.ambulance_id || item.trip_id.slice(0, 6)} (${String(item.approach_direction || '').toUpperCase()})`).join(' → ')}
               </Badge>
             ))}
           </div>

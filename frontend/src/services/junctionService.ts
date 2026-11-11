@@ -194,4 +194,23 @@ export const junctionApi = {
     });
     return Array.isArray(response.data?.history) ? response.data.history : [];
   },
+  getFifoQueues: async (): Promise<Array<{
+    junction_id: string;
+    state: string;
+    controlling_trip_id?: string | null;
+    controlling_ambulance_id?: string | null;
+    approach_direction?: string | null;
+    queue_length: number;
+    queue: Array<{
+      queue_position: number;
+      trip_id: string;
+      ambulance_id?: string;
+      approach_direction?: string;
+      destination?: string;
+      status: string;
+    }>;
+  }>> => {
+    const response = await api.get('/junctions/coordination/queues');
+    return Array.isArray(response.data?.junctions) ? response.data.junctions : [];
+  },
 };

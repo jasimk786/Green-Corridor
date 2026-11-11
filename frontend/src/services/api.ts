@@ -295,6 +295,10 @@ export const tripApi = {
       routeLastSwitchFrom?: string;
       routeLastSwitchTo?: string;
       routeLastSwitchedAt?: string;
+      sessionId?: string;
+      replaceTripId?: string;
+      ambulanceNumber?: string;
+      routeCoordinates?: [number, number][];
     }
   ): Promise<Trip> => {
     let driverContext: { id?: string; name?: string; ambulanceNumber?: string } = {};
@@ -312,15 +316,48 @@ export const tripApi = {
       longitude: location.longitude,
       driverId: driverContext.id,
       driverName: driverContext.name,
-      ambulanceNumber: driverContext.ambulanceNumber,
+      ambulanceNumber: details?.ambulanceNumber || driverContext.ambulanceNumber,
       ...details,
     });
     return response.data;
   },
 
-  reportRouteSwitch: async (tripId: string, payload: { reason: string; fromRouteLabel?: string; toRouteLabel?: string; fromEtaMin?: number; toEtaMin?: number; trafficLevel?: string; redSignals?: number }) => {
+  reportRouteSwitch: async (
+    tripId: string,
+    payload: {
+      reason: string;
+      fromRouteLabel?: string;
+      toRouteLabel?: string;
+      fromEtaMin?: number;
+      toEtaMin?: number;
+      trafficLevel?: string;
+      redSignals?: number;
+      newRouteCoordinates?: [number, number][];
+      distanceKm?: number;
+    }
+  ) => {
     const response = await api.post('/trip/route-switch', { tripId, ...payload });
     return response.data as { status: string; switchCount?: number; lastSwitchedAt?: string };
+  },
+
+  changeHospital: async (
+    tripId: string,
+    payload: {
+      hospitalId?: string;
+      hospitalName: string;
+      hospitalAddress?: string;
+      destination: { latitude: number; longitude: number };
+      route?: { distanceKm?: number; etaMin?: number };
+      routeCoordinates?: [number, number][];
+    }
+  ) => {
+    const response = await api.post('/trip/change-hospital', { tripId, ...payload });
+    return response.data as { success: boolean; trip: any };
+  },
+
+  getRouteConflicts: async () => {
+    const response = await api.get('/trip/route-conflicts');
+    return response.data as { count: number; conflicts: any[] };
   },
 
   sendEmergencyCommand: async (payload: { ambulance_id: string; emergency: boolean; timestamp?: number; trip_id?: string }) => {
@@ -349,9 +386,47 @@ export const tripApi = {
     return response.data as { status: string; tripId: string; reason?: string };
   },
 
-  updateLocation: async (tripId: string, location: Location) => {
-    const response = await api.post('/trip/location-update', { tripId, latitude: location.latitude, longitude: location.longitude, timestamp: location.timestamp, gpsAccuracyM: location.gpsAccuracyM, batteryLevel: location.batteryLevel, signalType: location.signalType });
-    return response.data as { status: string; autoEnded?: boolean; message?: string; distanceToDestinationKm?: number };
+  updateLocation: async (
+    tripId: string,
+    location: Location & {
+      heading?: number;
+      speedKmh?: number;
+      movementMode?: 'REAL_GPS' | 'SIMULATION';
+      routeDistanceTravelledKm?: number;
+    }
+  ) => {
+    const response = await api.post('/trip/location-update', {
+      tripId,
+      latitude: location.latitude,
+      longitude: location.longitude,
+      timestamp: location.timestamp,
+      heading: location.heading,
+      speedKmh: location.speedKmh,
+      movementMode: location.movementMode,
+      routeDistanceTravelledKm: location.routeDistanceTravelledKm,
+      gpsAccuracyM: location.gpsAccuracyM,
+      batteryLevel: location.batteryLevel,
+      signalType: location.signalType,
+    });
+    return response.data as {
+      status: string;
+      autoEnded?: boolean;
+      ignored?: boolean;
+      reason?: string;
+      message?: string;
+      distanceToDestinationKm?: number;
+      distanceTravelledKm?: number;
+      remainingEtaMin?: number;
+      speedKmh?: number;
+      movementMode?: string;
+      arrivalSummary?: {
+        tripId?: string;
+        hospitalName?: string;
+        arrivedAt?: string;
+        totalDistanceKm?: number;
+        totalDurationMin?: number;
+      };
+    };
   },
 
   endTrip: async (tripId: string): Promise<ApiResponse<null>> => {

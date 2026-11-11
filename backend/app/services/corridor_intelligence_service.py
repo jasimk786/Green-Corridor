@@ -12,10 +12,12 @@ Manages:
 8. Route deviation sequence recovery.
 """
 
+import asyncio
 import math
 import logging
+import time
 from typing import Dict, List, Optional, Any, Tuple
-from datetime import datetime
+from datetime import datetime, timezone
 from bson import ObjectId
 from app.database.mongodb import db
 from app.realtime.event_broadcaster import broadcaster
@@ -25,9 +27,11 @@ logger = logging.getLogger("corridor.intelligence")
 
 # Configurable constants (avoiding magic numbers)
 DEFAULT_PREEMPTION_RADIUS_M = 500.0
+WAITING_ZONE_RADIUS_M = 650.0
 CROSSING_THRESHOLD_M = 85.0
 CLEARED_THRESHOLD_M = 120.0
 MAX_SAFE_WAIT_SECONDS = 45.0  # Threshold beyond which rerouting may be considered
+GPS_STALE_TIMEOUT_SEC = 45.0  # Auto-evict from FIFO queue if no GPS/telemetry update received
 
 
 class SignalState:
@@ -43,8 +47,17 @@ class SignalState:
 class CorridorIntelligenceService:
     # In-memory tracking of active junction states: junction_id -> state dict
     _junction_states: Dict[str, Dict[str, Any]] = {}
-    # Lock for thread safety in async event loops
-    _lock = None
+    # Per-junction async concurrency locks: junction_id -> asyncio.Lock
+    _junction_locks: Dict[str, asyncio.Lock] = {}
+    GPS_STALE_TIMEOUT_SEC: float = GPS_STALE_TIMEOUT_SEC
+
+    @classmethod
+    def _get_junction_lock(cls, junction_id: str) -> asyncio.Lock:
+        lock = cls._junction_locks.get(junction_id)
+        if lock is None:
+            lock = asyncio.Lock()
+            cls._junction_locks[junction_id] = lock
+        return lock
 
     @classmethod
     def get_junction_state(cls, junction_id: str) -> Dict[str, Any]:
@@ -63,8 +76,11 @@ class CorridorIntelligenceService:
                 },
                 "buzzer": False,
                 "last_state_change": datetime.utcnow().isoformat(),
-                "waiting_queue": [],  # list of trip_ids waiting
+                "waiting_queue": [],  # Strictly ordered FIFO list of trip_ids
+                "fifo_entries": {},   # trip_id -> FIFO registration metadata
             }
+        elif "fifo_entries" not in cls._junction_states[junction_id]:
+            cls._junction_states[junction_id]["fifo_entries"] = {}
         return cls._junction_states[junction_id]
 
     @staticmethod
@@ -117,17 +133,20 @@ class CorridorIntelligenceService:
             radius_m = float(junc.get("activation_radius_m") or DEFAULT_PREEMPTION_RADIUS_M)
             radius_km = radius_m / 1000.0
 
-            # Find junction center
-            center_lat = None
-            center_lng = None
-            approaches = junc.get("approaches", {})
-
-            if approaches:
-                lats = [float(a["latitude"]) for a in approaches.values() if a.get("latitude") is not None]
-                lngs = [float(a["longitude"]) for a in approaches.values() if a.get("longitude") is not None]
-                if lats and lngs:
-                    center_lat = sum(lats) / len(lats)
-                    center_lng = sum(lngs) / len(lngs)
+            # Find junction center (explicit latitude/longitude or fallback to approaches average)
+            center_lat = junc.get("latitude")
+            center_lng = junc.get("longitude")
+            if center_lat is not None and center_lng is not None:
+                center_lat = float(center_lat)
+                center_lng = float(center_lng)
+            else:
+                approaches = junc.get("approaches", {})
+                if approaches:
+                    lats = [float(a["latitude"]) for a in approaches.values() if a.get("latitude") is not None]
+                    lngs = [float(a["longitude"]) for a in approaches.values() if a.get("longitude") is not None]
+                    if lats and lngs:
+                        center_lat = sum(lats) / len(lats)
+                        center_lng = sum(lngs) / len(lngs)
 
             if center_lat is None or center_lng is None:
                 continue
@@ -231,26 +250,48 @@ class CorridorIntelligenceService:
         # Retrieve shared state of this junction
         j_state = cls.get_junction_state(j_id)
         current_signal_state = j_state["state"]
+        target_dir = next_junc.get("approach_direction") or live_approach_dir
+        waiting_zone_m = max(radius_m, WAITING_ZONE_RADIUS_M)
+        in_fifo_already = (
+            j_state.get("controlling_trip_id") == trip_id
+            or trip_id in j_state.get("waiting_queue", [])
+        )
 
         # -------------------------------------------------------------
-        # STEP 1: MULTI-AMBULANCE CONFLICT ARBITRATION
+        # STEP 1: PER-JUNCTION FIFO WAITING-ZONE REGISTRATION & ARBITRATION
+        # Only admit ambulance into junction FIFO queue when it physically
+        # reaches the defined waiting zone (or is already registered).
         # -------------------------------------------------------------
-        conflict_result = await cls.arbitrate_junction_access(
-            junction_id=j_id,
-            trip_id=trip_id,
-            ambulance_id=ambulance_id,
-            distance_m=dist_m,
-            speed_kmh=speed_kmh,
-            is_emergency=is_emergency
-        )
+        if dist_m <= waiting_zone_m or in_fifo_already:
+            conflict_result = await cls.arbitrate_junction_access(
+                junction_id=j_id,
+                trip_id=trip_id,
+                ambulance_id=ambulance_id,
+                distance_m=dist_m,
+                speed_kmh=speed_kmh,
+                is_emergency=is_emergency,
+                approach_direction=target_dir,
+                destination=trip.get("hospitalName"),
+            )
+        else:
+            conflict_result = {
+                "priority_granted": False,
+                "is_waiting": False,
+                "conflict_status": "OUTSIDE_WAITING_ZONE",
+                "reroute_recommended": False,
+                "queue_position": None,
+                "queue_length": len(j_state.get("waiting_queue", [])) + (1 if j_state.get("controlling_trip_id") else 0),
+            }
 
         has_priority = conflict_result["priority_granted"]
         is_waiting = conflict_result["is_waiting"]
+        # Refresh signal state in case Step 1 evicted a stale controller or promoted FIFO
+        current_signal_state = j_state["state"]
 
         # -------------------------------------------------------------
-        # STEP 2: SIGNAL PRIORITY STATE MACHINE
+        # STEP 2: SIGNAL PRIORITY STATE MACHINE (FIFO #1 ONLY)
+        # Conflicting approaches strictly remain RED while FIFO #1 passes.
         # -------------------------------------------------------------
-        target_dir = next_junc.get("approach_direction") or live_approach_dir
 
         if is_emergency and has_priority:
             # Stage A: Approaching within Preemption Radius (<= 500m)
@@ -298,7 +339,7 @@ class CorridorIntelligenceService:
                 and dist_m > CLEARED_THRESHOLD_M
                 and cls._is_moving_away(latitude, longitude, j_center["latitude"], j_center["longitude"], heading)
             ):
-                # Transition to CLEARING -> RESTORING -> NORMAL
+                # Transition to CLEARING -> RESTORING, then release FIFO lock (which transitions to EMERGENCY_ACTIVE for FIFO #2 or NORMAL if queue empty)
                 await cls._transition_junction_state(
                     junction_id=j_id,
                     new_state=SignalState.CLEARING,
@@ -313,13 +354,6 @@ class CorridorIntelligenceService:
                     ambulance_id=ambulance_id,
                     approach_dir=target_dir
                 )
-                await cls._transition_junction_state(
-                    junction_id=j_id,
-                    new_state=SignalState.NORMAL,
-                    trip_id=trip_id,
-                    ambulance_id=ambulance_id,
-                    approach_dir=target_dir
-                )
 
                 # Mark this junction cleared in the trip's sequence
                 next_junc["cleared"] = True
@@ -328,37 +362,39 @@ class CorridorIntelligenceService:
                     {"$set": {"junctionSequence": junction_sequence}}
                 )
 
+                # Release atomic reservation and atomically promote next FIFO ambulance
+                from app.services.multi_ambulance_coordination_service import MultiAmbulanceCoordinationService
+                await MultiAmbulanceCoordinationService.confirm_crossing_and_release(j_id, trip_id, ambulance_id)
+                promoted_next_id = await cls._release_junction(j_id, trip_id)
+
                 # Broadcast clearance event
                 await broadcaster.broadcast("corridor:junction_cleared", {
                     "tripId": trip_id,
                     "ambulanceId": ambulance_id,
                     "clearedJunctionId": j_id,
                     "clearedJunctionName": next_junc["name"],
+                    "promotedTripId": promoted_next_id,
                     "timestamp": datetime.utcnow().isoformat()
                 })
 
-                # Verify signal restoration with System Health Service
+                # Verify signal restoration with System Health Service when queue emptied
                 from app.services.system_health_service import SystemHealthService
-                await SystemHealthService.verify_signal_restoration(
-                    junction_id=j_id,
-                    ambulance_id=ambulance_id,
-                    trip_id=trip_id,
-                    actual_state=j_state["state"],
-                    actual_lights=j_state["lights"],
-                    expected_state="NORMAL"
-                )
+                if not promoted_next_id:
+                    await SystemHealthService.verify_signal_restoration(
+                        junction_id=j_id,
+                        ambulance_id=ambulance_id,
+                        trip_id=trip_id,
+                        actual_state=j_state["state"],
+                        actual_lights=j_state["lights"],
+                        expected_state="NORMAL"
+                    )
                 await SystemHealthService.record_trip_timeline(
                     trip_id=trip_id,
                     event_name="JUNCTION_CLEARED",
                     severity="INFO",
-                    description=f"Ambulance cleared {next_junc['name']}. Normal traffic signal verified restored.",
-                    metadata={"junction_id": j_id, "cleared_at": datetime.utcnow().isoformat()}
+                    description=f"Ambulance cleared {next_junc['name']}. Signal handed off cleanly.",
+                    metadata={"junction_id": j_id, "promoted_trip_id": promoted_next_id, "cleared_at": datetime.utcnow().isoformat()}
                 )
-
-                # Promote next waiting ambulance if any and release atomic reservation
-                from app.services.multi_ambulance_coordination_service import MultiAmbulanceCoordinationService
-                await MultiAmbulanceCoordinationService.confirm_crossing_and_release(j_id, trip_id, ambulance_id)
-                await cls._release_junction(j_id, trip_id)
 
         # Update and save trip active junction metadata
         progress_info = {
@@ -368,23 +404,18 @@ class CorridorIntelligenceService:
             "currentJunctionName": next_junc["name"],
             "distanceToNextJunctionM": round(dist_m, 1),
             "preemptionThresholdM": radius_m,
+            "waitingZoneThresholdM": waiting_zone_m,
             "approachDirection": target_dir.upper(),
             "signalState": j_state["state"],
             "signalLights": j_state["lights"],
             "buzzerActive": j_state["buzzer"],
             "priorityStatus": "PRIORITY_ACTIVE" if has_priority and dist_m <= radius_m else ("WAITING" if is_waiting else "NORMAL"),
+            "queuePosition": conflict_result.get("queue_position"),
+            "queueLength": conflict_result.get("queue_length"),
             "conflictStatus": conflict_result.get("conflict_status", "NONE"),
             "isRerouteRecommended": conflict_result.get("reroute_recommended", False),
             "remainingJunctionsCount": sum(1 for j in junction_sequence if not j.get("cleared", False)),
         }
-
-        # Trigger proactive predictive multi-ambulance coordination scan
-        try:
-            import asyncio
-            from app.services.multi_ambulance_coordination_service import MultiAmbulanceCoordinationService
-            asyncio.create_task(MultiAmbulanceCoordinationService.evaluate_and_coordinate_all_active_trips(trigger_trip_id=trip_id))
-        except Exception as ex:
-            logger.debug("Multi-ambulance coordination background trigger note: %s", ex)
 
         # Broadcast real-time priority state update to driver and TMC dashboards
         await broadcaster.broadcast("corridor:priority_updated", progress_info, target_trip_id=trip_id)
@@ -468,6 +499,139 @@ class CorridorIntelligenceService:
         })
 
     @classmethod
+    async def _sync_fifo_reservation(
+        cls,
+        junction_id: str,
+        entry: Dict[str, Any],
+        status_str: str,
+        queue_position: int,
+    ) -> None:
+        """Persist FIFO queue entry into db.junction_reservations safely."""
+        try:
+            now = datetime.now(timezone.utc)
+            await db.junction_reservations.update_one(
+                {"junction_id": junction_id, "trip_id": entry["trip_id"]},
+                {
+                    "$set": {
+                        "junction_id": junction_id,
+                        "trip_id": entry["trip_id"],
+                        "ambulance_id": entry.get("ambulance_id"),
+                        "approach_direction": entry.get("approach_direction"),
+                        "destination": entry.get("destination"),
+                        "arrival_timestamp": entry.get("arrival_timestamp"),
+                        "arrival_iso": entry.get("arrival_iso"),
+                        "queue_position": queue_position,
+                        "status": status_str,
+                        "updated_at": now,
+                    },
+                    "$setOnInsert": {"created_at": now},
+                },
+                upsert=True,
+            )
+        except Exception as exc:
+            logger.debug("FIFO reservation DB sync skipped for %s/%s: %s", junction_id, entry.get("trip_id"), exc)
+
+    @classmethod
+    async def _is_trip_still_active(cls, trip_id: str) -> bool:
+        """Check whether trip is cancelled/completed if valid ObjectId exists in db.trips."""
+        if not ObjectId.is_valid(str(trip_id)):
+            return True  # Unit tests often use string IDs without DB trip docs
+        try:
+            doc = await db.trips.find_one({"_id": ObjectId(trip_id)})
+            if isinstance(doc, dict) and doc.get("status") not in {None, "ACTIVE"}:
+                return False
+        except Exception:
+            pass
+        return True
+
+    @classmethod
+    async def _broadcast_fifo_queue_state(cls, junction_id: str) -> None:
+        state_entry = cls.get_junction_state(junction_id)
+        try:
+            await broadcaster.broadcast("junction:fifo_queue_updated", {
+                "junctionId": junction_id,
+                "controllingTripId": state_entry.get("controlling_trip_id"),
+                "controllingAmbulanceId": state_entry.get("controlling_ambulance_id"),
+                "approachDirection": state_entry.get("approach_direction"),
+                "signalState": state_entry.get("state"),
+                "lights": state_entry.get("lights"),
+                "queue": cls._build_ordered_queue_snapshot(state_entry),
+                "timestamp": datetime.now(timezone.utc).isoformat(),
+            })
+        except Exception:
+            pass
+
+    @staticmethod
+    def _build_ordered_queue_snapshot(state_entry: Dict[str, Any]) -> List[Dict[str, Any]]:
+        fifo = state_entry.get("fifo_entries") or {}
+        ordered: List[Dict[str, Any]] = []
+        ctrl_id = state_entry.get("controlling_trip_id")
+        if ctrl_id:
+            meta = fifo.get(ctrl_id) or {}
+            ordered.append({
+                "queue_position": 1,
+                "trip_id": ctrl_id,
+                "ambulance_id": state_entry.get("controlling_ambulance_id") or meta.get("ambulance_id"),
+                "arrival_timestamp": meta.get("arrival_timestamp"),
+                "arrival_iso": meta.get("arrival_iso"),
+                "approach_direction": meta.get("approach_direction") or state_entry.get("approach_direction"),
+                "destination": meta.get("destination"),
+                "status": "CONTROLLING",
+            })
+        for idx, tid in enumerate(state_entry.get("waiting_queue") or [], start=2):
+            meta = fifo.get(tid) or {}
+            ordered.append({
+                "queue_position": idx,
+                "trip_id": tid,
+                "ambulance_id": meta.get("ambulance_id"),
+                "arrival_timestamp": meta.get("arrival_timestamp"),
+                "arrival_iso": meta.get("arrival_iso"),
+                "approach_direction": meta.get("approach_direction"),
+                "destination": meta.get("destination"),
+                "status": "QUEUED",
+            })
+        return ordered
+
+    @classmethod
+    async def _evict_stale_or_cancelled_unlocked(cls, junction_id: str) -> None:
+        """Remove cancelled or GPS-lost entries inside junction lock so FIFO queues never deadlock."""
+        state_entry = cls.get_junction_state(junction_id)
+        fifo = state_entry.setdefault("fifo_entries", {})
+        now_mono = time.time()
+
+        # Drop stale/cancelled waiting entries first
+        surviving_waiters: List[str] = []
+        for tid in list(state_entry.get("waiting_queue") or []):
+            meta = fifo.get(tid) or {}
+            last_seen = float(meta.get("last_seen_at") or now_mono)
+            gps_lost = (now_mono - last_seen) > cls.GPS_STALE_TIMEOUT_SEC
+            is_active = await cls._is_trip_still_active(tid)
+            if gps_lost or not is_active:
+                fifo.pop(tid, None)
+                try:
+                    await db.junction_reservations.update_one(
+                        {"junction_id": junction_id, "trip_id": tid},
+                        {"$set": {"status": "EVICTED_GPS_LOST" if gps_lost else "CANCELLED", "updated_at": datetime.now(timezone.utc)}},
+                    )
+                except Exception:
+                    pass
+                logger.warning("Evicted %s from junction %s FIFO queue (%s)", tid, junction_id, "GPS_LOST" if gps_lost else "TRIP_ENDED")
+            else:
+                surviving_waiters.append(tid)
+        state_entry["waiting_queue"] = surviving_waiters
+
+        # Check active controller for cancellation or GPS loss
+        ctrl_id = state_entry.get("controlling_trip_id")
+        if ctrl_id:
+            ctrl_meta = fifo.get(ctrl_id) or {}
+            last_seen = float(ctrl_meta.get("last_seen_at") or now_mono)
+            gps_lost = (now_mono - last_seen) > cls.GPS_STALE_TIMEOUT_SEC
+            is_active = await cls._is_trip_still_active(ctrl_id)
+            if gps_lost or not is_active:
+                logger.warning("Active controller %s evicted at junction %s (%s)", ctrl_id, junction_id, "GPS_LOST" if gps_lost else "TRIP_ENDED")
+                await cls._release_junction_unlocked(junction_id, ctrl_id, reason="EVICTED_GPS_LOST" if gps_lost else "CANCELLED")
+
+    @classmethod
     async def arbitrate_junction_access(
         cls,
         junction_id: str,
@@ -475,100 +639,272 @@ class CorridorIntelligenceService:
         ambulance_id: str,
         distance_m: float,
         speed_kmh: float,
-        is_emergency: bool
+        is_emergency: bool,
+        approach_direction: Optional[str] = None,
+        destination: Optional[str] = None,
     ) -> Dict[str, Any]:
         """
-        Multi-Ambulance Conflict Manager:
-        Evaluates whether an intersection conflict exists between 2 or more emergency ambulances.
-        Rules:
-        - If junction is idle, grant priority.
-        - If junction is already controlled by another ambulance:
-          * Calculate ETA of both vehicles.
-          * If current controller has lower ETA or is already crossing, this vehicle WAITS.
-          * DO NOT REROUTE UNNECESSARILY: Only recommend rerouting if wait time exceeds MAX_SAFE_WAIT_SECONDS.
+        Concurrency-Safe Per-Junction FIFO Queue Coordinator:
+        - Acquires per-junction asyncio.Lock.
+        - Evicts stale/GPS-lost or cancelled entries before arbitrating.
+        - Registers each ambulance once with exact arrival timestamp (prevents duplicate entries).
+        - Grants priority (GREEN + BLUE) strictly to FIFO #1; queues later arrivals in FIFO order.
+        - Never cancels routes or grants simultaneous GREEN on conflicting directions.
         """
-        state_entry = cls.get_junction_state(junction_id)
-        current_trip = state_entry["controlling_trip_id"]
+        async with cls._get_junction_lock(junction_id):
+            await cls._evict_stale_or_cancelled_unlocked(junction_id)
 
-        # Check atomic MongoDB reservations
-        active_res = await db.junction_reservations.find_one({
-            "junction_id": junction_id,
-            "status": {"$in": ["RESERVED", "ACTIVE_CROSSING"]}
-        })
-        if active_res:
-            res_trip = str(active_res.get("trip_id"))
-            if res_trip and res_trip != trip_id:
-                state_entry["controlling_trip_id"] = res_trip
-                state_entry["controlling_ambulance_id"] = active_res.get("ambulance_id")
-                current_trip = res_trip
-            elif res_trip == trip_id:
+            state_entry = cls.get_junction_state(junction_id)
+            fifo = state_entry.setdefault("fifo_entries", {})
+            now_mono = time.time()
+            now_iso = datetime.now(timezone.utc).isoformat()
+
+            # Preserve existing arrival timestamp if already registered in FIFO
+            if trip_id not in fifo:
+                fifo[trip_id] = {
+                    "trip_id": trip_id,
+                    "ambulance_id": ambulance_id,
+                    "arrival_timestamp": now_mono,
+                    "arrival_iso": now_iso,
+                    "approach_direction": (approach_direction or "north").lower(),
+                    "destination": destination,
+                    "distance_m": round(distance_m, 1),
+                    "last_seen_at": now_mono,
+                    "status": "QUEUED",
+                }
+            else:
+                fifo[trip_id]["last_seen_at"] = now_mono
+                fifo[trip_id]["distance_m"] = round(distance_m, 1)
+                fifo[trip_id]["ambulance_id"] = ambulance_id
+                if approach_direction:
+                    fifo[trip_id]["approach_direction"] = approach_direction.lower()
+                if destination:
+                    fifo[trip_id]["destination"] = destination
+
+            current_trip = state_entry.get("controlling_trip_id")
+
+            # Sync atomic MongoDB reservations only when DB already has a fresh external holder
+            try:
+                active_res = await db.junction_reservations.find_one({
+                    "junction_id": junction_id,
+                    "status": {"$in": ["RESERVED", "ACTIVE_CROSSING"]}
+                })
+                if isinstance(active_res, dict) and active_res.get("trip_id"):
+                    res_trip = str(active_res.get("trip_id"))
+                    res_ts = active_res.get("updated_at") or active_res.get("created_at")
+                    res_is_stale = False
+                    if isinstance(res_ts, datetime):
+                        res_utc = res_ts if res_ts.tzinfo else res_ts.replace(tzinfo=timezone.utc)
+                        res_is_stale = (datetime.now(timezone.utc) - res_utc).total_seconds() > (cls.GPS_STALE_TIMEOUT_SEC * 2.0)
+
+                    if res_is_stale:
+                        await db.junction_reservations.update_one(
+                            {"junction_id": junction_id, "trip_id": res_trip},
+                            {"$set": {"status": "EXPIRED_STALE", "updated_at": datetime.now(timezone.utc)}},
+                        )
+                    elif ((res_trip in fifo) or ObjectId.is_valid(res_trip)) and ((res_trip != current_trip and res_trip in fifo) or (not current_trip and res_trip != trip_id)):
+                        if await cls._is_trip_still_active(res_trip):
+                            current_trip = res_trip
+                            state_entry["controlling_trip_id"] = res_trip
+                            state_entry["controlling_ambulance_id"] = active_res.get("ambulance_id")
+            except Exception:
+                pass
+
+            # Case 1: Junction idle OR this ambulance is already FIFO #1
+            if not current_trip or current_trip == trip_id:
+                if trip_id in state_entry["waiting_queue"]:
+                    state_entry["waiting_queue"].remove(trip_id)
                 state_entry["controlling_trip_id"] = trip_id
                 state_entry["controlling_ambulance_id"] = ambulance_id
+                if approach_direction:
+                    state_entry["approach_direction"] = approach_direction.lower()
+                fifo[trip_id]["status"] = "CONTROLLING"
+                await cls._sync_fifo_reservation(junction_id, fifo[trip_id], "RESERVED", 1)
                 return {
                     "priority_granted": True,
                     "is_waiting": False,
                     "conflict_status": "NONE",
-                    "reroute_recommended": False
+                    "reroute_recommended": False,
+                    "queue_position": 1,
+                    "queue_length": 1 + len(state_entry["waiting_queue"]),
+                    "arrival_timestamp": fifo[trip_id]["arrival_timestamp"],
                 }
 
-        # Case 1: No other ambulance is using this junction
-        if not current_trip or current_trip == trip_id:
-            state_entry["controlling_trip_id"] = trip_id
-            state_entry["controlling_ambulance_id"] = ambulance_id
+            # Case 2: FIFO #1 is crossing/holding lock -> queue at tail without duplicates
+            if trip_id not in state_entry["waiting_queue"]:
+                state_entry["waiting_queue"].append(trip_id)
+            fifo[trip_id]["status"] = "QUEUED"
+            queue_pos = state_entry["waiting_queue"].index(trip_id) + 2
+            await cls._sync_fifo_reservation(junction_id, fifo[trip_id], "QUEUED", queue_pos)
+
+            eff_speed = max(20.0, speed_kmh)
+            this_eta_sec = distance_m / (eff_speed * (1000.0 / 3600.0))
+            should_reroute = (this_eta_sec > MAX_SAFE_WAIT_SECONDS) and (state_entry["state"] == SignalState.AMBULANCE_CROSSING)
+
+            logger.warning(
+                "FIFO Queue at junction %s: AMB %s queued at #%d behind active AMB %s",
+                junction_id, ambulance_id, queue_pos, state_entry.get("controlling_ambulance_id"),
+            )
+
+            try:
+                await broadcaster.broadcast("corridor:conflict_detected", {
+                    "junctionId": junction_id,
+                    "controllingAmbulanceId": state_entry.get("controlling_ambulance_id"),
+                    "controllingTripId": current_trip,
+                    "waitingAmbulanceId": ambulance_id,
+                    "waitingTripId": trip_id,
+                    "queuePosition": queue_pos,
+                    "estimatedWaitSec": int(this_eta_sec),
+                    "rerouteRecommended": should_reroute,
+                    "timestamp": datetime.utcnow().isoformat(),
+                })
+            except Exception:
+                pass
+            await cls._broadcast_fifo_queue_state(junction_id)
+
             return {
-                "priority_granted": True,
-                "is_waiting": False,
-                "conflict_status": "NONE",
-                "reroute_recommended": False
+                "priority_granted": False,
+                "is_waiting": True,
+                "conflict_status": "WAITING_BEHIND_EMERGENCY",
+                "estimated_wait_sec": int(this_eta_sec),
+                "reroute_recommended": should_reroute,
+                "queue_position": queue_pos,
+                "queue_length": 1 + len(state_entry["waiting_queue"]),
+                "arrival_timestamp": fifo[trip_id]["arrival_timestamp"],
             }
 
-        # Case 2: Another ambulance is currently controlling this junction
-        eff_speed = max(20.0, speed_kmh)  # min 20 km/h assumption
-        this_eta_sec = (distance_m / (eff_speed * (1000.0 / 3600.0)))
+    @classmethod
+    async def _release_junction_unlocked(
+        cls,
+        junction_id: str,
+        released_by_trip_id: str,
+        reason: str = "CLEARED",
+    ) -> Optional[str]:
+        """Must be called while holding _get_junction_lock(junction_id)."""
+        state_entry = cls.get_junction_state(junction_id)
+        fifo = state_entry.setdefault("fifo_entries", {})
+        ctrl_id = state_entry.get("controlling_trip_id")
 
-        # Add this ambulance to waiting queue if not present
-        if trip_id not in state_entry["waiting_queue"]:
-            state_entry["waiting_queue"].append(trip_id)
+        # Mark releasing trip in DB & remove from queue cleanly
+        fifo.pop(released_by_trip_id, None)
+        if released_by_trip_id in state_entry["waiting_queue"]:
+            state_entry["waiting_queue"].remove(released_by_trip_id)
+        try:
+            now = datetime.now(timezone.utc)
+            await db.junction_reservations.update_one(
+                {"junction_id": junction_id, "trip_id": released_by_trip_id},
+                {"$set": {"status": reason, "cleared_at": now, "updated_at": now}},
+            )
+        except Exception:
+            pass
 
-        # Evaluate if waiting delay is acceptable or if rerouting is genuinely warranted
-        should_reroute = (this_eta_sec > MAX_SAFE_WAIT_SECONDS) and (state_entry["state"] == SignalState.AMBULANCE_CROSSING)
+        # If a queued trip (not controller) was removed, simply re-index & broadcast
+        if ctrl_id != released_by_trip_id:
+            for idx, q_tid in enumerate(state_entry["waiting_queue"], start=2):
+                if q_tid in fifo:
+                    await cls._sync_fifo_reservation(junction_id, fifo[q_tid], "QUEUED", idx)
+            await cls._broadcast_fifo_queue_state(junction_id)
+            return ctrl_id
 
-        logger.warning(
-            "Conflict at junction %s: AMB %s waiting behind active AMB %s (ETA: %.1fs)",
-            junction_id, ambulance_id, state_entry["controlling_ambulance_id"], this_eta_sec
-        )
+        # Controller cleared/cancelled -> restore normal briefly, then promote next healthy FIFO waiter
+        prev_amb = state_entry.get("controlling_ambulance_id") or "AMB"
+        prev_dir = state_entry.get("approach_direction") or "north"
+        state_entry["controlling_trip_id"] = None
+        state_entry["controlling_ambulance_id"] = None
+        state_entry["approach_direction"] = None
 
-        # Notify dashboards of conflict
-        await broadcaster.broadcast("corridor:conflict_detected", {
-            "junctionId": junction_id,
-            "controllingAmbulanceId": state_entry["controlling_ambulance_id"],
-            "waitingAmbulanceId": ambulance_id,
-            "waitingTripId": trip_id,
-            "estimatedWaitSec": int(this_eta_sec),
-            "rerouteRecommended": should_reroute,
-            "timestamp": datetime.utcnow().isoformat()
-        })
+        promoted_trip_id: Optional[str] = None
+        while state_entry["waiting_queue"]:
+            candidate_tid = state_entry["waiting_queue"].pop(0)
+            if not await cls._is_trip_still_active(candidate_tid):
+                fifo.pop(candidate_tid, None)
+                continue
+            cand_meta = fifo.get(candidate_tid) or {}
+            cand_amb = cand_meta.get("ambulance_id") or state_entry.get("controlling_ambulance_id")
+            cand_dir = (cand_meta.get("approach_direction") or "north").lower()
 
-        return {
-            "priority_granted": False,
-            "is_waiting": True,
-            "conflict_status": "WAITING_BEHIND_EMERGENCY",
-            "estimated_wait_sec": int(this_eta_sec),
-            "reroute_recommended": should_reroute
-        }
+            state_entry["controlling_trip_id"] = candidate_tid
+            state_entry["controlling_ambulance_id"] = cand_amb
+            state_entry["approach_direction"] = cand_dir
+            if candidate_tid in fifo:
+                fifo[candidate_tid]["status"] = "CONTROLLING"
+                await cls._sync_fifo_reservation(junction_id, fifo[candidate_tid], "RESERVED", 1)
+
+            # Re-index remaining waiters
+            for idx, q_tid in enumerate(state_entry["waiting_queue"], start=2):
+                if q_tid in fifo:
+                    await cls._sync_fifo_reservation(junction_id, fifo[q_tid], "QUEUED", idx)
+
+            # Immediately transition lights to GREEN+BLUE ONLY for promoted FIFO ambulance!
+            try:
+                await cls._transition_junction_state(
+                    junction_id=junction_id,
+                    new_state=SignalState.EMERGENCY_ACTIVE,
+                    trip_id=candidate_tid,
+                    ambulance_id=str(cand_amb or "AMB"),
+                    approach_dir=cand_dir,
+                )
+            except Exception:
+                pass
+            promoted_trip_id = candidate_tid
+            logger.info("FIFO promoted trip %s (%s approach) at junction %s", candidate_tid, cand_dir, junction_id)
+            break
+
+        if not promoted_trip_id:
+            try:
+                await cls._transition_junction_state(
+                    junction_id=junction_id,
+                    new_state=SignalState.NORMAL,
+                    trip_id=released_by_trip_id,
+                    ambulance_id=str(prev_amb),
+                    approach_dir=prev_dir,
+                )
+            except Exception:
+                pass
+
+        await cls._broadcast_fifo_queue_state(junction_id)
+        return promoted_trip_id
 
     @classmethod
-    async def _release_junction(cls, junction_id: str, released_by_trip_id: str):
-        """Release junction lock and grant access to next waiting ambulance in queue."""
-        state_entry = cls.get_junction_state(junction_id)
-        if state_entry["controlling_trip_id"] == released_by_trip_id:
-            state_entry["controlling_trip_id"] = None
-            state_entry["controlling_ambulance_id"] = None
+    async def _release_junction(cls, junction_id: str, released_by_trip_id: str) -> Optional[str]:
+        """Release junction lock and promote next waiting ambulance in strict FIFO order."""
+        async with cls._get_junction_lock(junction_id):
+            return await cls._release_junction_unlocked(junction_id, released_by_trip_id, reason="CLEARED")
 
-        if state_entry["waiting_queue"]:
-            next_trip_id = state_entry["waiting_queue"].pop(0)
-            state_entry["controlling_trip_id"] = next_trip_id
-            logger.info("Promoted waiting trip %s to controller of junction %s", next_trip_id, junction_id)
+    @classmethod
+    async def release_trip_from_all_queues(cls, trip_id: str, reason: str = "CANCELLED") -> None:
+        """
+        Safely remove a cancelled, completed, or rerouted trip from EVERY junction FIFO queue
+        and promote the next waiting ambulance wherever this trip was active controller.
+        """
+        for j_id in list(cls._junction_states.keys()):
+            async with cls._get_junction_lock(j_id):
+                state_entry = cls.get_junction_state(j_id)
+                if (
+                    state_entry.get("controlling_trip_id") == trip_id
+                    or trip_id in state_entry.get("waiting_queue", [])
+                    or trip_id in (state_entry.get("fifo_entries") or {})
+                ):
+                    await cls._release_junction_unlocked(j_id, trip_id, reason=reason)
+
+    @classmethod
+    def get_all_fifo_queues(cls) -> List[Dict[str, Any]]:
+        """Return live per-junction FIFO queues and signal light states for TMC / API visibility."""
+        result: List[Dict[str, Any]] = []
+        for j_id, state_entry in cls._junction_states.items():
+            queue = cls._build_ordered_queue_snapshot(state_entry)
+            if state_entry.get("controlling_trip_id") or queue or state_entry.get("state") != SignalState.NORMAL:
+                result.append({
+                    "junction_id": j_id,
+                    "state": state_entry.get("state"),
+                    "controlling_trip_id": state_entry.get("controlling_trip_id"),
+                    "controlling_ambulance_id": state_entry.get("controlling_ambulance_id"),
+                    "approach_direction": state_entry.get("approach_direction"),
+                    "lights": state_entry.get("lights"),
+                    "queue": queue,
+                    "queue_length": len(queue),
+                })
+        return result
 
     @classmethod
     async def handle_route_deviation(
@@ -577,30 +913,33 @@ class CorridorIntelligenceService:
         new_route_coords: List[List[float]]
     ) -> List[Dict[str, Any]]:
         """
-        Handles ambulance route deviation:
-        - Releases any previously preempted signals no longer on the route.
-        - Calculates the fresh upcoming junction sequence along the new path.
+        Handles ambulance route deviation or cancellation:
+        - Releases any previously preempted signals & FIFO queue entries no longer on the new route.
+        - Promotes queued FIFO ambulances cleanly if this trip left a junction lock.
+        - Calculates fresh upcoming junction sequence along the new path (if non-empty).
         """
-        # Find trip
+        # Release FIFO & signal locks for junctions no longer in the new route (or all junctions if clearing)
+        new_sequence = await cls.map_route_to_junction_sequence(new_route_coords) if new_route_coords else []
+        new_junction_ids = {j.get("junction_id") for j in new_sequence}
+
+        for j_id in list(cls._junction_states.keys()):
+            if j_id not in new_junction_ids:
+                async with cls._get_junction_lock(j_id):
+                    state_entry = cls.get_junction_state(j_id)
+                    if (
+                        state_entry.get("controlling_trip_id") == trip_id
+                        or trip_id in state_entry.get("waiting_queue", [])
+                        or trip_id in (state_entry.get("fifo_entries") or {})
+                    ):
+                        await cls._release_junction_unlocked(j_id, trip_id, reason="ROUTE_CHANGED")
+
+        if not new_route_coords or not ObjectId.is_valid(str(trip_id)):
+            return new_sequence
+
         trip = await db.trips.find_one({"_id": ObjectId(trip_id)})
         if not trip:
             return []
 
-        # Release any active junctions
-        old_sequence = trip.get("junctionSequence") or []
-        for j in old_sequence:
-            j_id = j.get("junction_id")
-            if j_id in cls._junction_states and cls._junction_states[j_id]["controlling_trip_id"] == trip_id:
-                await cls._transition_junction_state(
-                    junction_id=j_id,
-                    new_state=SignalState.NORMAL,
-                    trip_id=trip_id,
-                    ambulance_id=trip.get("ambulanceNumber", "AMB"),
-                    approach_dir=j.get("approach_direction", "north")
-                )
-
-        # Re-compute new sequence
-        new_sequence = await cls.map_route_to_junction_sequence(new_route_coords)
         await db.trips.update_one(
             {"_id": ObjectId(trip_id)},
             {"$set": {
@@ -615,7 +954,7 @@ class CorridorIntelligenceService:
             "newJunctionsCount": len(new_sequence),
             "nextJunction": new_sequence[0]["name"] if new_sequence else "Direct to Hospital",
             "timestamp": datetime.utcnow().isoformat()
-        })
+        }, target_trip_id=trip_id)
 
         return new_sequence
 
