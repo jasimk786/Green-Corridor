@@ -1002,6 +1002,19 @@ async def get_active_conflicts(request: Request):
     }
 
 
+@router.get("/coordination/queues", summary="Get live per-junction FIFO coordination queues")
+async def get_fifo_queues(request: Request):
+    """Returns strict per-junction FIFO waiting queues and active controlling ambulances."""
+    from app.services.corridor_intelligence_service import CorridorIntelligenceService
+    queues = CorridorIntelligenceService.get_all_fifo_queues()
+    return {
+        "status": "OK",
+        "junctions": queues,
+        "count": len(queues),
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+    }
+
+
 @router.get("/{junction_id}/reservations", summary="Get reservations for a specific junction")
 async def get_junction_reservations(junction_id: str, request: Request):
     """Returns active, queued, and recent reservations for the given junction."""
@@ -1034,6 +1047,11 @@ async def manual_release_reservation(junction_id: str, request: Request):
         {"junction_id": junction_id, "status": {"$in": ["RESERVED", "ACTIVE_CROSSING"]}},
         {"$set": {"status": "MANUALLY_RELEASED", "cleared_at": now, "updated_at": now}}
     )
+
+    from app.services.corridor_intelligence_service import CorridorIntelligenceService
+    state_entry = CorridorIntelligenceService.get_junction_state(junction_id)
+    if state_entry.get("controlling_trip_id"):
+        await CorridorIntelligenceService._release_junction(junction_id, str(state_entry["controlling_trip_id"]))
 
     await broadcaster.broadcast("junction_cleared", {
         "junctionId": junction_id,

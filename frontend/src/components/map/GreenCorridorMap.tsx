@@ -103,6 +103,14 @@ export interface MapAmbulanceItem {
   destination?: string;
 }
 
+export interface MapRouteItem {
+  id: string;
+  coordinates: [number, number][]; // [[lat, lng], ...]
+  color?: string;
+  label?: string;
+  isSelected?: boolean;
+}
+
 export interface GreenCorridorMapProps {
   center?: [number, number]; // [lat, lng]
   zoom?: number;
@@ -119,6 +127,7 @@ export interface GreenCorridorMapProps {
   selectedHospitalId?: string | null;
   onSelectHospital?: (hospital: MapHospital) => void;
   routeCoordinates?: [number, number][]; // [[lat, lng], ...]
+  routes?: MapRouteItem[]; // Multiple simultaneously active routes (each rendered independently)
   originalRouteCoordinates?: [number, number][]; // [[lat, lng], ...] for comparing auto-rerouted paths
   conflicts?: Array<{ junctionId: string; conflictReason?: string; primaryAmbulanceId?: string; secondaryAmbulanceId?: string }>;
   routeColor?: string;
@@ -131,6 +140,7 @@ export interface GreenCorridorMapProps {
   interactive?: boolean;
   onMapClick?: (coords: [number, number]) => void;
   recenterNonce?: number;
+  onFollowModeChange?: (following: boolean) => void;
 }
 
 // Professional Google Maps-style Navigation raster style (CartoDB Voyager + OpenStreetMap)
@@ -178,6 +188,7 @@ export const GreenCorridorMap: React.FC<GreenCorridorMapProps> = ({
   selectedHospitalId,
   onSelectHospital,
   routeCoordinates = [],
+  routes = [],
   originalRouteCoordinates = [],
   conflicts = [],
   routeColor = '#2563eb',
@@ -190,21 +201,31 @@ export const GreenCorridorMap: React.FC<GreenCorridorMapProps> = ({
   interactive = true,
   onMapClick,
   recenterNonce,
+  onFollowModeChange,
 }) => {
   const mapContainerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<maplibregl.Map | null>(null);
   const ambulanceMarkerRef = useRef<maplibregl.Marker | null>(null);
   const ambulanceElRef = useRef<HTMLDivElement | null>(null);
   const prevAmbulancePosRef = useRef<[number, number] | null>(null);
+  const currentRenderedPosRef = useRef<[number, number] | null>(null);
+  const lastAmbUpdateMsRef = useRef<number>(0);
+  const lastFollowCameraMsRef = useRef<number>(0);
   const animFrameIdRef = useRef<number | null>(null);
   const currentAngleRef = useRef<number>(0);
   const multiAmbulanceMarkersRef = useRef<Map<string, maplibregl.Marker>>(new Map());
+  const multiAnimStateRef = useRef<Map<string, { rafId: number | null; renderedPos: [number, number]; angle: number; lastMs: number }>>(new Map());
   const hospitalMarkersRef = useRef<Map<string, maplibregl.Marker>>(new Map());
   const signalMarkersRef = useRef<Map<string, maplibregl.Marker>>(new Map());
   const junctionMarkersRef = useRef<Map<string, maplibregl.Marker>>(new Map());
   const incidentMarkersRef = useRef<maplibregl.Marker[]>([]);
   const userLocationMarkerRef = useRef<maplibregl.Marker | null>(null);
   const hasAutoCenteredRef = useRef<boolean>(false);
+  const followModeRef = useRef<boolean>(true);
+  const isUserInteractingRef = useRef<boolean>(false);
+  const lastFittedRouteSigRef = useRef<string>('');
+  const onFollowModeChangeRef = useRef(onFollowModeChange);
+  onFollowModeChangeRef.current = onFollowModeChange;
 
   // State controls
   const [liveJunctions, setLiveJunctions] = useState<Junction[]>(
@@ -316,6 +337,47 @@ export const GreenCorridorMap: React.FC<GreenCorridorMapProps> = ({
         });
       }
 
+      // Add Multi-Ambulance Simultaneous Routes Source & Layers
+      if (!map.getSource('multi-active-routes')) {
+        map.addSource('multi-active-routes', {
+          type: 'geojson',
+          data: {
+            type: 'FeatureCollection',
+            features: [],
+          },
+        });
+
+        map.addLayer({
+          id: 'multi-active-routes-casing',
+          type: 'line',
+          source: 'multi-active-routes',
+          layout: {
+            'line-join': 'round',
+            'line-cap': 'round',
+          },
+          paint: {
+            'line-color': '#0f172a',
+            'line-width': 7,
+            'line-opacity': 0.35,
+          },
+        });
+
+        map.addLayer({
+          id: 'multi-active-routes-line',
+          type: 'line',
+          source: 'multi-active-routes',
+          layout: {
+            'line-join': 'round',
+            'line-cap': 'round',
+          },
+          paint: {
+            'line-color': ['coalesce', ['get', 'color'], '#2563eb'],
+            'line-width': ['coalesce', ['get', 'width'], 4.5],
+            'line-opacity': 0.85,
+          },
+        });
+      }
+
       // Add Original Route Source & Layer (Dashed Orange Line for comparison after auto-reroute)
       if (!map.getSource('original-route')) {
         map.addSource('original-route', {
@@ -413,12 +475,46 @@ export const GreenCorridorMap: React.FC<GreenCorridorMapProps> = ({
       }
     });
 
-    // Detect user manual pan/zoom to gently disengage follow mode without fighting user
-    map.on('dragstart', () => setFollowMode(false));
-    map.on('wheel', () => setFollowMode(false));
-    map.on('touchstart', () => setFollowMode(false));
+    // Synchronously disengage follow mode on ANY manual user pan/drag/zoom so camera never snaps back
+    const disengageFollow = () => {
+      if (followModeRef.current) {
+        followModeRef.current = false;
+        setFollowMode(false);
+        onFollowModeChangeRef.current?.(false);
+      }
+      map.stop();
+    };
+
+    map.on('mousedown', () => {
+      isUserInteractingRef.current = true;
+      disengageFollow();
+    });
+    map.on('touchstart', () => {
+      isUserInteractingRef.current = true;
+      disengageFollow();
+    });
+    map.on('dragstart', () => {
+      isUserInteractingRef.current = true;
+      disengageFollow();
+    });
+    map.on('dragend', () => {
+      isUserInteractingRef.current = false;
+    });
+    map.on('mouseup', () => {
+      isUserInteractingRef.current = false;
+    });
+    map.on('touchend', () => {
+      isUserInteractingRef.current = false;
+    });
+    map.on('wheel', () => disengageFollow());
     map.on('zoomstart', (e) => {
-      if (e.originalEvent) setFollowMode(false);
+      if (e.originalEvent) disengageFollow();
+    });
+    map.on('pitchstart', (e) => {
+      if (e.originalEvent) disengageFollow();
+    });
+    map.on('rotatestart', (e) => {
+      if (e.originalEvent) disengageFollow();
     });
     map.on('click', (e) => {
       if (onMapClick) {
@@ -434,6 +530,14 @@ export const GreenCorridorMap: React.FC<GreenCorridorMapProps> = ({
       signalMarkersRef.current.clear();
       multiAmbulanceMarkersRef.current.forEach((m) => m.remove());
       multiAmbulanceMarkersRef.current.clear();
+      multiAnimStateRef.current.forEach((st) => {
+        if (st.rafId) cancelAnimationFrame(st.rafId);
+      });
+      multiAnimStateRef.current.clear();
+      if (animFrameIdRef.current) {
+        cancelAnimationFrame(animFrameIdRef.current);
+        animFrameIdRef.current = null;
+      }
       incidentMarkersRef.current.forEach((m) => m.remove());
       incidentMarkersRef.current = [];
       if (userLocationMarkerRef.current) {
@@ -625,44 +729,62 @@ export const GreenCorridorMap: React.FC<GreenCorridorMapProps> = ({
         .addTo(map);
 
       prevAmbulancePosRef.current = [lat, lng];
+      currentRenderedPosRef.current = [lat, lng];
+      lastAmbUpdateMsRef.current = performance.now();
       currentAngleRef.current = bearing;
     } else {
-      // Smooth coordinate interpolation (gliding along road between GPS ticks)
+      const nowPerf = performance.now();
+      const dtIncoming = lastAmbUpdateMsRef.current ? nowPerf - lastAmbUpdateMsRef.current : 250;
+      lastAmbUpdateMsRef.current = nowPerf;
+
+      // Smooth velocity-matched glide starting from the exact live rendered position (never snaps back)
       if (animFrameIdRef.current) {
         cancelAnimationFrame(animFrameIdRef.current);
+        animFrameIdRef.current = null;
       }
 
-      const prev = prevAmbulancePosRef.current;
-      if (prev && (prev[0] !== lat || prev[1] !== lng)) {
-        const startLat = prev[0];
-        const startLng = prev[1];
+      const startPos = currentRenderedPosRef.current || prevAmbulancePosRef.current || [lat, lng];
+      if (startPos[0] !== lat || startPos[1] !== lng) {
+        const startLat = startPos[0];
+        const startLng = startPos[1];
         const targetLat = lat;
         const targetLng = lng;
-        const startTime = performance.now();
-        const durationMs = 320; // Silky smooth 320ms transition
 
-        const animateGlide = (currentTime: number) => {
-          const elapsed = currentTime - startTime;
-          const t = Math.min(1, elapsed / durationMs);
-          const easeOut = t * (2 - t); // Quadratic ease-out
+        // If high-frequency simulation frames (<90ms), move directly without stacking lag;
+        // otherwise smoothly interpolate across the update cadence.
+        if (dtIncoming < 90) {
+          ambulanceMarkerRef.current.setLngLat([targetLng, targetLat]);
+          currentRenderedPosRef.current = [targetLat, targetLng];
+          prevAmbulancePosRef.current = [targetLat, targetLng];
+        } else {
+          const startTime = nowPerf;
+          const durationMs = Math.max(110, Math.min(900, dtIncoming * 0.92));
 
-          const curLng = startLng + (targetLng - startLng) * easeOut;
-          const curLat = startLat + (targetLat - startLat) * easeOut;
+          const animateGlide = (currentTime: number) => {
+            const elapsed = currentTime - startTime;
+            const t = Math.min(1, elapsed / durationMs);
+            const curLng = startLng + (targetLng - startLng) * t;
+            const curLat = startLat + (targetLat - startLat) * t;
 
-          if (ambulanceMarkerRef.current) {
-            ambulanceMarkerRef.current.setLngLat([curLng, curLat]);
-          }
+            currentRenderedPosRef.current = [curLat, curLng];
+            if (ambulanceMarkerRef.current) {
+              ambulanceMarkerRef.current.setLngLat([curLng, curLat]);
+            }
 
-          if (t < 1) {
-            animFrameIdRef.current = requestAnimationFrame(animateGlide);
-          } else {
-            prevAmbulancePosRef.current = [targetLat, targetLng];
-          }
-        };
+            if (t < 1) {
+              animFrameIdRef.current = requestAnimationFrame(animateGlide);
+            } else {
+              animFrameIdRef.current = null;
+              currentRenderedPosRef.current = [targetLat, targetLng];
+              prevAmbulancePosRef.current = [targetLat, targetLng];
+            }
+          };
 
-        animFrameIdRef.current = requestAnimationFrame(animateGlide);
+          animFrameIdRef.current = requestAnimationFrame(animateGlide);
+        }
       } else {
         ambulanceMarkerRef.current.setLngLat([lng, lat]);
+        currentRenderedPosRef.current = [lat, lng];
         prevAmbulancePosRef.current = [lat, lng];
       }
 
@@ -670,23 +792,35 @@ export const GreenCorridorMap: React.FC<GreenCorridorMapProps> = ({
         const inner = ambulanceElRef.current.querySelector('.ambulance-icon-inner') as HTMLElement;
         if (inner) {
           inner.style.backgroundColor = isEmergency ? '#dc2626' : '#2563eb';
-          // Smooth unwrapped shortest angular path rotation
-          const diff = ((bearing - currentAngleRef.current + 180) % 360) - 180;
+          inner.style.transition = 'background-color 0.3s ease, transform 0.14s linear';
+          // Safe shortest unwrapped angular delta across 0°/360° North boundary
+          const diff = ((((bearing - currentAngleRef.current) % 360) + 540) % 360) - 180;
           currentAngleRef.current += diff;
           inner.style.transform = `rotate(${currentAngleRef.current}deg)`;
         }
       }
     }
 
-    // Follow camera mode with 3D Cockpit Pitch & Bearing support
-    if (followMode) {
-      map.easeTo({
-        center: [lng, lat],
-        pitch: is3DMode ? 58 : 0,
-        bearing: is3DMode ? bearing : 0,
-        duration: 450,
-        easing: (t) => t * (2 - t),
-      });
+    // Follow camera mode synchronized strictly with synchronous ref (never interrupts active drag)
+    if (followModeRef.current && !isUserInteractingRef.current) {
+      const cameraNow = performance.now();
+      const cameraDt = lastFollowCameraMsRef.current ? cameraNow - lastFollowCameraMsRef.current : 500;
+      lastFollowCameraMsRef.current = cameraNow;
+      if (cameraDt < 90) {
+        map.jumpTo({
+          center: [lng, lat],
+          pitch: is3DMode ? 58 : 0,
+          bearing: is3DMode ? bearing : 0,
+        });
+      } else {
+        map.easeTo({
+          center: [lng, lat],
+          pitch: is3DMode ? 58 : 0,
+          bearing: is3DMode ? bearing : 0,
+          duration: 280,
+          easing: (t) => t,
+        });
+      }
     }
   }, [ambulancePosition, bearing, speedKmh, isEmergency, followMode, isMapReady]);
 
@@ -812,7 +946,10 @@ export const GreenCorridorMap: React.FC<GreenCorridorMapProps> = ({
       : [center[1], center[0]];
 
     if (target && Number.isFinite(target[0]) && Number.isFinite(target[1])) {
+      followModeRef.current = true;
+      isUserInteractingRef.current = false;
       setFollowMode(true);
+      onFollowModeChangeRef.current?.(true);
       mapRef.current.flyTo({
         center: target as [number, number],
         zoom: Math.max(15.5, mapRef.current.getZoom()),
@@ -834,6 +971,9 @@ export const GreenCorridorMap: React.FC<GreenCorridorMapProps> = ({
       if (!incomingIds.has(id)) {
         marker.remove();
         currentMap.delete(id);
+        const st = multiAnimStateRef.current.get(id);
+        if (st?.rafId) cancelAnimationFrame(st.rafId);
+        multiAnimStateRef.current.delete(id);
       }
     });
 
@@ -874,8 +1014,47 @@ export const GreenCorridorMap: React.FC<GreenCorridorMapProps> = ({
           .addTo(map);
 
         currentMap.set(a.id, marker);
+        multiAnimStateRef.current.set(a.id, {
+          rafId: null,
+          renderedPos: [a.position[0], a.position[1]],
+          angle: a.bearing ?? 0,
+          lastMs: performance.now(),
+        });
       } else {
-        marker.setLngLat([a.position[1], a.position[0]]);
+        const st = multiAnimStateRef.current.get(a.id) || {
+          rafId: null,
+          renderedPos: [a.position[0], a.position[1]] as [number, number],
+          angle: a.bearing ?? 0,
+          lastMs: performance.now(),
+        };
+        const [targetLat, targetLng] = a.position;
+        if (st.renderedPos[0] !== targetLat || st.renderedPos[1] !== targetLng) {
+          if (st.rafId) cancelAnimationFrame(st.rafId);
+          const nowPerf = performance.now();
+          const dtIncoming = nowPerf - st.lastMs;
+          st.lastMs = nowPerf;
+          const startLat = st.renderedPos[0];
+          const startLng = st.renderedPos[1];
+          const durMs = Math.max(180, Math.min(1200, dtIncoming * 0.9 || 600));
+          const activeMarker = marker;
+
+          const glideFleet = (ts: number) => {
+            const frac = Math.min(1, (ts - nowPerf) / durMs);
+            const curLat = startLat + (targetLat - startLat) * frac;
+            const curLng = startLng + (targetLng - startLng) * frac;
+            st.renderedPos = [curLat, curLng];
+            activeMarker.setLngLat([curLng, curLat]);
+            if (frac < 1) {
+              st.rafId = requestAnimationFrame(glideFleet);
+            } else {
+              st.rafId = null;
+              st.renderedPos = [targetLat, targetLng];
+            }
+          };
+          st.rafId = requestAnimationFrame(glideFleet);
+        }
+        multiAnimStateRef.current.set(a.id, st);
+
         const el = marker.getElement();
         el.style.backgroundColor = isEm ? '#dc2626' : '#2563eb';
         el.innerText = isEm ? '!' : 'A';
@@ -907,11 +1086,15 @@ export const GreenCorridorMap: React.FC<GreenCorridorMapProps> = ({
           map.setPaintProperty('active-route-line', 'line-color', routeColor);
         }
 
-        // Auto-frame active navigation route only when NOT in follow mode
-        if (lineCoords.length > 1 && !followMode) {
+        // Auto-frame active navigation route ONCE per newly computed route, only if not following/dragging
+        const routeSig = `${lineCoords.length}:${lineCoords[0][0].toFixed(4)},${lineCoords[0][1].toFixed(4)}:${lineCoords[lineCoords.length - 1][0].toFixed(4)},${lineCoords[lineCoords.length - 1][1].toFixed(4)}`;
+        if (lineCoords.length > 1 && routeSig !== lastFittedRouteSigRef.current && !followModeRef.current && !isUserInteractingRef.current) {
+          lastFittedRouteSigRef.current = routeSig;
           const bounds = new maplibregl.LngLatBounds();
           lineCoords.forEach((pt) => bounds.extend(pt as [number, number]));
           map.fitBounds(bounds, { padding: 60, maxZoom: 16, duration: 800 });
+        } else if (routeSig !== lastFittedRouteSigRef.current) {
+          lastFittedRouteSigRef.current = routeSig;
         }
       } else {
         source.setData({
@@ -947,7 +1130,30 @@ export const GreenCorridorMap: React.FC<GreenCorridorMapProps> = ({
         });
       }
     }
-  }, [routeCoordinates, originalRouteCoordinates, routeColor, isMapReady]);
+
+    const multiSource = map.getSource('multi-active-routes') as maplibregl.GeoJSONSource;
+    if (multiSource) {
+      const features = (routes || [])
+        .filter((r) => Array.isArray(r.coordinates) && r.coordinates.length > 1)
+        .map((r) => ({
+          type: 'Feature' as const,
+          properties: {
+            id: r.id,
+            color: r.color || '#2563eb',
+            width: r.isSelected ? 5.5 : 4,
+            label: r.label || '',
+          },
+          geometry: {
+            type: 'LineString' as const,
+            coordinates: r.coordinates.map((c) => [c[1], c[0]]),
+          },
+        }));
+      multiSource.setData({
+        type: 'FeatureCollection',
+        features,
+      });
+    }
+  }, [routeCoordinates, routes, originalRouteCoordinates, routeColor, isMapReady]);
 
   // Helper for hospital marker styling based on healthcare category
   const getHospitalStyle = (h: MapHospital, isSelected: boolean, isNearest: boolean) => {
@@ -1423,7 +1629,10 @@ export const GreenCorridorMap: React.FC<GreenCorridorMapProps> = ({
   const handleRecenter = () => {
     const map = mapRef.current;
     if (!map) return;
+    followModeRef.current = true;
+    isUserInteractingRef.current = false;
     setFollowMode(true);
+    onFollowModeChangeRef.current?.(true);
     const target = ambulancePosition
       ? [ambulancePosition[1], ambulancePosition[0]]
       : userLocation
@@ -1443,7 +1652,10 @@ export const GreenCorridorMap: React.FC<GreenCorridorMapProps> = ({
     const map = mapRef.current;
     if (!map) return;
     if (next) {
+      followModeRef.current = true;
+      isUserInteractingRef.current = false;
       setFollowMode(true);
+      onFollowModeChangeRef.current?.(true);
       map.easeTo({
         pitch: 58,
         bearing: bearing || map.getBearing(),

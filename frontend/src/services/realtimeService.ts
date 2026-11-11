@@ -94,6 +94,9 @@ class RealtimeService {
         'junction_cleared',
         'corridor:conflict_detected',
         'corridor:route_recalculated',
+        'route:alternative_activated',
+        'route:road_conflict_detected',
+        'junction:fifo_queue_updated',
       ];
 
       eventNames.forEach((eventName) => {

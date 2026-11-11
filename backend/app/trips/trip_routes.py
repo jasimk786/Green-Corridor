@@ -183,9 +183,9 @@ async def _sync_ambulance_availability(ambulance_number: Optional[str], new_stat
 
 
 async def _release_trip_corridor_resources(trip_id: str) -> None:
-    """Release junction signal locks and active multi-ambulance reservations for a trip."""
+    """Release junction signal locks, FIFO queue entries, and multi-ambulance reservations for a trip."""
     try:
-        await CorridorIntelligenceService.handle_route_deviation(trip_id, [])
+        await CorridorIntelligenceService.release_trip_from_all_queues(trip_id, reason="RELEASED")
     except Exception as ce:
         print(f"Error releasing corridor state for trip {trip_id}: {ce}")
     try:
@@ -219,6 +219,8 @@ class TripStartPayload(BaseModel):
     ambulanceNumber: Optional[str] = Field(None, description="Ambulance vehicle number")
     driverId: Optional[str] = Field(None, description="Driver user ID")
     driverName: Optional[str] = Field(None, description="Driver name")
+    sessionId: Optional[str] = Field(None, description="Unique browser/tab ambulance session ID")
+    replaceTripId: Optional[str] = Field(None, description="Optional previous trip ID to explicitly supersede")
     emergencyReason: Optional[str] = Field(None, description="Emergency trip reason")
     routeCoordinates: Optional[list] = Field(None, description="Approved route coordinate list [[lat, lng], ...]")
 
@@ -227,8 +229,10 @@ class LocationUpdatePayload(BaseModel):
     tripId: str = Field(..., description="Active trip ID")
     latitude: float = Field(..., description="Current latitude")
     longitude: float = Field(..., description="Current longitude")
-    heading: Optional[int] = Field(0, description="Compass heading in degrees (0-360)")
+    heading: Optional[float] = Field(0, description="Compass heading in degrees (0-360)")
     speedKmh: Optional[float] = Field(None, description="Current speed in km/h")
+    movementMode: Optional[str] = Field("REAL_GPS", description="Movement source mode: REAL_GPS or SIMULATION")
+    routeDistanceTravelledKm: Optional[float] = Field(None, description="Cumulative route distance travelled in km")
     timestamp: Optional[int] = Field(None, description="GPS timestamp in milliseconds")
     gpsAccuracyM: Optional[float] = Field(None, description="GPS accuracy in meters")
     batteryLevel: Optional[float] = Field(None, description="Device battery percentage")
@@ -269,6 +273,18 @@ class RouteSwitchPayload(BaseModel):
     toEtaMin: Optional[float] = Field(None, description="New route ETA in minutes")
     trafficLevel: Optional[str] = Field(None, description="Traffic level prompting reroute")
     redSignals: Optional[int] = Field(None, description="Red signal count on previous route")
+    newRouteCoordinates: Optional[list] = Field(None, description="Recalculated polyline coordinates [[lat, lng], ...]")
+    distanceKm: Optional[float] = Field(None, description="Recalculated route distance in km")
+
+
+class HospitalChangePayload(BaseModel):
+    tripId: str = Field(..., description="Active trip ID")
+    hospitalId: Optional[str] = Field(None, description="New destination hospital ID")
+    hospitalName: str = Field(..., description="New destination hospital name")
+    hospitalAddress: Optional[str] = Field(None, description="New destination hospital address")
+    destination: dict = Field(..., description="{'latitude': float, 'longitude': float}")
+    route: Optional[dict] = Field(None, description="New route metadata {distanceKm, etaMin}")
+    routeCoordinates: Optional[list] = Field(None, description="New route polyline coordinates [[lat, lng], ...]")
 
 
 class DriverExplanationPayload(BaseModel):
@@ -330,26 +346,47 @@ async def start_trip(payload: TripStartPayload, request: Request):
 
     ambulance_num = payload.ambulanceNumber or (driver.get("ambulanceNumber") if driver else None) or (driver.get("ambulanceId") if driver else None) or "KA-09-EM-108"
 
-    # Auto-conclude any stale previous trips for this driver or ambulance so starting a trip never deadlocks
-    clean_filters = []
-    if driver:
-        clean_filters.extend([{"driverId": str(driver.get("_id"))}, {"driverCode": str(driver.get("driverId", ""))}])
-    if driver_id:
-        clean_filters.append({"driverId": str(driver_id)})
-    if ambulance_num and ambulance_num != "UNKNOWN":
-        clean_filters.append({"ambulanceNumber": ambulance_num})
-
-    if clean_filters:
+    # Only conclude a prior ACTIVE trip belonging to THIS exact browser/session (or explicit replaceTripId).
+    # Never cancel another simultaneous ambulance or another user's active route!
+    if payload.replaceTripId and ObjectId.is_valid(str(payload.replaceTripId)):
         await db.trips.update_many(
-            {"$or": clean_filters, "status": "ACTIVE"},
+            {"_id": ObjectId(payload.replaceTripId), "status": "ACTIVE"},
             {"$set": {
                 "status": "COMPLETED",
                 "completedAt": datetime.utcnow(),
-                "completionReason": "SUPERSEDED_BY_NEW_TRIP",
+                "completionReason": "SUPERSEDED_BY_SAME_SESSION",
                 "emergencyActive": False,
-                "updatedAt": datetime.utcnow()
+                "updatedAt": datetime.utcnow(),
             }}
         )
+        await _release_trip_corridor_resources(str(payload.replaceTripId))
+    elif payload.sessionId:
+        prev_session_trips = await db.trips.find({"sessionId": payload.sessionId, "status": "ACTIVE"}).to_list(length=10)
+        if isinstance(prev_session_trips, list):
+            for prev_t in prev_session_trips:
+                if isinstance(prev_t, dict) and prev_t.get("_id"):
+                    await _release_trip_corridor_resources(str(prev_t["_id"]))
+        await db.trips.update_many(
+            {"sessionId": payload.sessionId, "status": "ACTIVE"},
+            {"$set": {
+                "status": "COMPLETED",
+                "completedAt": datetime.utcnow(),
+                "completionReason": "SUPERSEDED_BY_SAME_SESSION",
+                "emergencyActive": False,
+                "updatedAt": datetime.utcnow(),
+            }}
+        )
+
+    # Ensure simultaneous users sharing a demo fallback vehicle get independent IDs
+    if payload.sessionId:
+        existing_other = await db.trips.find_one({
+            "ambulanceNumber": ambulance_num,
+            "status": "ACTIVE",
+            "sessionId": {"$ne": payload.sessionId},
+        })
+        if isinstance(existing_other, dict) and existing_other.get("_id"):
+            suffix = str(payload.sessionId).strip()[-4:].upper()
+            ambulance_num = f"{ambulance_num}-{suffix}"
 
     hospital = None
     hospital_name = payload.hospitalName or "Unknown Hospital"
@@ -427,6 +464,9 @@ async def start_trip(payload: TripStartPayload, request: Request):
         "authorizedAt": now,
         "authorizedBy": mo_name,
         "approvedRouteCoordinates": payload.routeCoordinates or [],
+        "routeCoordinates": payload.routeCoordinates or [],
+        "originalRouteCoordinates": payload.routeCoordinates or [],
+        "sessionId": payload.sessionId,
         "activeViolationsCount": 0,
         "hasViolations": False,
         "route": {
@@ -495,6 +535,13 @@ async def start_trip(payload: TripStartPayload, request: Request):
     except Exception as e:
         print(f"Broadcast trip:started error: {e}")
 
+    try:
+        import asyncio
+        from app.services.route_management_service import RouteManagementService
+        asyncio.create_task(RouteManagementService.coordinate_active_routes(trigger_trip_id=str(res.inserted_id)))
+    except Exception:
+        pass
+
     return doc_to_dict(trip)
 
 
@@ -504,6 +551,14 @@ async def location_update(payload: LocationUpdatePayload, request: Request):
     user_id, role = _require_driver_or_admin(request)
     GEOFENCE_AUTO_END_KM = 0.12
 
+    # Validate coordinate legality (reject NaN, out-of-range, or Null Island 0,0)
+    if (
+        not (-90.0 <= payload.latitude <= 90.0)
+        or not (-180.0 <= payload.longitude <= 180.0)
+        or (abs(payload.latitude) < 0.0001 and abs(payload.longitude) < 0.0001)
+    ):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid GPS coordinates")
+
     try:
         trip_oid = ObjectId(payload.tripId)
     except Exception:
@@ -511,22 +566,123 @@ async def location_update(payload: LocationUpdatePayload, request: Request):
 
     active_trip = await db.trips.find_one({"_id": trip_oid, "status": "ACTIVE"})
     if not active_trip:
-        # Check if already ended
         ended = await db.trips.find_one({"_id": trip_oid})
         if ended:
             return {"status": "Trip completed", "autoEnded": True}
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Active trip not found")
 
+    now_ms = int(datetime.utcnow().timestamp() * 1000)
+    incoming_ts = int(payload.timestamp) if payload.timestamp is not None else now_ms
+    requested_mode = str(payload.movementMode or "REAL_GPS").strip().upper()
+    if requested_mode not in {"REAL_GPS", "SIMULATION"}:
+        requested_mode = "REAL_GPS"
+
+    prev_loc = active_trip.get("lastLocation") or {}
+    prev_ts = prev_loc.get("timestamp")
+    prev_mode = str(active_trip.get("movementMode") or prev_loc.get("movementMode") or "").upper()
+
+    # Reject out-of-order / outdated updates by timestamp
+    if prev_ts is not None and incoming_ts < int(prev_ts):
+        return {
+            "status": "Ignored stale out-of-order GPS update",
+            "ignored": True,
+            "reason": "STALE_TIMESTAMP",
+            "distanceTravelledKm": active_trip.get("distanceTravelledKm", 0.0),
+            "remainingDistanceKm": active_trip.get("remainingDistanceKm"),
+            "remainingEtaMin": active_trip.get("remainingEtaMin"),
+        }
+
+    # Mode isolation: SIMULATION updates must NEVER overwrite active REAL_GPS hardware telemetry
+    if requested_mode == "SIMULATION" and prev_mode == "REAL_GPS" and prev_ts is not None:
+        if (incoming_ts - int(prev_ts)) < 15000 and str(prev_loc.get("source") or "").startswith("esp32"):
+            return {
+                "status": "Ignored simulation update while real hardware GPS is active",
+                "ignored": True,
+                "reason": "REAL_GPS_PRIORITY",
+                "movementMode": "REAL_GPS",
+            }
+
+    # Real GPS reliability checks: accuracy & jump rejection
+    delta_step_km = 0.0
+    if prev_loc.get("latitude") is not None and prev_loc.get("longitude") is not None:
+        try:
+            delta_step_km = calculate_distance_km(
+                float(prev_loc["latitude"]),
+                float(prev_loc["longitude"]),
+                payload.latitude,
+                payload.longitude,
+            )
+        except Exception:
+            delta_step_km = 0.0
+
+    if requested_mode == "REAL_GPS":
+        if payload.gpsAccuracyM is not None and payload.gpsAccuracyM > 250.0 and prev_loc.get("latitude") is not None:
+            return {
+                "status": "Ignored poor-accuracy GPS fix; holding last confirmed location",
+                "ignored": True,
+                "reason": "POOR_GPS_ACCURACY",
+                "gpsAccuracyM": payload.gpsAccuracyM,
+            }
+        if prev_ts is not None and prev_loc.get("latitude") is not None:
+            dt_hr = max(0.0001, (incoming_ts - int(prev_ts)) / 3600000.0)
+            implied_kmh = delta_step_km / dt_hr
+            if (incoming_ts - int(prev_ts)) < 15000 and delta_step_km > 0.35 and implied_kmh > 220.0:
+                return {
+                    "status": "Ignored unrealistic GPS jump; holding last confirmed location",
+                    "ignored": True,
+                    "reason": "UNREALISTIC_GPS_JUMP",
+                }
+
     doc = {
         "tripId": payload.tripId,
         "latitude": payload.latitude,
         "longitude": payload.longitude,
-        "timestamp": payload.timestamp or int(datetime.utcnow().timestamp() * 1000),
+        "timestamp": incoming_ts,
+        "heading": float(payload.heading or 0),
+        "speedKmh": payload.speedKmh,
+        "movementMode": requested_mode,
         "gpsAccuracyM": payload.gpsAccuracyM,
         "batteryLevel": payload.batteryLevel,
         "signalType": payload.signalType,
     }
-    await db.trip_locations.insert_one(doc)
+
+    # Skip redundant DB point inserts for identical stationary pings (<2m & <8s)
+    is_duplicate_static = (
+        delta_step_km < 0.002
+        and prev_ts is not None
+        and (incoming_ts - int(prev_ts)) < 8000
+    )
+    if not is_duplicate_static:
+        await db.trip_locations.insert_one(doc)
+
+    # Derive reliable heading & speed
+    computed_heading = int(round(float(payload.heading or 0))) % 360
+    if (payload.heading is None or payload.heading == 0) and delta_step_km >= 0.002 and prev_loc.get("latitude") is not None:
+        try:
+            computed_heading = int(round(CorridorIntelligenceService.calculate_bearing(
+                float(prev_loc["latitude"]),
+                float(prev_loc["longitude"]),
+                payload.latitude,
+                payload.longitude,
+            ))) % 360
+        except Exception:
+            pass
+
+    live_speed_kmh = 0
+    if payload.speedKmh is not None and payload.speedKmh >= 0:
+        live_speed_kmh = int(round(min(150.0, float(payload.speedKmh))))
+    elif prev_ts is not None and (incoming_ts - int(prev_ts)) > 200 and delta_step_km >= 0.002:
+        t_diff_hr = (incoming_ts - int(prev_ts)) / 3600000.0
+        calc_speed = int(delta_step_km / t_diff_hr)
+        if 0 <= calc_speed < 150:
+            live_speed_kmh = calc_speed
+
+    # Cumulative distance travelled monotonically along the trip
+    prev_travelled = float(active_trip.get("distanceTravelledKm") or 0.0)
+    if payload.routeDistanceTravelledKm is not None and payload.routeDistanceTravelledKm >= prev_travelled:
+        travelled_km = round(float(payload.routeDistanceTravelledKm), 2)
+    else:
+        travelled_km = round(prev_travelled + (delta_step_km if delta_step_km >= 0.002 else 0.0), 2)
 
     destination = active_trip.get("destination") or {}
     dest_lat = destination.get("latitude")
@@ -547,42 +703,21 @@ async def location_update(payload: LocationUpdatePayload, request: Request):
             dest_lng,
         )
 
-        # Calculate distance travelled from start
-        start_loc = active_trip.get("startLocation") or {}
-        travelled_km = 0.0
-        try:
-            s_lat = float(start_loc.get("latitude"))
-            s_lng = float(start_loc.get("longitude"))
-            travelled_km = round(calculate_distance_km(s_lat, s_lng, payload.latitude, payload.longitude), 2)
-        except Exception:
-            travelled_km = 0.0
-
-        # Calculate live speed from recent points
-        recent_pts = await db.trip_locations.find({"tripId": payload.tripId}).sort("timestamp", -1).limit(3).to_list(length=3)
-        live_speed_kmh = 0
-        if len(recent_pts) >= 2:
-            try:
-                p1, p2 = recent_pts[0], recent_pts[1]
-                t_diff_hr = abs(int(p1.get("timestamp", 0)) - int(p2.get("timestamp", 0))) / 3600000.0
-                if t_diff_hr > 0.0001:
-                    d_pts_km = calculate_distance_km(float(p1["latitude"]), float(p1["longitude"]), float(p2["latitude"]), float(p2["longitude"]))
-                    calc_speed = int(d_pts_km / t_diff_hr)
-                    if 0 < calc_speed < 150:
-                        live_speed_kmh = calc_speed
-            except Exception:
-                live_speed_kmh = 0
-
-        rem_eta_min = max(1, int(round((distance_to_destination_km / 35.0) * 60.0)))
+        ref_speed_kmh = max(20.0, float(live_speed_kmh or 35.0))
+        rem_eta_min = max(1, int(round((distance_to_destination_km / ref_speed_kmh) * 60.0)))
 
         # Update lastLocation in trip
         await db.trips.update_one(
             {"_id": active_trip.get("_id")},
             {"$set": {
+                "movementMode": requested_mode,
                 "lastLocation": {
                     "latitude": payload.latitude,
                     "longitude": payload.longitude,
-                    "timestamp": doc["timestamp"],
+                    "timestamp": incoming_ts,
                     "speedKmh": live_speed_kmh,
+                    "heading": computed_heading,
+                    "movementMode": requested_mode,
                     "accuracyM": payload.gpsAccuracyM,
                 },
                 "distanceTravelledKm": travelled_km,
@@ -595,28 +730,28 @@ async def location_update(payload: LocationUpdatePayload, request: Request):
         # Real-time Route-Aware Corridor Intelligence & Signal Preemption
         corridor_info = None
         try:
-            h_deg = int(payload.heading or 0)
             corridor_info = await CorridorIntelligenceService.evaluate_ambulance_progress(
                 trip=active_trip,
                 latitude=payload.latitude,
                 longitude=payload.longitude,
                 speed_kmh=live_speed_kmh,
-                heading=h_deg
+                heading=computed_heading
             )
         except Exception as ci_err:
             print(f"Corridor intelligence evaluation error: {ci_err}")
 
-        # Smart Ambulance Misuse & Deviation Detection
-        try:
-            await MisuseDetectionService.analyze_location_update(
-                trip=active_trip,
-                latitude=payload.latitude,
-                longitude=payload.longitude,
-                gps_accuracy_m=payload.gpsAccuracyM,
-                speed_kmh=live_speed_kmh,
-            )
-        except Exception as misuse_err:
-            logger.error("Misuse detection error on trip %s: %s", payload.tripId, misuse_err)
+        # Smart Ambulance Misuse & Deviation Detection (for REAL_GPS trips)
+        if requested_mode == "REAL_GPS":
+            try:
+                await MisuseDetectionService.analyze_location_update(
+                    trip=active_trip,
+                    latitude=payload.latitude,
+                    longitude=payload.longitude,
+                    gps_accuracy_m=payload.gpsAccuracyM,
+                    speed_kmh=live_speed_kmh,
+                )
+            except Exception as misuse_err:
+                logger.error("Misuse detection error on trip %s: %s", payload.tripId, misuse_err)
 
         # Check hospital arrival geofence (120m)
         if distance_to_destination_km <= GEOFENCE_AUTO_END_KM:
@@ -639,7 +774,7 @@ async def location_update(payload: LocationUpdatePayload, request: Request):
                         "endLocation": {
                             "latitude": payload.latitude,
                             "longitude": payload.longitude,
-                            "timestamp": doc["timestamp"],
+                            "timestamp": incoming_ts,
                         },
                     }
                 },
@@ -684,13 +819,15 @@ async def location_update(payload: LocationUpdatePayload, request: Request):
             except Exception:
                 pass
 
-        # Broadcast live location update to TMC and MO
+        # Broadcast live location update consistently to all connected dashboards
         try:
             await broadcaster.broadcast("ambulance:location_updated", {
                 "tripId": payload.tripId,
                 "latitude": payload.latitude,
                 "longitude": payload.longitude,
+                "heading": computed_heading,
                 "speedKmh": live_speed_kmh,
+                "movementMode": requested_mode,
                 "distanceTravelledKm": travelled_km,
                 "remainingDistanceKm": round(distance_to_destination_km, 2),
                 "etaMin": rem_eta_min,
@@ -698,7 +835,7 @@ async def location_update(payload: LocationUpdatePayload, request: Request):
                 "driverName": active_trip.get("driverName"),
                 "hospitalName": active_trip.get("hospitalName"),
                 "destination": active_trip.get("destination"),
-                "timestamp": doc["timestamp"],
+                "timestamp": incoming_ts,
                 "gpsAccuracyM": payload.gpsAccuracyM,
                 "batteryLevel": payload.batteryLevel,
                 "signalType": payload.signalType,
@@ -711,6 +848,8 @@ async def location_update(payload: LocationUpdatePayload, request: Request):
             "status": "Location updated",
             "distanceToDestinationKm": distance_to_destination_km,
             "speedKmh": live_speed_kmh,
+            "heading": computed_heading,
+            "movementMode": requested_mode,
             "distanceTravelledKm": travelled_km,
             "remainingEtaMin": rem_eta_min,
         }
@@ -1054,14 +1193,41 @@ async def route_switch(payload: RouteSwitchPayload, request: Request):
 
     if payload.toEtaMin is not None:
         route["etaMin"] = payload.toEtaMin
+    if payload.distanceKm is not None:
+        route["distanceKm"] = payload.distanceKm
 
     if payload.toRouteLabel:
         route["note"] = f"Rerouted to {payload.toRouteLabel}: {event['reason']}"
 
+    update_fields: dict = {"route": route, "updatedAt": switched_at}
+    if payload.newRouteCoordinates and isinstance(payload.newRouteCoordinates, list):
+        update_fields["routeCoordinates"] = payload.newRouteCoordinates
+        update_fields["approvedRouteCoordinates"] = payload.newRouteCoordinates
+        if not trip.get("originalRouteCoordinates") and trip.get("routeCoordinates"):
+            update_fields["originalRouteCoordinates"] = trip.get("routeCoordinates")
+        update_fields["activeRouteType"] = "REROUTED"
+        if payload.toEtaMin is not None:
+            update_fields["remainingEtaMin"] = payload.toEtaMin
+        if payload.distanceKm is not None:
+            update_fields["remainingDistanceKm"] = payload.distanceKm
+
     await db.trips.update_one(
         {"_id": trip.get("_id")},
-        {"$set": {"route": route}},
+        {"$set": update_fields},
     )
+
+    if payload.newRouteCoordinates and isinstance(payload.newRouteCoordinates, list):
+        try:
+            await CorridorIntelligenceService.handle_route_deviation(payload.tripId, payload.newRouteCoordinates)
+        except Exception:
+            pass
+
+    try:
+        import asyncio
+        from app.services.route_management_service import RouteManagementService
+        asyncio.create_task(RouteManagementService.coordinate_active_routes(trigger_trip_id=payload.tripId))
+    except Exception:
+        pass
 
     try:
         await broadcaster.broadcast("ambulance:route_changed", {
@@ -1076,15 +1242,106 @@ async def route_switch(payload: RouteSwitchPayload, request: Request):
             "switchedAt": event["switchedAt"],
             "ambulanceNumber": trip.get("ambulanceNumber"),
             "hospitalName": trip.get("hospitalName"),
+            "newRouteCoordinates": payload.newRouteCoordinates,
+            "distanceKm": payload.distanceKm,
         }, target_trip_id=payload.tripId)
     except Exception as e:
         print(f"Broadcast route_changed error: {e}")
 
     return {
         "status": "Route switch recorded",
+        "tripId": payload.tripId,
+        "hospitalName": trip.get("hospitalName"),
         "switchCount": switch_count,
         "lastSwitchedAt": route.get("lastSwitchedAt"),
     }
+
+
+@router.post("/change-hospital", summary="Independently Change Single Trip Destination Hospital")
+async def change_trip_hospital(payload: HospitalChangePayload, request: Request):
+    """
+    Changes the hospital destination and route ONLY for `payload.tripId`.
+    Never modifies, cancels, or overrides any other simultaneously active trip.
+    """
+    user_id, role = _require_driver_or_admin(request)
+    try:
+        trip_oid = ObjectId(payload.tripId)
+    except Exception:
+        trip_oid = None
+
+    trip_filter = {"_id": trip_oid} if trip_oid else {"_id": payload.tripId}
+    trip = await db.trips.find_one(trip_filter)
+    if not trip:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Trip not found")
+    if trip.get("status") != "ACTIVE":
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Trip is no longer active")
+
+    if role == "driver":
+        trip_driver_id = str(trip.get("driverId") or "")
+        trip_driver_code = str(trip.get("driverCode") or "")
+        if trip_driver_id != str(user_id) and trip_driver_code != str(user_id):
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Not authorized to modify another driver's trip")
+
+    now = datetime.utcnow()
+    update_doc: dict = {
+        "hospitalId": payload.hospitalId,
+        "hospitalName": payload.hospitalName,
+        "hospitalAddress": payload.hospitalAddress,
+        "destination": payload.destination,
+        "updatedAt": now,
+    }
+    if payload.route is not None:
+        update_doc["route"] = payload.route
+        if payload.route.get("distanceKm") is not None:
+            update_doc["remainingDistanceKm"] = payload.route.get("distanceKm")
+        if payload.route.get("etaMin") is not None:
+            update_doc["remainingEtaMin"] = payload.route.get("etaMin")
+    if payload.routeCoordinates and isinstance(payload.routeCoordinates, list):
+        update_doc["routeCoordinates"] = payload.routeCoordinates
+        update_doc["approvedRouteCoordinates"] = payload.routeCoordinates
+        update_doc["originalRouteCoordinates"] = payload.routeCoordinates
+        update_doc["activeRouteType"] = "PRIMARY"
+
+    await db.trips.update_one({"_id": trip.get("_id")}, {"$set": update_doc})
+
+    if payload.routeCoordinates and isinstance(payload.routeCoordinates, list):
+        try:
+            await CorridorIntelligenceService.handle_route_deviation(payload.tripId, payload.routeCoordinates)
+        except Exception:
+            pass
+
+    # Re-evaluate route geometry cleanly without cancelling any other ambulance
+    try:
+        import asyncio
+        from app.services.route_management_service import RouteManagementService
+        asyncio.create_task(RouteManagementService.coordinate_active_routes(trigger_trip_id=payload.tripId))
+    except Exception:
+        pass
+
+    try:
+        await broadcaster.broadcast("ambulance:destination_change_approved", {
+            "tripId": payload.tripId,
+            "ambulanceNumber": trip.get("ambulanceNumber"),
+            "hospitalId": payload.hospitalId,
+            "hospitalName": payload.hospitalName,
+            "destinationLat": payload.destination.get("latitude"),
+            "destinationLng": payload.destination.get("longitude"),
+            "routeCoordinates": payload.routeCoordinates,
+            "decidedAt": now.isoformat(),
+        }, target_trip_id=payload.tripId)
+    except Exception as e:
+        print(f"Broadcast change-hospital error: {e}")
+
+    updated = await db.trips.find_one({"_id": trip.get("_id")})
+    return {"success": True, "trip": doc_to_dict(updated) if isinstance(updated, dict) else {"id": payload.tripId, **update_doc}}
+
+
+@router.get("/route-conflicts", summary="Analyze Active Multi-Ambulance Route Geometry Conflicts")
+async def get_active_route_conflicts(request: Request):
+    _require_auth(request)
+    from app.services.route_management_service import RouteManagementService
+    conflicts = await RouteManagementService.coordinate_active_routes()
+    return {"count": len(conflicts), "conflicts": conflicts}
 
 
 @router.get("/check-heartbeat/{trip_id}", summary="Check GPS Heartbeat")
