@@ -27,6 +27,7 @@ import {
 	pauseSimulation,
 	stopSimulation,
 	advanceSimulation,
+	interpolatePositionAlongRoute,
 	rerouteSimulationSession,
 	createInitialRealGpsState,
 	evaluateIncomingGpsFix,
@@ -831,6 +832,9 @@ const DriverDashboard: React.FC = () => {
 	);
 	const selectedHospitalRef = useRef<NearbyHospital | null>(null);
 	const triggerDestinationArrivalRef = useRef<((hospital: NearbyHospital, overrideDistanceKm?: number) => Promise<void>) | null>(null);
+	const triggerAutomaticRerouteRef = useRef<((currPos: [number, number], hospital: NearbyHospital) => Promise<void>) | null>(null);
+	const trafficSignalsRef = useRef<TrafficSignal[]>([]);
+	const lastRerouteFailedTimeRef = useRef<number>(0);
 	const routeCoordinatesRef = useRef<[number, number][]>([]);
 	const watchIdRef = useRef<number | null>(null);
 	const latestPositionRef = useRef<[number, number] | null>(null);
@@ -1320,20 +1324,27 @@ const DriverDashboard: React.FC = () => {
 				setRouteInfo({ distanceKm: updatedDistKm, durationMin: updatedEtaMin });
 			}
 
-			if (currentRoute && currentRoute.length > 1) {
-				const crossTrackM = calculateCrossTrackDistanceMeters(nextPosition, currentRoute);
-				const deviationThresholdM = Math.max(70, (accuracyM || 20) + 35);
+			if (fixMode === 'REAL_GPS' && currentRoute && currentRoute.length > 1) {
+				// Ignore inaccurate GPS readings so signal spikes never trigger false route recalculation
+				const isReliableFix = accuracyM === null || accuracyM <= 65;
+				if (isReliableFix) {
+					const crossTrackM = calculateCrossTrackDistanceMeters(nextPosition, currentRoute);
+					const deviationThresholdM = Math.max(70, (accuracyM || 20) + 35);
+					const requiredConsecutive = crossTrackM > Math.max(120, deviationThresholdM * 1.5) ? 2 : 3;
 
-				if (crossTrackM > deviationThresholdM) {
-					consecutiveDeviationsRef.current += 1;
-					if (consecutiveDeviationsRef.current >= 2) {
-						consecutiveDeviationsRef.current = 0;
-						if (!isReroutingRef.current && (now - lastRerouteTimeRef.current > 8000)) {
-							void triggerAutomaticReroute(nextPosition, currentHospital);
+					if (crossTrackM > deviationThresholdM) {
+						consecutiveDeviationsRef.current += 1;
+						if (consecutiveDeviationsRef.current >= requiredConsecutive) {
+							consecutiveDeviationsRef.current = 0;
+							const cooldownOk = (now - lastRerouteTimeRef.current) > 12000;
+							const failureBackoffOk = (now - lastRerouteFailedTimeRef.current) > 15000;
+							if (!isReroutingRef.current && cooldownOk && failureBackoffOk) {
+								void triggerAutomaticRerouteRef.current?.(nextPosition, currentHospital);
+							}
 						}
+					} else {
+						consecutiveDeviationsRef.current = 0;
 					}
-				} else {
-					consecutiveDeviationsRef.current = 0;
 				}
 			}
 		}
@@ -1640,7 +1651,10 @@ const DriverDashboard: React.FC = () => {
 	};
 	triggerDestinationArrivalRef.current = triggerDestinationArrival;
 
+	trafficSignalsRef.current = trafficSignals;
+
 	const triggerAutomaticReroute = async (currPos: [number, number], hospital: NearbyHospital) => {
+		if (isReroutingRef.current) return;
 		isReroutingRef.current = true;
 		lastRerouteTimeRef.current = Date.now();
 		setIsRerouting(true);
@@ -1658,10 +1672,21 @@ const DriverDashboard: React.FC = () => {
 				hospital.latitude,
 				hospital.longitude
 			);
-			const candidates = buildRouteCandidates(routes, trafficSignals);
+			const candidates = buildRouteCandidates(routes, trafficSignalsRef.current);
 			const bestRoute = candidates[0];
+			const isValidNewRoute = Boolean(
+				bestRoute &&
+				Array.isArray(bestRoute.coordinates) &&
+				bestRoute.coordinates.length >= 2 &&
+				Number.isFinite(bestRoute.distanceKm) &&
+				bestRoute.distanceKm > 0 &&
+				bestRoute.coordinates.every(
+					(pt) => Array.isArray(pt) && pt.length >= 2 && Number.isFinite(pt[0]) && Number.isFinite(pt[1])
+				)
+			);
 
-			if (bestRoute && bestRoute.coordinates.length > 1) {
+			if (isValidNewRoute && bestRoute) {
+				// Replace outdated route ONLY after valid new route is confirmed
 				setRouteCandidates(candidates);
 				setActiveRouteIndex(0);
 				setRouteCoordinates(bestRoute.coordinates);
@@ -1684,9 +1709,10 @@ const DriverDashboard: React.FC = () => {
 				});
 				speakDriverAlert('New route calculated successfully.');
 
-				if (activeTripId) {
+				const liveTripId = activeTripIdRef.current;
+				if (liveTripId) {
 					setRouteSwitchMeta((prev) => ({ count: prev.count + 1, lastReason: 'Automatic GPS route recalculation' }));
-					void tripApi.reportRouteSwitch(activeTripId, {
+					void tripApi.reportRouteSwitch(liveTripId, {
 						reason: 'Automatic GPS route deviation recalculation',
 						fromRouteLabel: 'Previous Route',
 						toRouteLabel: bestRoute.label,
@@ -1697,10 +1723,15 @@ const DriverDashboard: React.FC = () => {
 						redSignals: bestRoute.traffic.redSignals,
 					}).catch(() => { });
 				}
+			} else {
+				// Retain previous valid route when recalculation returns empty/invalid data
+				lastRerouteFailedTimeRef.current = Date.now();
+				setRerouteMessage('Retaining current route; retrying shortly.');
 			}
 		} catch (err) {
 			console.warn('[Automatic Reroute Warning]', err);
-			setRerouteMessage('Unable to calculate new road path. Continuing direct.');
+			lastRerouteFailedTimeRef.current = Date.now();
+			setRerouteMessage('Unable to calculate new road path. Retaining current route.');
 		} finally {
 			setIsRerouting(false);
 			isReroutingRef.current = false;
@@ -1709,6 +1740,7 @@ const DriverDashboard: React.FC = () => {
 			}, 4000);
 		}
 	};
+	triggerAutomaticRerouteRef.current = triggerAutomaticReroute;
 
 
 
@@ -1831,6 +1863,7 @@ const DriverDashboard: React.FC = () => {
 			lastSentLng = pos[1];
 			lastSentAt = nowMs;
 
+			const activeSim = movementModeRef.current === 'SIMULATION' ? simSessionRef.current : null;
 			tripApi
 				.updateLocation(activeTripId, {
 					latitude: pos[0],
@@ -1845,6 +1878,13 @@ const DriverDashboard: React.FC = () => {
 					gpsAccuracyM: gpsAccuracyM ?? undefined,
 					batteryLevel: batteryLevel ?? undefined,
 					signalType,
+					...(activeSim
+						? {
+							simulationStatus: activeSim.status,
+							simulationSpeedKmh: activeSim.speedKmh,
+							simulationTraveledMeters: activeSim.traveledMeters,
+						}
+						: {}),
 				})
 				.then((response) => {
 					if (response?.autoEnded) {
@@ -1919,7 +1959,7 @@ const DriverDashboard: React.FC = () => {
 				return;
 			}
 
-			const { session: nextSession, point } = advanceSimulation(session, performance.now());
+			const { session: nextSession, point } = advanceSimulation(session, Date.now());
 			simSessionRef.current = nextSession;
 
 			if (!point) {
@@ -1988,6 +2028,191 @@ const DriverDashboard: React.FC = () => {
 		return () => stopSimRafLoop();
 	}, [stopSimRafLoop]);
 
+	// Best-effort Screen Wake Lock while an active trip or simulation is running
+	useEffect(() => {
+		if (!isSimulatingDrive && !activeTripId) {
+			return;
+		}
+		let wakeLockSentinel: any = null;
+		let disposed = false;
+
+		const acquireWakeLock = async () => {
+			if (disposed || typeof navigator === 'undefined' || !('wakeLock' in navigator)) return;
+			if (document.visibilityState !== 'visible') return;
+			try {
+				wakeLockSentinel = await (navigator as any).wakeLock.request('screen');
+			} catch {
+				// Ignore unsupported/battery-saver rejections
+			}
+		};
+
+		const handleVis = () => {
+			if (document.visibilityState === 'visible') {
+				void acquireWakeLock();
+			}
+		};
+
+		void acquireWakeLock();
+		document.addEventListener('visibilitychange', handleVis);
+		return () => {
+			disposed = true;
+			document.removeEventListener('visibilitychange', handleVis);
+			try {
+				void wakeLockSentinel?.release?.();
+			} catch {
+				// Ignore release errors
+			}
+		};
+	}, [isSimulatingDrive, activeTripId]);
+
+	// Foreground resync on unlock / tab return: reconnect SSE, catch up Simulation by elapsed time, or refresh Real GPS
+	useEffect(() => {
+		const syncOnForeground = async () => {
+			if (typeof document !== 'undefined' && document.visibilityState !== 'visible') {
+				return;
+			}
+
+			const tripId = activeTripIdRef.current;
+			realtimeService.connect(tripId || undefined);
+
+			if (movementModeRef.current === 'SIMULATION' && simSessionRef.current?.status === 'RUNNING') {
+				const nowMs = Date.now();
+				let { session: caughtUp, point } = advanceSimulation(
+					simSessionRef.current,
+					nowMs,
+					Number.POSITIVE_INFINITY
+				);
+
+				if (tripId) {
+					try {
+						const remoteTrip = await tripApi.getStatus(tripId);
+						if (remoteTrip?.status === 'COMPLETED') {
+							stopSimRafLoop();
+							simSessionRef.current = { ...caughtUp, status: 'COMPLETED', lastTickMs: null };
+							setIsSimulatingDrive(false);
+							setIsSimPaused(false);
+							setCurrentSpeedKmh(0);
+							setActiveTripId(null);
+							activeTripIdRef.current = null;
+							sessionStorage.removeItem('activeTripId');
+							setStartedHospitalId(null);
+							setCorridorProgress(null);
+							setHasArrived(true);
+							const hosp = selectedHospitalRef.current;
+							setArrivalModalData({
+								hospitalName: remoteTrip.hospitalName || hosp?.name || 'Destination Hospital',
+								hospitalAddress: hosp?.address,
+								completedAt: remoteTrip.completedAt
+									? new Date(remoteTrip.completedAt).toLocaleTimeString()
+									: new Date().toLocaleTimeString(),
+								distanceKm: remoteTrip.totalDistanceKm ?? Number(((caughtUp.traveledMeters || 0) / 1000).toFixed(2)),
+								durationMin: remoteTrip.totalDurationMin,
+							});
+							return;
+						}
+
+						const remoteMeters = Number(remoteTrip?.simulationState?.traveledMeters ?? 0);
+						if (caughtUp.profile && remoteMeters > caughtUp.traveledMeters) {
+							const remotePt = interpolatePositionAlongRoute(caughtUp.profile, remoteMeters);
+							caughtUp = {
+								...caughtUp,
+								traveledMeters: remotePt.traveledMeters,
+								lastTickMs: nowMs,
+								currentLat: remotePt.lat,
+								currentLng: remotePt.lng,
+								bearing: remotePt.bearing,
+								status: remotePt.arrived ? 'COMPLETED' : 'RUNNING',
+							};
+							point = remotePt;
+						}
+					} catch {
+						// Continue with local elapsed-time catch-up if offline
+					}
+				}
+
+				simSessionRef.current = caughtUp;
+				if (point) {
+					bearingRef.current = point.bearing;
+					speedKmhRef.current = point.arrived ? 0 : Math.round(caughtUp.speedKmh);
+					latestPositionRef.current = [point.lat, point.lng];
+					setCurrentPosition([point.lat, point.lng]);
+					setBearing(point.bearing);
+					setCurrentSpeedKmh(speedKmhRef.current);
+
+					const traveledKm = Number((point.traveledMeters / 1000).toFixed(2));
+					const remainingKm = Number((point.remainingMeters / 1000).toFixed(2));
+					const etaMin = point.arrived
+						? 0
+						: Math.max(1, Math.round((remainingKm / Math.max(15, caughtUp.speedKmh)) * 60));
+					setCumulativeTravelledKm(traveledKm);
+					setRouteInfo({ distanceKm: remainingKm, durationMin: etaMin });
+					setLastGpsUpdateMs(nowMs);
+					setLocationMessage('Simulation (Corridor Drive)');
+
+					if (point.arrived) {
+						stopSimRafLoop();
+						setIsSimulatingDrive(false);
+						setIsSimPaused(false);
+						setCurrentSpeedKmh(0);
+						handleProcessGpsFix(point.lat, point.lng, 2, 0, 'Arrival', 'SIMULATION', point.bearing, nowMs);
+						const hosp = selectedHospitalRef.current;
+						if (hosp && activeTripIdRef.current && triggerDestinationArrivalRef.current) {
+							void triggerDestinationArrivalRef.current(hosp, traveledKm);
+						}
+						return;
+					}
+				}
+				startSimRafLoop();
+				return;
+			}
+
+			if (movementModeRef.current === 'REAL_GPS') {
+				void refreshGpsLocation();
+				if (tripId) {
+					try {
+						const remoteTrip = await tripApi.getStatus(tripId);
+						if (remoteTrip?.status === 'COMPLETED') {
+							setActiveTripId(null);
+							activeTripIdRef.current = null;
+							sessionStorage.removeItem('activeTripId');
+							setStartedHospitalId(null);
+							setCorridorProgress(null);
+							setHasArrived(true);
+							const hosp = selectedHospitalRef.current;
+							setArrivalModalData({
+								hospitalName: remoteTrip.hospitalName || hosp?.name || 'Destination Hospital',
+								hospitalAddress: hosp?.address,
+								completedAt: remoteTrip.completedAt
+									? new Date(remoteTrip.completedAt).toLocaleTimeString()
+									: new Date().toLocaleTimeString(),
+								distanceKm: remoteTrip.totalDistanceKm,
+								durationMin: remoteTrip.totalDurationMin,
+							});
+						}
+					} catch {
+						// Ignore transient network errors on resume
+					}
+				}
+			}
+		};
+
+		const handleVisibility = () => {
+			if (document.visibilityState === 'visible') {
+				void syncOnForeground();
+			}
+		};
+		const handlePageShow = () => void syncOnForeground();
+
+		document.addEventListener('visibilitychange', handleVisibility);
+		window.addEventListener('pageshow', handlePageShow);
+		window.addEventListener('focus', handlePageShow);
+		return () => {
+			document.removeEventListener('visibilitychange', handleVisibility);
+			window.removeEventListener('pageshow', handlePageShow);
+			window.removeEventListener('focus', handlePageShow);
+		};
+	}, [stopSimRafLoop, startSimRafLoop, handleProcessGpsFix, refreshGpsLocation]);
+
 	// Keep active/paused simulation smoothly projected if corridor route is recalculated mid-drive
 	useEffect(() => {
 		if ((isSimulatingDrive || isSimPaused) && simSessionRef.current && routeCoordinates.length >= 2) {
@@ -2011,10 +2236,24 @@ const DriverDashboard: React.FC = () => {
 				? simSessionRef.current
 				: createSimulationSession(unitId, activeRoute, simSpeedKmhRef.current);
 
-		const nowMs = performance.now();
+		const nowMs = Date.now();
 		const nextSession = startOrResumeSimulation(baseSession, activeRoute, nowMs, simSpeedKmhRef.current);
 		simSessionRef.current = nextSession;
 		movementModeRef.current = 'SIMULATION';
+
+		if (activeTripIdRef.current && nextSession.currentLat !== null && nextSession.currentLng !== null) {
+			void tripApi.updateLocation(activeTripIdRef.current, {
+				latitude: nextSession.currentLat,
+				longitude: nextSession.currentLng,
+				timestamp: nowMs,
+				heading: nextSession.bearing,
+				speedKmh: Math.round(nextSession.speedKmh),
+				movementMode: 'SIMULATION',
+				simulationStatus: nextSession.status,
+				simulationSpeedKmh: nextSession.speedKmh,
+				simulationTraveledMeters: nextSession.traveledMeters,
+			}).catch(() => {});
+		}
 
 		if (!wasPaused) {
 			setActiveManeuverIndex(0);
@@ -2042,6 +2281,23 @@ const DriverDashboard: React.FC = () => {
 		stopSimRafLoop();
 		if (simSessionRef.current) {
 			simSessionRef.current = pauseSimulation(simSessionRef.current);
+			if (
+				activeTripIdRef.current &&
+				simSessionRef.current.currentLat !== null &&
+				simSessionRef.current.currentLng !== null
+			) {
+				void tripApi.updateLocation(activeTripIdRef.current, {
+					latitude: simSessionRef.current.currentLat,
+					longitude: simSessionRef.current.currentLng,
+					timestamp: Date.now(),
+					heading: simSessionRef.current.bearing,
+					speedKmh: 0,
+					movementMode: 'SIMULATION',
+					simulationStatus: 'PAUSED',
+					simulationSpeedKmh: simSessionRef.current.speedKmh,
+					simulationTraveledMeters: simSessionRef.current.traveledMeters,
+				}).catch(() => {});
+			}
 		}
 		setIsSimulatingDrive(false);
 		setIsSimPaused(true);
@@ -2056,6 +2312,23 @@ const DriverDashboard: React.FC = () => {
 		const activeRoute = routeCoordinatesRef.current.length >= 2 ? routeCoordinatesRef.current : routeCoordinates;
 		if (simSessionRef.current) {
 			simSessionRef.current = stopSimulation(simSessionRef.current);
+			if (
+				activeTripIdRef.current &&
+				simSessionRef.current.currentLat !== null &&
+				simSessionRef.current.currentLng !== null
+			) {
+				void tripApi.updateLocation(activeTripIdRef.current, {
+					latitude: simSessionRef.current.currentLat,
+					longitude: simSessionRef.current.currentLng,
+					timestamp: Date.now(),
+					heading: simSessionRef.current.bearing,
+					speedKmh: 0,
+					movementMode: 'SIMULATION',
+					simulationStatus: 'STOPPED',
+					simulationSpeedKmh: simSessionRef.current.speedKmh,
+					simulationTraveledMeters: 0,
+				}).catch(() => {});
+			}
 		}
 		setIsSimulatingDrive(false);
 		setIsSimPaused(false);

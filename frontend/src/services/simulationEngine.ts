@@ -324,15 +324,16 @@ export function restartSimulation(
 
 export function advanceSimulation(
   session: SimulationSession,
-  nowMs: number
+  nowMs: number,
+  maxDeltaSec = 0.25
 ): { session: SimulationSession; point: InterpolatedRoutePoint | null } {
   if (session.status !== 'RUNNING' || !session.profile) {
     return { session, point: null };
   }
 
-  // Clamp frame delta to 0.25s max so background tab throttles cannot teleport the vehicle
+  // Clamp frame delta to maxDeltaSec (default 0.25s for smooth RAF frames; Infinity on background catch-up)
   const rawDtSec = session.lastTickMs !== null ? Math.max(0, (nowMs - session.lastTickMs) / 1000) : 0;
-  const dtSec = Math.min(0.25, rawDtSec);
+  const dtSec = Number.isFinite(maxDeltaSec) ? Math.min(maxDeltaSec, rawDtSec) : rawDtSec;
   const metersPerSec = (session.speedKmh * 1000) / 3600;
   const nextTraveled = Math.min(session.profile.totalMeters, session.traveledMeters + dtSec * metersPerSec);
   const point = interpolatePositionAlongRoute(session.profile, nextTraveled);
