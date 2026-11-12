@@ -1634,7 +1634,18 @@ const DriverDashboard: React.FC = () => {
 				)
 			);
 			setActiveTripId(null);
+			activeTripIdRef.current = null;
 			setStartedHospitalId(null);
+			setSelectedHospitalId(null);
+			setRouteCoordinates([]);
+			setRouteCandidates([]);
+			setRouteInfo(null);
+			setRouteMessage('Click a hospital to show easiest path.');
+			setCumulativeTravelledKm(0);
+			setIsSimulatingDrive(false);
+			setIsSimPaused(false);
+			simSessionRef.current = null;
+			movementModeRef.current = 'REAL_GPS';
 			setCorridorProgress(null);
 			setConflictAlert(null);
 			lastPreemptJunctionRef.current = null;
@@ -2809,7 +2820,18 @@ const DriverDashboard: React.FC = () => {
 				)
 			);
 			setActiveTripId(null);
+			activeTripIdRef.current = null;
 			setStartedHospitalId(null);
+			setSelectedHospitalId(null);
+			setRouteCoordinates([]);
+			setRouteCandidates([]);
+			setRouteInfo(null);
+			setRouteMessage('Click a hospital to show easiest path.');
+			setCumulativeTravelledKm(0);
+			setIsSimulatingDrive(false);
+			setIsSimPaused(false);
+			simSessionRef.current = null;
+			movementModeRef.current = 'REAL_GPS';
 			setCorridorProgress(null);
 			setConflictAlert(null);
 			lastPreemptJunctionRef.current = null;
@@ -2818,6 +2840,9 @@ const DriverDashboard: React.FC = () => {
 				...prev,
 				dbStatus: 'COMPLETED',
 			}));
+			window.setTimeout(() => {
+				window.location.reload();
+			}, 400);
 		}
 	};
 
@@ -4047,7 +4072,16 @@ const DriverDashboard: React.FC = () => {
 				)}
 
 				{/* Destination Reached Modal */}
-				<Dialog open={hasArrived} onOpenChange={setHasArrived}>
+				<Dialog
+					open={hasArrived}
+					onOpenChange={(open) => {
+						setHasArrived(open);
+						if (!open) {
+							setArrivalModalData(null);
+							window.location.reload();
+						}
+					}}
+				>
 					<DialogContent className="sm:max-w-md text-center p-6">
 						<div className="w-16 h-16 rounded-full bg-emerald-100 dark:bg-emerald-950/50 text-emerald-600 dark:text-emerald-400 mx-auto flex items-center justify-center mb-4 ring-8 ring-emerald-50 dark:ring-emerald-950/20">
 							<CheckCircle2 className="h-10 w-10" />
@@ -4076,7 +4110,11 @@ const DriverDashboard: React.FC = () => {
 
 						<Button
 							className="w-full bg-emerald-600 hover:bg-emerald-700 text-white font-bold h-11"
-							onClick={() => setHasArrived(false)}
+							onClick={() => {
+								setHasArrived(false);
+								setArrivalModalData(null);
+								window.location.reload();
+							}}
 						>
 							Acknowledge & Close
 						</Button>
