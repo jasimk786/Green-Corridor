@@ -224,6 +224,7 @@ export const GreenCorridorMap: React.FC<GreenCorridorMapProps> = ({
   const followModeRef = useRef<boolean>(true);
   const isUserInteractingRef = useRef<boolean>(false);
   const lastFittedRouteSigRef = useRef<string>('');
+  const lastAccuracyCircleRef = useRef<{ lat: number; lng: number; accM: number; ts: number } | null>(null);
   const onFollowModeChangeRef = useRef(onFollowModeChange);
   onFollowModeChangeRef.current = onFollowModeChange;
 
@@ -267,6 +268,7 @@ export const GreenCorridorMap: React.FC<GreenCorridorMapProps> = ({
       pitch: 0,
       attributionControl: { compact: true },
       interactive,
+      dragPan: interactive ? { linearity: 0.3, deceleration: 2000, maxSpeed: 1800 } : false,
     });
 
     mapRef.current = map;
@@ -475,14 +477,16 @@ export const GreenCorridorMap: React.FC<GreenCorridorMapProps> = ({
       }
     });
 
-    // Synchronously disengage follow mode on ANY manual user pan/drag/zoom so camera never snaps back
+    // Synchronously disengage follow mode on manual pan/drag/zoom without stopping active gestures
     const disengageFollow = () => {
-      if (followModeRef.current) {
-        followModeRef.current = false;
+      if (!followModeRef.current) return;
+      followModeRef.current = false;
+      // Stop only programmatic easeTo/flyTo camera animations; keep active drag/pinch gestures intact
+      map.stop(true);
+      requestAnimationFrame(() => {
         setFollowMode(false);
         onFollowModeChangeRef.current?.(false);
-      }
-      map.stop();
+      });
     };
 
     map.on('mousedown', () => {
@@ -836,16 +840,30 @@ export const GreenCorridorMap: React.FC<GreenCorridorMapProps> = ({
     if (!source) return;
 
     if (targetPos && typeof accM === 'number' && accM > 0 && accM < 15000) {
+      const nowPerf = performance.now();
+      const prev = lastAccuracyCircleRef.current;
+      const movedEnough =
+        !prev ||
+        Math.abs(prev.lat - targetPos[0]) > 0.00003 ||
+        Math.abs(prev.lng - targetPos[1]) > 0.00003 ||
+        Math.abs(prev.accM - accM) >= 1;
+      if (prev && (!movedEnough || nowPerf - prev.ts < 180)) {
+        return;
+      }
+      lastAccuracyCircleRef.current = { lat: targetPos[0], lng: targetPos[1], accM, ts: nowPerf };
       const circleFeature = createGeoJsonCircle(targetPos[0], targetPos[1], accM);
       source.setData({
         type: 'FeatureCollection',
         features: [circleFeature],
       });
     } else {
-      source.setData({
-        type: 'FeatureCollection',
-        features: [],
-      });
+      if (lastAccuracyCircleRef.current !== null) {
+        lastAccuracyCircleRef.current = null;
+        source.setData({
+          type: 'FeatureCollection',
+          features: [],
+        });
+      }
     }
   }, [userLocation, ambulancePosition, userLocationAccuracyM, isMapReady]);
 
@@ -1238,7 +1256,7 @@ export const GreenCorridorMap: React.FC<GreenCorridorMapProps> = ({
 
       if (!marker) {
         const el = document.createElement('div');
-        el.className = 'hospital-marker cursor-pointer select-none transition-transform hover:scale-125';
+        el.className = 'hospital-marker cursor-pointer select-none hover:brightness-110';
         el.style.width = isSelected ? '40px' : isNearest ? '36px' : '32px';
         el.style.height = isSelected ? '40px' : isNearest ? '36px' : '32px';
         el.style.borderRadius = '50%';
@@ -1530,7 +1548,7 @@ export const GreenCorridorMap: React.FC<GreenCorridorMapProps> = ({
 
       if (!marker) {
         const el = document.createElement('div');
-        el.className = 'junction-maplibre-marker cursor-pointer select-none transition-transform hover:scale-125';
+        el.className = 'junction-maplibre-marker cursor-pointer select-none hover:brightness-110';
         el.style.width = '42px';
         el.style.height = '42px';
         el.style.borderRadius = '50%';
@@ -1689,15 +1707,19 @@ export const GreenCorridorMap: React.FC<GreenCorridorMapProps> = ({
       <style>{`
         .maplibregl-marker {
           transition: none !important;
+          contain: layout style;
+        }
+        .green-corridor-ambulance-marker,
+        .fleet-ambulance-marker {
           will-change: transform;
         }
       `}</style>
       {/* MapLibre DOM Node */}
-      <div ref={mapContainerRef} className="w-full h-full" />
+      <div ref={mapContainerRef} className="w-full h-full touch-none" style={{ touchAction: 'none' }} />
 
       {/* Floating Modern Navigation & Zoom Controls (Top Right) */}
       <div className="absolute top-3 right-3 flex flex-col gap-1.5 z-10 pointer-events-auto">
-        <div className="bg-white/95 dark:bg-slate-900/95 backdrop-blur-md rounded-xl shadow-lg border border-slate-200/80 dark:border-slate-800 p-1 flex flex-col gap-1">
+        <div className="bg-white/95 dark:bg-slate-900/95 rounded-xl shadow-lg border border-slate-200/80 dark:border-slate-800 p-1 flex flex-col gap-1">
           <Button
             type="button"
             variant="ghost"
@@ -1726,7 +1748,7 @@ export const GreenCorridorMap: React.FC<GreenCorridorMapProps> = ({
           type="button"
           variant="outline"
           size="icon"
-          className={`h-9 w-9 rounded-xl shadow-lg border backdrop-blur-md transition-all ${
+          className={`h-9 w-9 rounded-xl shadow-lg border transition-all ${
             followMode 
               ? 'bg-blue-600 text-white border-blue-500 hover:bg-blue-700' 
               : 'bg-white/95 dark:bg-slate-900/95 text-slate-700 dark:text-slate-200 border-slate-200/80 dark:border-slate-800 hover:bg-slate-100'
@@ -1742,7 +1764,7 @@ export const GreenCorridorMap: React.FC<GreenCorridorMapProps> = ({
           type="button"
           variant="outline"
           size="icon"
-          className={`h-9 w-9 rounded-xl shadow-lg border backdrop-blur-md transition-all font-black text-xs ${
+          className={`h-9 w-9 rounded-xl shadow-lg border transition-all font-black text-xs ${
             is3DMode 
               ? 'bg-emerald-600 text-white border-emerald-500 hover:bg-emerald-700 shadow-emerald-500/30' 
               : 'bg-white/95 dark:bg-slate-900/95 text-slate-700 dark:text-slate-200 border-slate-200/80 dark:border-slate-800 hover:bg-slate-100'
@@ -1770,7 +1792,7 @@ export const GreenCorridorMap: React.FC<GreenCorridorMapProps> = ({
           type="button"
           variant="outline"
           size="icon"
-          className={`h-9 w-9 rounded-xl shadow-lg border backdrop-blur-md transition-all ${
+          className={`h-9 w-9 rounded-xl shadow-lg border transition-all ${
             showHospitals
               ? 'bg-emerald-50 dark:bg-emerald-950 text-emerald-600 dark:text-emerald-300 border-emerald-300 dark:border-emerald-700'
               : 'bg-white/95 dark:bg-slate-900/95 text-slate-400 border-slate-200/80 dark:border-slate-800 hover:text-slate-700'
@@ -1787,7 +1809,7 @@ export const GreenCorridorMap: React.FC<GreenCorridorMapProps> = ({
             type="button"
             variant="outline"
             size="icon"
-            className="h-9 w-9 rounded-xl shadow-lg border bg-white/95 dark:bg-slate-900/95 text-emerald-600 dark:text-emerald-400 border-slate-200/80 dark:border-slate-800 backdrop-blur-md hover:bg-emerald-50 dark:hover:bg-emerald-950/40"
+            className="h-9 w-9 rounded-xl shadow-lg border bg-white/95 dark:bg-slate-900/95 text-emerald-600 dark:text-emerald-400 border-slate-200/80 dark:border-slate-800 hover:bg-emerald-50 dark:hover:bg-emerald-950/40"
             onClick={() => {
               const map = mapRef.current;
               if (!map || hospitals.length === 0) return;
@@ -1809,7 +1831,7 @@ export const GreenCorridorMap: React.FC<GreenCorridorMapProps> = ({
           type="button"
           variant="outline"
           size="icon"
-          className="h-9 w-9 rounded-xl shadow-lg border bg-white/95 dark:bg-slate-900/95 text-slate-700 dark:text-slate-200 border-slate-200/80 dark:border-slate-800 backdrop-blur-md hidden sm:flex"
+          className="h-9 w-9 rounded-xl shadow-lg border bg-white/95 dark:bg-slate-900/95 text-slate-700 dark:text-slate-200 border-slate-200/80 dark:border-slate-800 hidden sm:flex"
           onClick={toggleFullscreen}
           title={isFullscreen ? 'Exit Fullscreen' : 'Fullscreen'}
         >
@@ -1822,7 +1844,7 @@ export const GreenCorridorMap: React.FC<GreenCorridorMapProps> = ({
             type="button"
             variant="outline"
             size="icon"
-            className={`h-9 w-9 rounded-xl shadow-lg border backdrop-blur-md transition-all ${
+            className={`h-9 w-9 rounded-xl shadow-lg border transition-all ${
               showControlsPanel || showTrafficFlow 
                 ? 'bg-emerald-600 text-white border-emerald-500 hover:bg-emerald-700' 
                 : 'bg-white/95 dark:bg-slate-900/95 text-slate-700 dark:text-slate-200 border-slate-200/80 dark:border-slate-800'
@@ -1837,7 +1859,7 @@ export const GreenCorridorMap: React.FC<GreenCorridorMapProps> = ({
 
       {/* Floating Status Pill & Hospital Counter (Top Left) */}
       <div className="absolute top-3 left-3 flex items-center gap-2 z-10 pointer-events-auto">
-        <div className="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-white/95 dark:bg-slate-900/95 backdrop-blur-md shadow-md border border-slate-200/80 dark:border-slate-800 text-xs font-semibold text-slate-800 dark:text-slate-100">
+        <div className="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-white/95 dark:bg-slate-900/95 shadow-md border border-slate-200/80 dark:border-slate-800 text-xs font-semibold text-slate-800 dark:text-slate-100">
           <span className="relative flex h-2.5 w-2.5">
             <span className={`animate-ping absolute inline-flex h-full w-full rounded-full opacity-75 ${isEmergency ? 'bg-red-500' : 'bg-emerald-400'}`}></span>
             <span className={`relative inline-flex rounded-full h-2.5 w-2.5 ${isEmergency ? 'bg-red-600' : 'bg-emerald-500'}`}></span>
@@ -1853,7 +1875,7 @@ export const GreenCorridorMap: React.FC<GreenCorridorMapProps> = ({
         {hospitals.length > 0 && (
           <div
             onClick={() => setShowHospitals(!showHospitals)}
-            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl backdrop-blur-md shadow-md border text-xs font-semibold cursor-pointer select-none transition-all ${
+            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl shadow-md border text-xs font-semibold cursor-pointer select-none transition-all ${
               showHospitals
                 ? 'bg-white/95 dark:bg-slate-900/95 border-emerald-300 dark:border-emerald-800 text-slate-800 dark:text-slate-100 hover:bg-emerald-50 dark:hover:bg-emerald-950/40'
                 : 'bg-white/70 dark:bg-slate-900/70 border-slate-300 dark:border-slate-800 text-slate-400 line-through'
@@ -1868,7 +1890,7 @@ export const GreenCorridorMap: React.FC<GreenCorridorMapProps> = ({
 
       {/* Traffic Control Panel & Genuine TomTom Live Legend (Floating Card) */}
       {showTrafficControls && showControlsPanel && (
-        <div className="absolute top-14 right-3 w-72 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md rounded-2xl shadow-2xl border border-slate-200/90 dark:border-slate-800 p-3.5 z-20 pointer-events-auto animate-in fade-in zoom-in-95 duration-200 text-xs">
+        <div className="absolute top-14 right-3 w-72 bg-white/95 dark:bg-slate-900/95 rounded-2xl shadow-2xl border border-slate-200/90 dark:border-slate-800 p-3.5 z-20 pointer-events-auto animate-in fade-in zoom-in-95 duration-200 text-xs">
           <div className="flex items-center justify-between pb-2 border-b border-slate-200 dark:border-slate-800">
             <div className="flex items-center gap-1.5 font-bold text-slate-800 dark:text-slate-100">
               <Layers className="h-4 w-4 text-emerald-500" />
@@ -1947,7 +1969,7 @@ export const GreenCorridorMap: React.FC<GreenCorridorMapProps> = ({
 
       {/* Real-time Physical 4-Way Traffic Signal Inspector Flyout */}
       {selectedJunction && (
-        <div className="absolute bottom-5 left-4 right-4 sm:left-6 sm:right-auto sm:w-[440px] bg-white/95 dark:bg-slate-900/95 backdrop-blur-md rounded-2xl shadow-2xl border border-slate-200/90 dark:border-slate-800 p-4 z-30 pointer-events-auto animate-in fade-in slide-in-from-bottom-4 duration-200 text-xs">
+        <div className="absolute bottom-5 left-4 right-4 sm:left-6 sm:right-auto sm:w-[440px] bg-white/95 dark:bg-slate-900/95 rounded-2xl shadow-2xl border border-slate-200/90 dark:border-slate-800 p-4 z-30 pointer-events-auto animate-in fade-in slide-in-from-bottom-4 duration-200 text-xs">
           {/* Header */}
           <div className="flex items-start justify-between pb-2.5 border-b border-slate-200 dark:border-slate-800">
             <div className="flex items-center gap-2.5">
