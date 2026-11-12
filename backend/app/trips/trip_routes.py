@@ -237,6 +237,9 @@ class LocationUpdatePayload(BaseModel):
     gpsAccuracyM: Optional[float] = Field(None, description="GPS accuracy in meters")
     batteryLevel: Optional[float] = Field(None, description="Device battery percentage")
     signalType: Optional[str] = Field(None, description="Network signal type")
+    simulationStatus: Optional[str] = Field(None, description="Simulation lifecycle status: RUNNING, PAUSED, STOPPED, COMPLETED")
+    simulationSpeedKmh: Optional[float] = Field(None, description="Simulation speed in km/h")
+    simulationTraveledMeters: Optional[float] = Field(None, description="Simulation traveled distance in meters")
 
 
 class TripEndPayload(BaseModel):
@@ -707,24 +710,54 @@ async def location_update(payload: LocationUpdatePayload, request: Request):
         rem_eta_min = max(1, int(round((distance_to_destination_km / ref_speed_kmh) * 60.0)))
 
         # Update lastLocation in trip
+        trip_set_fields: dict = {
+            "movementMode": requested_mode,
+            "lastLocation": {
+                "latitude": payload.latitude,
+                "longitude": payload.longitude,
+                "timestamp": incoming_ts,
+                "speedKmh": live_speed_kmh,
+                "heading": computed_heading,
+                "movementMode": requested_mode,
+                "accuracyM": payload.gpsAccuracyM,
+            },
+            "distanceTravelledKm": travelled_km,
+            "remainingDistanceKm": round(distance_to_destination_km, 2),
+            "remainingEtaMin": rem_eta_min,
+            "updatedAt": datetime.utcnow(),
+        }
+        if requested_mode == "SIMULATION" and (
+            payload.simulationStatus is not None or payload.simulationTraveledMeters is not None
+        ):
+            existing_sim = dict(active_trip.get("simulationState") or {})
+            sim_status_norm = str(
+                payload.simulationStatus or existing_sim.get("status") or "RUNNING"
+            ).strip().upper()
+            if sim_status_norm not in {"IDLE", "RUNNING", "PAUSED", "STOPPED", "COMPLETED"}:
+                sim_status_norm = "RUNNING"
+            trip_set_fields["simulationState"] = {
+                "status": sim_status_norm,
+                "speedKmh": float(
+                    payload.simulationSpeedKmh
+                    if payload.simulationSpeedKmh is not None
+                    else (existing_sim.get("speedKmh") or live_speed_kmh or 44.0)
+                ),
+                "traveledMeters": float(
+                    payload.simulationTraveledMeters
+                    if payload.simulationTraveledMeters is not None
+                    else existing_sim.get("traveledMeters", 0.0)
+                ),
+                "lastTickMs": incoming_ts,
+            }
+        elif requested_mode == "REAL_GPS" and (active_trip.get("simulationState") or {}).get("status") == "RUNNING":
+            existing_sim = dict(active_trip.get("simulationState") or {})
+            existing_sim["status"] = "STOPPED"
+            existing_sim["lastTickMs"] = incoming_ts
+            trip_set_fields["simulationState"] = existing_sim
+
         await db.trips.update_one(
             {"_id": active_trip.get("_id")},
-            {"$set": {
-                "movementMode": requested_mode,
-                "lastLocation": {
-                    "latitude": payload.latitude,
-                    "longitude": payload.longitude,
-                    "timestamp": incoming_ts,
-                    "speedKmh": live_speed_kmh,
-                    "heading": computed_heading,
-                    "movementMode": requested_mode,
-                    "accuracyM": payload.gpsAccuracyM,
-                },
-                "distanceTravelledKm": travelled_km,
-                "remainingDistanceKm": round(distance_to_destination_km, 2),
-                "remainingEtaMin": rem_eta_min,
-                "updatedAt": datetime.utcnow()
-            }}
+            {"$set": trip_set_fields}
         )
 
         # Real-time Route-Aware Corridor Intelligence & Signal Preemption
@@ -735,8 +768,9 @@ async def location_update(payload: LocationUpdatePayload, request: Request):
                 latitude=payload.latitude,
                 longitude=payload.longitude,
                 speed_kmh=live_speed_kmh,
-                heading=computed_heading
+                heading=computed_heading,
             )
+            await CorridorIntelligenceService.refresh_predictive_priorities()
         except Exception as ci_err:
             print(f"Corridor intelligence evaluation error: {ci_err}")
 
@@ -1199,8 +1233,26 @@ async def route_switch(payload: RouteSwitchPayload, request: Request):
     if payload.toRouteLabel:
         route["note"] = f"Rerouted to {payload.toRouteLabel}: {event['reason']}"
 
+    valid_new_coords = (
+        isinstance(payload.newRouteCoordinates, list)
+        and len(payload.newRouteCoordinates) >= 2
+        and all(
+            isinstance(pt, (list, tuple))
+            and len(pt) >= 2
+            and isinstance(pt[0], (int, float))
+            and isinstance(pt[1], (int, float))
+            and not isinstance(pt[0], bool)
+            and not isinstance(pt[1], bool)
+            and pt[0] == pt[0]
+            and pt[1] == pt[1]
+            and -90.0 <= float(pt[0]) <= 90.0
+            and -180.0 <= float(pt[1]) <= 180.0
+            for pt in payload.newRouteCoordinates
+        )
+    )
+
     update_fields: dict = {"route": route, "updatedAt": switched_at}
-    if payload.newRouteCoordinates and isinstance(payload.newRouteCoordinates, list):
+    if valid_new_coords:
         update_fields["routeCoordinates"] = payload.newRouteCoordinates
         update_fields["approvedRouteCoordinates"] = payload.newRouteCoordinates
         if not trip.get("originalRouteCoordinates") and trip.get("routeCoordinates"):
@@ -1216,9 +1268,10 @@ async def route_switch(payload: RouteSwitchPayload, request: Request):
         {"$set": update_fields},
     )
 
-    if payload.newRouteCoordinates and isinstance(payload.newRouteCoordinates, list):
+    if valid_new_coords:
         try:
             await CorridorIntelligenceService.handle_route_deviation(payload.tripId, payload.newRouteCoordinates)
+            await CorridorIntelligenceService.refresh_predictive_priorities()
         except Exception:
             pass
 

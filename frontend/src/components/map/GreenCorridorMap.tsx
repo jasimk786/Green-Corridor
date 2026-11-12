@@ -1104,9 +1104,9 @@ export const GreenCorridorMap: React.FC<GreenCorridorMapProps> = ({
           map.setPaintProperty('active-route-line', 'line-color', routeColor);
         }
 
-        // Auto-frame active navigation route ONCE per newly computed route, only if not following/dragging
+        // Auto-frame route once on initial pre-trip selection; preserve user's zoom & center during active trips
         const routeSig = `${lineCoords.length}:${lineCoords[0][0].toFixed(4)},${lineCoords[0][1].toFixed(4)}:${lineCoords[lineCoords.length - 1][0].toFixed(4)},${lineCoords[lineCoords.length - 1][1].toFixed(4)}`;
-        if (lineCoords.length > 1 && routeSig !== lastFittedRouteSigRef.current && !followModeRef.current && !isUserInteractingRef.current) {
+        if (lineCoords.length > 1 && routeSig !== lastFittedRouteSigRef.current && !isEmergency && !followModeRef.current && !isUserInteractingRef.current) {
           lastFittedRouteSigRef.current = routeSig;
           const bounds = new maplibregl.LngLatBounds();
           lineCoords.forEach((pt) => bounds.extend(pt as [number, number]));

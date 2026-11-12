@@ -199,6 +199,26 @@ class RouteManagementService:
         Recalculate ONLY the specified trip's route while preserving its hospital destination
         and never modifying or cancelling any other active ambulance.
         """
+        valid_coords = (
+            isinstance(new_route_coords, list)
+            and len(new_route_coords) >= 2
+            and all(
+                isinstance(pt, (list, tuple))
+                and len(pt) >= 2
+                and isinstance(pt[0], (int, float))
+                and isinstance(pt[1], (int, float))
+                and not isinstance(pt[0], bool)
+                and not isinstance(pt[1], bool)
+                and pt[0] == pt[0]
+                and pt[1] == pt[1]
+                and -90.0 <= float(pt[0]) <= 90.0
+                and -180.0 <= float(pt[1]) <= 180.0
+                for pt in new_route_coords
+            )
+        )
+        if not valid_coords:
+            return None
+
         query = {"_id": ObjectId(trip_id)} if ObjectId.is_valid(trip_id) else {"_id": trip_id}
         trip = await db.trips.find_one({**query, "status": "ACTIVE"})
         if not trip:
@@ -208,6 +228,7 @@ class RouteManagementService:
 
         # Release only junctions this specific trip holds that are no longer ahead on its new path
         await CorridorIntelligenceService.handle_route_deviation(str(trip["_id"]), new_route_coords)
+        await CorridorIntelligenceService.refresh_predictive_priorities()
 
         route_meta = dict(trip.get("route") or {})
         if new_distance_km is not None:

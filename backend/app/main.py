@@ -78,10 +78,12 @@ async def lifespan(app: FastAPI):
     watchdog_task = None
     async def _health_watchdog_loop():
         from app.services.system_health_service import SystemHealthService
+        from app.services.background_simulation_service import BackgroundSimulationService
         while True:
             try:
                 await asyncio.sleep(3.0)
                 await SystemHealthService.run_health_watchdog()
+                await BackgroundSimulationService.tick_all_running_simulations()
             except asyncio.CancelledError:
                 break
             except Exception as w_err:

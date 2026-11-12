@@ -181,5 +181,22 @@ describe('Simulation & Real GPS Movement Engine', () => {
     expect(reconn.accepted).toBe(true);
     expect(reconn.nextState.status).toBe('CONNECTED');
   });
+
+  it('catches up running simulation accurately across long background/screen-lock gaps without resetting', () => {
+    let session = createSimulationSession('AMB-BG', CURVED_L_ROUTE, 36); // 10 m/s
+    session = startOrResumeSimulation(session, CURVED_L_ROUTE, 1_000_000);
+
+    // Simulate 120s screen lock / background suspension
+    const caughtUp = advanceSimulation(session, 1_120_000, Number.POSITIVE_INFINITY);
+    expect(caughtUp.point).not.toBeNull();
+    expect(Math.round(caughtUp.session.traveledMeters)).toBe(1200);
+    expect(caughtUp.session.status).toBe('RUNNING');
+
+    // Paused simulation must not advance during background catch-up
+    const paused = pauseSimulation(caughtUp.session);
+    const pausedCatchup = advanceSimulation(paused, 1_300_000, Number.POSITIVE_INFINITY);
+    expect(pausedCatchup.point).toBeNull();
+    expect(Math.round(pausedCatchup.session.traveledMeters)).toBe(1200);
+  });
 });
 

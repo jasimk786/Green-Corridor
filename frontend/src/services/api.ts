@@ -393,6 +393,9 @@ export const tripApi = {
       speedKmh?: number;
       movementMode?: 'REAL_GPS' | 'SIMULATION';
       routeDistanceTravelledKm?: number;
+      simulationStatus?: 'IDLE' | 'RUNNING' | 'PAUSED' | 'STOPPED' | 'COMPLETED';
+      simulationSpeedKmh?: number;
+      simulationTraveledMeters?: number;
     }
   ) => {
     const response = await api.post('/trip/location-update', {
@@ -407,6 +410,9 @@ export const tripApi = {
       gpsAccuracyM: location.gpsAccuracyM,
       batteryLevel: location.batteryLevel,
       signalType: location.signalType,
+      simulationStatus: location.simulationStatus,
+      simulationSpeedKmh: location.simulationSpeedKmh,
+      simulationTraveledMeters: location.simulationTraveledMeters,
     });
     return response.data as {
       status: string;

@@ -13,8 +13,25 @@ class RealtimeService {
   private isConnecting = false;
   private reconnectTimer: any = null;
   private tripId: string | null = null;
+  private lifecycleBound = false;
+
+  private bindLifecycleListeners() {
+    if (this.lifecycleBound || typeof document === 'undefined' || typeof window === 'undefined') {
+      return;
+    }
+    this.lifecycleBound = true;
+    const handleResume = () => {
+      if (document.visibilityState === 'visible' && !this.isConnected() && this.listeners.size > 0) {
+        this.connect(this.tripId || undefined);
+      }
+    };
+    document.addEventListener('visibilitychange', handleResume);
+    window.addEventListener('online', handleResume);
+    window.addEventListener('pageshow', handleResume);
+  }
 
   public connect(tripId?: string) {
+    this.bindLifecycleListeners();
     if (tripId) {
       this.tripId = tripId;
     }
