@@ -90,10 +90,10 @@ const Login: React.FC = () => {
         <div className="max-w-md text-center">
           <div className="mb-8 flex justify-center">
             <div className="rounded-2xl bg-white p-5 shadow-2xl">
-              <img src="/logo-icon.png" alt="Green Corridor" className="h-20 w-20 object-contain drop-shadow-md" />
+              <img src="/logo-icon.png" alt="PulseCorridorex" className="h-20 w-20 object-contain drop-shadow-md" />
             </div>
           </div>
-          <h1 className="mb-4 text-4xl font-bold text-white">Green Corridor</h1>
+          <h1 className="mb-4 text-4xl font-bold text-white">PulseCorridorex</h1>
           <p className="text-lg text-white/80">Internal Emergency Management System</p>
           <div className="mt-12 flex items-center justify-center gap-8">
             <div className="text-center">
@@ -113,7 +113,7 @@ const Login: React.FC = () => {
         <Card className="w-full max-w-md shadow-medium animate-fade-in">
           <CardHeader className="space-y-1 text-center">
             <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-white p-2 shadow-sm ring-1 ring-slate-200 lg:hidden">
-              <img src="/logo-icon.png" alt="Green Corridor" className="h-9 w-9 object-contain" />
+              <img src="/logo-icon.png" alt="PulseCorridorex" className="h-9 w-9 object-contain" />
             </div>
             <CardTitle className="text-2xl font-bold">System Portal</CardTitle>
             <CardDescription>Select your role and authenticate to continue</CardDescription>

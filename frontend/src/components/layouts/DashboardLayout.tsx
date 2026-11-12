@@ -195,13 +195,13 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ children, role
         <div className="flex h-16 items-center px-4 border-b border-slate-800/80 bg-[#0F172A] shrink-0 justify-between">
           <div className="flex items-center min-w-0">
             <div className="flex items-center justify-center w-9 h-9 rounded-xl bg-white border border-slate-700 shrink-0 shadow-inner">
-              <img src="/logo-icon.png" alt="Green Corridor" className="w-full h-full object-contain p-0.5" />
+              <img src="/logo-icon.png" alt="PulseCorridorex" className="w-full h-full object-contain p-0.5" />
             </div>
             {!isCollapsed && (
               <div className="ml-3 flex flex-col min-w-0">
                 <div className="flex items-center gap-1.5">
-                  <span className="font-extrabold text-slate-100 uppercase tracking-wider text-xs truncate">
-                    GREEN CORRIDOR
+                  <span className="font-extrabold text-slate-100 tracking-wide text-xs truncate">
+                    PulseCorridorex
                   </span>
                   <span className="inline-block w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
                 </div>
@@ -291,11 +291,11 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ children, role
         <header className="flex h-16 items-center justify-between bg-white/95 dark:bg-slate-900/95 backdrop-blur-md px-4 border-b border-slate-200 dark:border-slate-800 shadow-sm z-20 md:hidden shrink-0">
           <div className="flex items-center min-w-0">
             <div className="flex items-center justify-center w-8 h-8 rounded-lg bg-white dark:bg-slate-800 ring-1 ring-slate-200 dark:ring-slate-700 shadow-sm mr-2 shrink-0">
-              <img src="/logo-icon.png" alt="Green Corridor" className="w-full h-full object-contain p-0.5" />
+              <img src="/logo-icon.png" alt="PulseCorridorex" className="w-full h-full object-contain p-0.5" />
             </div>
             <div className="flex flex-col min-w-0">
-              <span className="font-extrabold text-xs text-slate-900 dark:text-slate-100 uppercase tracking-wider truncate">
-                Green Corridor
+              <span className="font-extrabold text-xs text-slate-900 dark:text-slate-100 tracking-wide truncate">
+                PulseCorridorex
               </span>
               <span className="font-medium text-xs text-slate-500 dark:text-slate-400 capitalize truncate">
                 {role.replace('-', ' ')}
@@ -317,12 +317,12 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ children, role
               <SheetContent side="left" className="w-72 p-0 bg-[#0F172A] border-r-slate-800 z-[9999] flex flex-col">
                 <SheetTitle className="sr-only">Navigation Menu</SheetTitle>
                 <div className="flex h-16 items-center px-6 border-b border-slate-800/80 shrink-0">
-                  <div className="flex items-center justify-center w-8 h-8 rounded-lg bg-blue-600/20 text-blue-400 mr-3">
-                    <img src="/logo-icon.png" alt="Green Corridor" className="w-full h-full object-contain p-0.5" />
+                  <div className="flex items-center justify-center w-8 h-8 rounded-lg bg-white text-blue-400 mr-3">
+                    <img src="/logo-icon.png" alt="PulseCorridorex" className="w-full h-full object-contain p-0.5" />
                   </div>
                   <div className="flex flex-col min-w-0">
-                    <span className="font-extrabold text-slate-100 uppercase tracking-wider text-xs truncate">
-                      GREEN CORRIDOR
+                    <span className="font-extrabold text-slate-100 tracking-wide text-xs truncate">
+                      PulseCorridorex
                     </span>
                     <span className="font-medium text-slate-400 capitalize text-xs truncate">
                       {role.replace('-', ' ')} Portal

@@ -159,7 +159,7 @@ const Index = () => {
       setIsSubmittingContact(false);
       toast({
         title: "Message Sent Successfully!",
-        description: "Thank you for contacting Green Corridor. Our emergency coordination team will reply to you shortly.",
+        description: "Thank you for contacting PulseCorridorex. Our emergency coordination team will reply to you shortly.",
       });
       setContactName('');
       setContactEmail('');
@@ -202,7 +202,7 @@ const Index = () => {
             </h1>
 
             <p className="mb-10 text-lg text-slate-300 lg:text-xl max-w-2xl leading-relaxed">
-              Green Corridor synchronizes emergency ambulances, traffic signal controllers, municipal Traffic Management Centers, and trauma hospital emergency rooms — shaving up to <strong className="text-white font-semibold">30% off transit delays</strong> when every second matters.
+              PulseCorridorex synchronizes emergency ambulances, traffic signal controllers, municipal Traffic Management Centers, and trauma hospital emergency rooms — shaving up to <strong className="text-white font-semibold">30% off transit delays</strong> when every second matters.
             </p>
 
             <div className="flex flex-col sm:flex-row gap-4">
@@ -345,13 +345,13 @@ const Index = () => {
         <div className="max-w-6xl mx-auto space-y-16">
           <div className="text-center max-w-3xl mx-auto space-y-4">
             <span className="text-xs font-bold uppercase tracking-widest text-blue-600 dark:text-blue-400 bg-blue-50 dark:bg-blue-950/60 px-3 py-1 rounded-full">
-              About Green Corridor
+              About PulseCorridorex
             </span>
             <h2 className="text-3xl lg:text-4xl font-extrabold tracking-tight text-slate-900 dark:text-slate-100">
               Transforming Urban Emergency Mobility
             </h2>
             <p className="text-slate-600 dark:text-slate-400 text-base lg:text-lg leading-relaxed">
-              In life-threatening medical emergencies, the first hour after trauma or onset—known as the <strong className="text-slate-900 dark:text-slate-100 font-semibold">"Golden Hour"</strong>—defines survival outcomes. Traditional sirens can no longer pierce through gridlocked urban traffic. Green Corridor builds an intelligent, synchronized highway across the city in real time.
+              In life-threatening medical emergencies, the first hour after trauma or onset—known as the <strong className="text-slate-900 dark:text-slate-100 font-semibold">"Golden Hour"</strong>—defines survival outcomes. Traditional sirens can no longer pierce through gridlocked urban traffic. PulseCorridorex builds an intelligent, synchronized highway across the city in real time.
             </p>
           </div>
 
@@ -446,7 +446,7 @@ const Index = () => {
               Operational Workflow
             </span>
             <h2 className="text-3xl lg:text-4xl font-extrabold text-slate-900 dark:text-slate-100">
-              How Green Corridor Operates in Real Time
+              How PulseCorridorex Operates in Real Time
             </h2>
             <p className="text-slate-600 dark:text-slate-400 text-sm lg:text-base">
               A 4-stage coordinated sequence from emergency pick-up to hospital handover.
@@ -723,10 +723,10 @@ const Index = () => {
           <div className="flex flex-col md:flex-row items-center justify-between gap-6">
             <div className="flex items-center gap-3">
               <div className="h-10 w-10 rounded-xl bg-white dark:bg-slate-800 flex items-center justify-center shadow-md p-1 ring-1 ring-slate-200 dark:ring-slate-700">
-                <img src="/logo-icon.png" alt="Green Corridor Logo" className="h-full w-full object-contain" />
+                <img src="/logo-icon.png" alt="PulseCorridorex Logo" className="h-full w-full object-contain" />
               </div>
               <div>
-                <span className="font-bold text-slate-900 dark:text-slate-100 text-base">Green Corridor</span>
+                <span className="font-bold text-slate-900 dark:text-slate-100 text-base">PulseCorridorex</span>
                 <span className="block text-[10px] uppercase font-semibold text-slate-500">Saving seconds, securing lives.</span>
               </div>
             </div>
@@ -743,7 +743,7 @@ const Index = () => {
           </div>
 
           <div className="pt-6 border-t border-slate-200 dark:border-slate-800 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-slate-500">
-            <p>© 2026 Green Corridor Emergency Systems · Mission Hospital & Smart City TMC Network.</p>
+            <p>© 2026 PulseCorridorex Emergency Systems · Mission Hospital & Smart City TMC Network.</p>
             <div className="flex items-center gap-2">
               <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
               <span>All Systems Operational (Port 8000 / 5173)</span>

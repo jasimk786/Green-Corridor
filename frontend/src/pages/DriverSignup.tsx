@@ -15,10 +15,10 @@ const DriverSignup: React.FC = () => {
         <div className="max-w-md text-center">
           <div className="mb-8 flex justify-center">
             <div className="rounded-2xl bg-white p-5 shadow-2xl">
-              <img src="/logo-icon.png" alt="Green Corridor" className="h-20 w-20 object-contain drop-shadow-md" />
+              <img src="/logo-icon.png" alt="PulseCorridorex" className="h-20 w-20 object-contain drop-shadow-md" />
             </div>
           </div>
-          <h1 className="mb-4 text-4xl font-bold text-white">Join Green Corridor</h1>
+          <h1 className="mb-4 text-4xl font-bold text-white">Join PulseCorridorex</h1>
           <p className="text-lg text-white/80">
             Register as an ambulance driver and help save lives with our smart traffic management system.
           </p>
@@ -30,7 +30,7 @@ const DriverSignup: React.FC = () => {
         <Card className="w-full max-w-md shadow-medium animate-fade-in">
           <CardHeader className="space-y-1 text-center">
             <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-white p-2 shadow-sm ring-1 ring-slate-200 lg:hidden">
-              <img src="/logo-icon.png" alt="Green Corridor" className="h-9 w-9 object-contain" />
+              <img src="/logo-icon.png" alt="PulseCorridorex" className="h-9 w-9 object-contain" />
             </div>
             <CardTitle className="text-2xl font-bold">Driver Registration</CardTitle>
             <CardDescription>

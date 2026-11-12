@@ -24,7 +24,7 @@ export const PrivacyPolicyModal: React.FC<LegalModalProps> = ({ isOpen, onClose 
             <span className="text-xs font-semibold tracking-wider uppercase">Compliance & Privacy</span>
           </div>
           <DialogTitle className="text-xl font-bold text-slate-900 dark:text-slate-100">
-            Green Corridor Privacy Policy
+            PulseCorridorex Privacy Policy
           </DialogTitle>
           <DialogDescription className="text-xs text-slate-500">
             Effective Date: November 2026 · Compliant with the Digital Personal Data Protection (DPDP) Act, 2023 (India)
@@ -36,7 +36,7 @@ export const PrivacyPolicyModal: React.FC<LegalModalProps> = ({ isOpen, onClose 
             <section>
               <h3 className="font-semibold text-slate-900 dark:text-slate-100 mb-1">1. Scope and Purpose</h3>
               <p>
-                Green Corridor operates an intelligent emergency preemption network connecting municipal traffic signals, emergency medical ambulances, hospital trauma departments, and municipal Traffic Management Centers (TMC). This policy outlines how emergency telemetry, location streams, and authorized user credentials are collected and protected.
+                PulseCorridorex operates an intelligent emergency preemption network connecting municipal traffic signals, emergency medical ambulances, hospital trauma departments, and municipal Traffic Management Centers (TMC). This policy outlines how emergency telemetry, location streams, and authorized user credentials are collected and protected.
               </p>
             </section>
 
@@ -89,7 +89,7 @@ export const TermsOfServiceModal: React.FC<LegalModalProps> = ({ isOpen, onClose
             Terms of Service & Operational Protocols
           </DialogTitle>
           <DialogDescription className="text-xs text-slate-500">
-            Green Corridor Smart Emergency Traffic Network
+            PulseCorridorex Smart Emergency Traffic Network
           </DialogDescription>
         </DialogHeader>
 
@@ -98,14 +98,14 @@ export const TermsOfServiceModal: React.FC<LegalModalProps> = ({ isOpen, onClose
             <section>
               <h3 className="font-semibold text-slate-900 dark:text-slate-100 mb-1">1. Authorized Operational Use</h3>
               <p className="text-xs">
-                Access to Green Corridor priority controls, signal preemption dispatch, and driver mobile tools is restricted strictly to authorized emergency vehicle operators, certified municipal TMC supervisors, and registered hospital medical officers. Unauthorized access or falsified emergency activations are subject to legal sanctions under municipal transit laws.
+                Access to PulseCorridorex priority controls, signal preemption dispatch, and driver mobile tools is restricted strictly to authorized emergency vehicle operators, certified municipal TMC supervisors, and registered hospital medical officers. Unauthorized access or falsified emergency activations are subject to legal sanctions under municipal transit laws.
               </p>
             </section>
 
             <section>
               <h3 className="font-semibold text-slate-900 dark:text-slate-100 mb-1">2. Signal Preemption & Driver Responsibility</h3>
               <p className="text-xs">
-                While the Green Corridor system automatically stages green light preemption at municipal intersections, drivers remain legally responsible for exercising due care, verifying cross-traffic clearance, and complying with road safety regulations before entering any intersection.
+                While the PulseCorridorex system automatically stages green light preemption at municipal intersections, drivers remain legally responsible for exercising due care, verifying cross-traffic clearance, and complying with road safety regulations before entering any intersection.
               </p>
             </section>
 
@@ -119,7 +119,7 @@ export const TermsOfServiceModal: React.FC<LegalModalProps> = ({ isOpen, onClose
             <section>
               <h3 className="font-semibold text-slate-900 dark:text-slate-100 mb-1">4. Intellectual Property</h3>
               <p className="text-xs">
-                All software algorithms, user interface elements, branding, and Green Corridor trademarks are proprietary and protected under applicable intellectual property laws.
+                All software algorithms, user interface elements, branding, and PulseCorridorex trademarks are proprietary and protected under applicable intellectual property laws.
               </p>
             </section>
           </div>
