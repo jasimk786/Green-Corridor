@@ -123,7 +123,7 @@ export function openPrintablePdfReport(
     </head>
     <body>
       <h1>${escapeHtml(title)}</h1>
-      <div class="meta">Generated on ${escapeHtml(new Date().toLocaleString())} · Green Corridor Smart Ambulance Traffic System</div>
+      <div class="meta">Generated on ${escapeHtml(new Date().toLocaleString())} · PulseCorridorex Smart Ambulance Traffic System</div>
       <div class="grid">
         <div class="card"><div class="val">${s?.totalTrips ?? trips.length}</div><div class="lbl">Total Trips</div></div>
         <div class="card"><div class="val">${s?.avgTravelTimeMin !== null && s?.avgTravelTimeMin !== undefined ? `${s.avgTravelTimeMin} min` : '—'}</div><div class="lbl">Avg Travel Time</div></div>

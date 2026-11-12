@@ -104,8 +104,8 @@ export const AmbulanceIntro: React.FC<AmbulanceIntroProps> = ({ onComplete }) =>
 
       // Bold Fleet Text
       ctx.fillStyle = '#0F172A';
-      ctx.font = 'bold 52px system-ui, -apple-system, sans-serif';
-      ctx.fillText('GREEN CORRIDOR', 40, 120);
+      ctx.font = 'bold 48px system-ui, -apple-system, sans-serif';
+      ctx.fillText('PulseCorridorex', 40, 120);
 
       ctx.fillStyle = '#DC2626';
       ctx.font = '900 36px monospace';
@@ -675,8 +675,8 @@ export const AmbulanceIntro: React.FC<AmbulanceIntroProps> = ({ onComplete }) =>
             <Shield className="h-8 w-8 text-emerald-400 drop-shadow-[0_0_10px_rgba(16,185,129,0.6)]" />
           </div>
 
-          <h1 className="text-3xl sm:text-5xl font-black tracking-widest text-transparent bg-clip-text bg-gradient-to-r from-white via-slate-100 to-slate-300 drop-shadow-[0_4px_12px_rgba(0,0,0,0.8)] uppercase">
-            GREEN CORRIDOR
+          <h1 className="text-3xl sm:text-5xl font-black tracking-wider text-transparent bg-clip-text bg-gradient-to-r from-white via-slate-100 to-slate-300 drop-shadow-[0_4px_12px_rgba(0,0,0,0.8)]">
+            PulseCorridorex
           </h1>
 
           <p className="mt-1.5 text-xs sm:text-sm font-bold tracking-[0.25em] text-emerald-400 uppercase drop-shadow-md">

@@ -28,11 +28,11 @@ const TopNav: React.FC = () => {
         {/* Logo */}
         <Link to="/" className="flex items-center gap-3 group shrink-0">
           <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-white dark:bg-slate-800 shadow-sm ring-1 ring-slate-200 dark:ring-slate-700/80 p-1 group-hover:scale-105 transition-transform duration-200">
-            <img src="/logo-icon.png" alt="Green Corridor Logo" className="h-full w-full object-contain" />
+            <img src="/logo-icon.png" alt="PulseCorridorex Logo" className="h-full w-full object-contain" />
           </div>
           <div className="flex flex-col">
             <span className="text-lg font-bold text-slate-900 dark:text-slate-100 tracking-tight leading-tight flex items-center gap-1.5">
-              Green Corridor
+              PulseCorridorex
               <span className="inline-block w-2 h-2 rounded-full bg-emerald-500 animate-pulse" title="System Live" />
             </span>
             <span className="text-[10px] font-semibold tracking-widest text-slate-500 dark:text-slate-400 uppercase leading-none">Emergency System</span>
