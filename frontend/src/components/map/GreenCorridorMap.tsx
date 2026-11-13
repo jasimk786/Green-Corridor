@@ -143,31 +143,28 @@ export interface GreenCorridorMapProps {
   onFollowModeChange?: (following: boolean) => void;
 }
 
-// Professional Google Maps-style Navigation raster style (CartoDB Voyager + OpenStreetMap)
-// High-resolution Retina @2x tiles with clear road hierarchy, landmarks, and readable labels
+// Professional Navigation raster style (OpenStreetMap)
+// Free raster tiles with clear road hierarchy, landmarks, and readable labels
 const getProfessionalNavigationStyle = (): maplibregl.StyleSpecification => ({
   version: 8,
-  name: 'CartoDB Voyager & OpenStreetMap Navigation',
+  name: 'OpenStreetMap Navigation',
   sources: {
-    'voyager-tiles': {
+    'osm-tiles': {
       type: 'raster',
       tiles: [
-        'https://a.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}@2x.png',
-        'https://b.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}@2x.png',
-        'https://c.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}@2x.png',
-        'https://d.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}@2x.png',
+        'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
       ],
       tileSize: 256,
-      attribution: '&copy; OpenStreetMap contributors &copy; CARTO',
+      attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
     },
   },
   layers: [
     {
-      id: 'voyager-base-layer',
+      id: 'osm-base-layer',
       type: 'raster',
-      source: 'voyager-tiles',
+      source: 'osm-tiles',
       minzoom: 0,
-      maxzoom: 20,
+      maxzoom: 19,
     },
   ],
 });
@@ -247,8 +244,8 @@ export const GreenCorridorMap: React.FC<GreenCorridorMapProps> = ({
   const [is3DMode, setIs3DMode] = useState<boolean>(false);
   const [isMapReady, setIsMapReady] = useState<boolean>(false);
 
-  // Professional Navigation Base Style (CartoDB Voyager + OpenStreetMap)
-  // Ensures instant, crisp map rendering with zero blank screens or 403 Forbidden blocks
+  // Professional Navigation Base Style (OpenStreetMap raster tiles)
+  // Ensures instant, crisp map rendering with zero blank screens or API-key watermarks
   const maptilerKey = (import.meta.env.VITE_MAPTILER_KEY || '').trim();
   const mapStyle = getProfessionalNavigationStyle();
 
@@ -281,7 +278,7 @@ export const GreenCorridorMap: React.FC<GreenCorridorMapProps> = ({
           if (res.ok && mapRef.current) {
             mapRef.current.setStyle(maptilerUrl);
           } else {
-            console.warn(`MapTiler returned ${res.status} (origin/account restricted). Remaining on high-resolution OpenStreetMap/Voyager navigation basemap.`);
+            console.warn(`MapTiler returned ${res.status} (origin/account restricted). Remaining on OpenStreetMap navigation basemap.`);
           }
         })
         .catch((err) => {
