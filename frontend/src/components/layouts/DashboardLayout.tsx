@@ -1,7 +1,9 @@
 import React, { useState, useEffect } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
+import { useTranslation } from 'react-i18next';
 import { useAuth } from '@/contexts/AuthContext';
 import { Button } from '@/components/ui/button';
+import { LanguageSelector } from '@/components/LanguageSelector';
 import {
   LogOut,
   Menu,
@@ -135,6 +137,7 @@ interface DashboardLayoutProps {
 }
 
 export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ children, role }) => {
+  const { t } = useTranslation();
   const { user, logout } = useAuth();
   const location = useLocation();
   const navigate = useNavigate();
@@ -280,7 +283,7 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ children, role
             title={isCollapsed ? 'Logout session' : undefined}
           >
             <LogOut className={`h-4 w-4 shrink-0 ${!isCollapsed ? 'mr-2' : ''}`} />
-            {!isCollapsed && <span>Logout Session</span>}
+            {!isCollapsed && <span>{t('common.logout', 'Logout Session')}</span>}
           </Button>
         </div>
       </aside>
@@ -303,10 +306,11 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ children, role
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1.5 sm:gap-2">
+            <LanguageSelector compact />
             <div className="flex items-center text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">
               <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 mr-1 animate-pulse"></span>
-              Live
+              {t('common.active', 'Live')}
             </div>
             <Sheet open={mobileOpen} onOpenChange={setMobileOpen}>
               <SheetTrigger asChild>
@@ -397,7 +401,10 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ children, role
           </div>
 
           {/* Right Header Indicators */}
-          <div className="flex items-center space-x-4 shrink-0">
+          <div className="flex items-center space-x-3 shrink-0">
+            {/* Language Selector */}
+            <LanguageSelector compact />
+
             {currentTime && (
               <div className="hidden lg:flex items-center text-xs font-semibold text-slate-500 dark:text-slate-400 bg-slate-100 dark:bg-slate-800 px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700">
                 <Clock className="h-3.5 w-3.5 mr-1.5 text-blue-500" />
@@ -407,7 +414,7 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ children, role
 
             <div className="flex items-center text-xs font-bold px-3 py-1.5 rounded-full bg-emerald-50 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-800/60 shadow-xs">
               <span className="w-2 h-2 rounded-full bg-emerald-500 mr-2 animate-pulse"></span>
-              Emergency Grid Active
+              {t('common.emergencyGridActive', 'Emergency Grid Active')}
             </div>
 
             <div className="flex items-center text-xs font-semibold px-2.5 py-1.5 rounded-lg bg-blue-50 text-blue-700 dark:bg-blue-950/40 dark:text-blue-300 border border-blue-200 dark:border-blue-800/50">
@@ -423,7 +430,7 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ children, role
                 className="bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 text-white border-0 shadow-sm font-semibold text-xs h-8 px-3 gap-1.5"
               >
                 <Sparkles className="h-3.5 w-3.5 text-amber-300 animate-pulse" />
-                <span>AI Intelligence</span>
+                <span>{t('common.poweredByAi', 'AI Intelligence')}</span>
               </Button>
             )}
           </div>

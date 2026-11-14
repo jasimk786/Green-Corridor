@@ -1,5 +1,6 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import React, { useEffect, useMemo, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { Activity, Ambulance, AlertTriangle, BarChart3, Bell, Radio, Route, ShieldAlert, Signal } from 'lucide-react';
 import { useAuth } from '@/contexts/AuthContext';
 import { tmcApi } from '@/services/api';
@@ -13,6 +14,7 @@ const list = (value: unknown): Item[] => Array.isArray(value) ? value.filter((it
 const label = (item: Item) => item.name || item.hospitalName || item.driverName || item.ambulanceNumber || item.deviceId || 'Record';
 
 export const TmcDashboard: React.FC = () => {
+  const { t } = useTranslation();
   const { user } = useAuth();
   const [stats, setStats] = useState<Item>({});
   const [data, setData] = useState<Record<string, Item[]>>({});
@@ -57,7 +59,7 @@ export const TmcDashboard: React.FC = () => {
     <div className="space-y-8 animate-in fade-in duration-500">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
-          <h1 className="text-3xl font-bold tracking-tight text-slate-900 dark:text-slate-100">Traffic Management Center</h1>
+          <h1 className="text-3xl font-bold tracking-tight text-slate-900 dark:text-slate-100">{t('tmc.centerTitle', 'Traffic Management Center')}</h1>
           <p className="text-slate-500 dark:text-slate-400 mt-1">Complete operational overview for {user?.name || 'TMC operator'}.</p>
         </div>
         <div className="flex items-center gap-3">
@@ -67,7 +69,7 @@ export const TmcDashboard: React.FC = () => {
             onClick={() => void load()} 
             disabled={loading}
           >
-            Refresh Data
+            {t('common.refresh', 'Refresh Data')}
           </button>
         </div>
       </div>

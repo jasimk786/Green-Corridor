@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState, useCallback } from 'react';
+import { useTranslation } from 'react-i18next';
 import { useAuth } from '@/contexts/AuthContext';
 import { tripApi, driverApi, mapApi } from '@/services/api';
 import { junctionApi, DEFAULT_FALLBACK_JUNCTIONS } from '@/services/junctionService';
@@ -617,6 +618,7 @@ function getRecommendedRouteIndex(candidates: RouteCandidate[], activeIndex: num
 }
 
 const DriverDashboard: React.FC = () => {
+	const { t } = useTranslation();
 	const { user, logout } = useAuth();
 	const { toast } = useToast();
 	const [currentPosition, setCurrentPosition] = useState<[number, number] | null>(null);
@@ -3267,7 +3269,7 @@ const DriverDashboard: React.FC = () => {
 											}}
 										>
 											<Navigation className={`h-3.5 w-3.5 ${followMode ? 'text-white' : 'text-blue-600 dark:text-blue-400'}`} />
-											{followMode ? 'Following' : 'Recenter'}
+											{followMode ? 'Following' : t('driver.recenterMap', 'Recenter')}
 										</Button>
 
 										<Button
@@ -3438,7 +3440,7 @@ const DriverDashboard: React.FC = () => {
 														className="col-span-2 w-full font-bold h-11 bg-slate-900 hover:bg-black text-white shadow-md"
 														onClick={handleEndTrip}
 													>
-														COMPLETE TRIP
+														{t('driver.endTrip', 'COMPLETE TRIP')}
 													</Button>
 												</div>
 											</div>
@@ -3452,14 +3454,14 @@ const DriverDashboard: React.FC = () => {
 													{isStartingTrip ? (
 														<>
 															<Loader2 className="h-5 w-5 mr-2 animate-spin" />
-															Starting Emergency Trip...
+															{t('driver.startEmergency', 'Starting Emergency Trip...')}
 														</>
 													) : isLoadingRoute ? (
-														'Calculating Navigation Route...'
+														t('driver.routeDeviationAlert', 'Calculating Navigation Route...')
 													) : selectedHospital ? (
-														`START TRIP TO ${selectedHospital.name.toUpperCase()}`
+														`${t('driver.startEmergency', 'START TRIP TO')} ${selectedHospital.name.toUpperCase()}`
 													) : (
-														'Select Destination Hospital Below'
+														t('driver.selectHospital', 'Select Destination Hospital Below')
 													)}
 												</Button>
 												{selectedHospital && (

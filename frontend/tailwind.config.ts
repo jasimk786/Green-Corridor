@@ -15,8 +15,23 @@ export default {
     },
     extend: {
       fontFamily: {
-        sans: ['Plus Jakarta Sans', 'Segoe UI', 'sans-serif'],
-        display: ['Sora', 'Plus Jakarta Sans', 'sans-serif'],
+        sans: [
+          'Plus Jakarta Sans',
+          'Nirmala UI',
+          'Noto Sans Kannada',
+          'Noto Sans Devanagari',
+          'Noto Sans Tamil',
+          'Noto Sans Telugu',
+          'Noto Sans Malayalam',
+          'Segoe UI',
+          'sans-serif',
+        ],
+        display: [
+          'Sora',
+          'Plus Jakarta Sans',
+          'Nirmala UI',
+          'sans-serif',
+        ],
       },
       colors: {
         border: "hsl(var(--border))",

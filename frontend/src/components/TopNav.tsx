@@ -1,9 +1,12 @@
 import React, { useState } from 'react';
 import { Link, useNavigate, useLocation } from 'react-router-dom';
+import { useTranslation } from 'react-i18next';
 import { Button } from '@/components/ui/button';
-import { Ambulance, ArrowRight, Menu, PhoneCall, Sparkles, X, Info, Activity, Mail } from 'lucide-react';
+import { ArrowRight, Menu, PhoneCall, Sparkles, X, Info, Activity, Mail } from 'lucide-react';
+import { LanguageSelector } from '@/components/LanguageSelector';
 
 const TopNav: React.FC = () => {
+  const { t } = useTranslation();
   const navigate = useNavigate();
   const location = useLocation();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -32,10 +35,12 @@ const TopNav: React.FC = () => {
           </div>
           <div className="flex flex-col">
             <span className="text-lg font-bold text-slate-900 dark:text-slate-100 tracking-tight leading-tight flex items-center gap-1.5">
-              PulseCorridorex
-              <span className="inline-block w-2 h-2 rounded-full bg-emerald-500 animate-pulse" title="System Live" />
+              {t('common.brandName', 'PulseCorridorex')}
+              <span className="inline-block w-2 h-2 rounded-full bg-emerald-500 animate-pulse" title={t('common.systemLive', 'System Live')} />
             </span>
-            <span className="text-[10px] font-semibold tracking-widest text-slate-500 dark:text-slate-400 uppercase leading-none">Emergency System</span>
+            <span className="text-[10px] font-semibold tracking-widest text-slate-500 dark:text-slate-400 uppercase leading-none">
+              {t('common.emergencySystem', 'Emergency System')}
+            </span>
           </div>
         </Link>
 
@@ -46,33 +51,36 @@ const TopNav: React.FC = () => {
             onClick={(e) => handleNavClick(e, '#about')}
             className="px-3 py-1.5 text-sm font-medium text-slate-600 dark:text-slate-300 hover:text-blue-600 dark:hover:text-blue-400 hover:bg-slate-100 dark:hover:bg-slate-800/60 rounded-lg transition-colors"
           >
-            About
+            {t('nav.about', 'About')}
           </a>
           <a
             href="/#how-it-works"
             onClick={(e) => handleNavClick(e, '#how-it-works')}
             className="px-3 py-1.5 text-sm font-medium text-slate-600 dark:text-slate-300 hover:text-blue-600 dark:hover:text-blue-400 hover:bg-slate-100 dark:hover:bg-slate-800/60 rounded-lg transition-colors"
           >
-            How It Works
+            {t('nav.howItWorks', 'How It Works')}
           </a>
           <a
             href="/#features"
             onClick={(e) => handleNavClick(e, '#features')}
             className="px-3 py-1.5 text-sm font-medium text-slate-600 dark:text-slate-300 hover:text-blue-600 dark:hover:text-blue-400 hover:bg-slate-100 dark:hover:bg-slate-800/60 rounded-lg transition-colors"
           >
-            Features
+            {t('nav.features', 'Features')}
           </a>
           <a
             href="/#contact"
             onClick={(e) => handleNavClick(e, '#contact')}
             className="px-3 py-1.5 text-sm font-medium text-slate-600 dark:text-slate-300 hover:text-blue-600 dark:hover:text-blue-400 hover:bg-slate-100 dark:hover:bg-slate-800/60 rounded-lg transition-colors flex items-center gap-1"
           >
-            Contact
+            {t('nav.contact', 'Contact')}
           </a>
         </div>
 
         {/* Right side Actions */}
         <div className="flex items-center gap-2 sm:gap-3">
+          {/* Language Selector */}
+          <LanguageSelector compact />
+
           {/* Emergency Hotline Direct Call Pill */}
           <a
             href="tel:108"
@@ -80,12 +88,12 @@ const TopNav: React.FC = () => {
             title="Click to Call Emergency 108 immediately"
           >
             <PhoneCall className="w-3.5 h-3.5 text-red-600 animate-pulse" />
-            <span>Emergency 108</span>
+            <span>{t('common.emergencyHotline', 'Emergency 108')}</span>
           </a>
 
           <Link to="/login">
             <Button size="sm" className="gap-2 font-semibold shadow-sm hover:shadow-md transition-all bg-blue-600 hover:bg-blue-700 text-white">
-              Sign In <ArrowRight className="h-4 w-4" />
+              {t('nav.signIn', 'Sign In')} <ArrowRight className="h-4 w-4" />
             </Button>
           </Link>
 
@@ -105,13 +113,17 @@ const TopNav: React.FC = () => {
       {/* Mobile Drawer Dropdown */}
       {mobileMenuOpen && (
         <div className="md:hidden border-t border-slate-200 dark:border-slate-800 bg-white/95 dark:bg-slate-900/95 backdrop-blur-lg px-4 py-4 space-y-2 animate-in slide-in-from-top-2 duration-200 shadow-lg">
+          <div className="pb-2 mb-2 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
+            <span className="text-xs font-bold text-slate-500 uppercase">{t('nav.selectLanguage', 'Language')}</span>
+            <LanguageSelector />
+          </div>
           <a
             href="/#about"
             onClick={(e) => handleNavClick(e, '#about')}
             className="flex items-center gap-2.5 px-3 py-2 text-sm font-medium rounded-lg text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
           >
             <Info className="h-4 w-4 text-blue-600" />
-            About System
+            {t('nav.about', 'About System')}
           </a>
           <a
             href="/#how-it-works"
@@ -119,7 +131,7 @@ const TopNav: React.FC = () => {
             className="flex items-center gap-2.5 px-3 py-2 text-sm font-medium rounded-lg text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
           >
             <Activity className="h-4 w-4 text-emerald-600" />
-            How It Works
+            {t('nav.howItWorks', 'How It Works')}
           </a>
           <a
             href="/#features"
@@ -127,7 +139,7 @@ const TopNav: React.FC = () => {
             className="flex items-center gap-2.5 px-3 py-2 text-sm font-medium rounded-lg text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
           >
             <Sparkles className="h-4 w-4 text-amber-500" />
-            Key Features
+            {t('nav.features', 'Key Features')}
           </a>
           <a
             href="/#contact"
@@ -135,7 +147,7 @@ const TopNav: React.FC = () => {
             className="flex items-center gap-2.5 px-3 py-2 text-sm font-medium rounded-lg text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
           >
             <Mail className="h-4 w-4 text-rose-500" />
-            Contact & Support
+            {t('nav.contact', 'Contact & Support')}
           </a>
 
           <div className="pt-2 border-t border-slate-200 dark:border-slate-800">
@@ -145,9 +157,9 @@ const TopNav: React.FC = () => {
               title="Click to Call Emergency 108 immediately"
             >
               <span className="flex items-center gap-2">
-                <PhoneCall className="h-4 w-4 text-red-600 animate-pulse" /> Emergency Dispatch
+                <PhoneCall className="h-4 w-4 text-red-600 animate-pulse" /> {t('common.emergencyHotline', 'Emergency Dispatch')}
               </span>
-              <span className="underline font-bold">Call 108 / 112</span>
+              <span className="underline font-bold">108 / 112</span>
             </a>
           </div>
         </div>
