@@ -25,20 +25,20 @@ const TopNav: React.FC = () => {
   };
 
   return (
-    <header className="sticky top-0 z-50 border-b border-slate-200 dark:border-slate-800 bg-white/90 dark:bg-slate-900/90 backdrop-blur-md shadow-sm transition-colors duration-200">
+    <header className="sticky top-0 z-50 border-b border-slate-200/80 bg-white/85 dark:bg-slate-900/85 backdrop-blur-xl shadow-sm transition-colors duration-200">
       <nav className="flex items-center justify-between px-4 sm:px-6 py-3 lg:px-12 max-w-[1600px] mx-auto">
 
         {/* Logo */}
         <Link to="/" className="flex items-center gap-3 group shrink-0">
-          <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-white dark:bg-slate-800 shadow-sm ring-1 ring-slate-200 dark:ring-slate-700/80 p-1 group-hover:scale-105 transition-transform duration-200">
+          <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 shadow-sm p-1 group-hover:scale-105 group-hover:border-emerald-500 transition-all duration-200">
             <img src="/logo-icon.png" alt="PulseCorridorex Logo" className="h-full w-full object-contain" />
           </div>
           <div className="flex flex-col">
-            <span className="text-lg font-bold text-slate-900 dark:text-slate-100 tracking-tight leading-tight flex items-center gap-1.5">
+            <span className="text-lg font-extrabold text-slate-900 dark:text-slate-100 tracking-tight leading-tight flex items-center gap-1.5">
               {t('common.brandName', 'PulseCorridorex')}
-              <span className="inline-block w-2 h-2 rounded-full bg-emerald-500 animate-pulse" title={t('common.systemLive', 'System Live')} />
+              <span className="inline-block w-2 h-2 rounded-full bg-emerald-500 animate-pulse shadow-[0_0_8px_#10B981]" title={t('common.systemLive', 'System Live')} />
             </span>
-            <span className="text-[10px] font-semibold tracking-widest text-slate-500 dark:text-slate-400 uppercase leading-none">
+            <span className="text-[10px] font-semibold tracking-widest text-emerald-700 dark:text-emerald-400 uppercase leading-none font-mono">
               {t('common.emergencySystem', 'Emergency System')}
             </span>
           </div>
@@ -49,28 +49,28 @@ const TopNav: React.FC = () => {
           <a
             href="/#about"
             onClick={(e) => handleNavClick(e, '#about')}
-            className="px-3 py-1.5 text-sm font-medium text-slate-600 dark:text-slate-300 hover:text-blue-600 dark:hover:text-blue-400 hover:bg-slate-100 dark:hover:bg-slate-800/60 rounded-lg transition-colors"
+            className="px-3.5 py-1.5 text-sm font-semibold text-slate-700 dark:text-slate-200 hover:text-emerald-700 dark:hover:text-emerald-400 hover:bg-slate-100/80 dark:hover:bg-slate-800/60 rounded-lg transition-colors"
           >
             {t('nav.about', 'About')}
           </a>
           <a
             href="/#how-it-works"
             onClick={(e) => handleNavClick(e, '#how-it-works')}
-            className="px-3 py-1.5 text-sm font-medium text-slate-600 dark:text-slate-300 hover:text-blue-600 dark:hover:text-blue-400 hover:bg-slate-100 dark:hover:bg-slate-800/60 rounded-lg transition-colors"
+            className="px-3.5 py-1.5 text-sm font-semibold text-slate-700 dark:text-slate-200 hover:text-emerald-700 dark:hover:text-emerald-400 hover:bg-slate-100/80 dark:hover:bg-slate-800/60 rounded-lg transition-colors"
           >
             {t('nav.howItWorks', 'How It Works')}
           </a>
           <a
             href="/#features"
             onClick={(e) => handleNavClick(e, '#features')}
-            className="px-3 py-1.5 text-sm font-medium text-slate-600 dark:text-slate-300 hover:text-blue-600 dark:hover:text-blue-400 hover:bg-slate-100 dark:hover:bg-slate-800/60 rounded-lg transition-colors"
+            className="px-3.5 py-1.5 text-sm font-semibold text-slate-700 dark:text-slate-200 hover:text-emerald-700 dark:hover:text-emerald-400 hover:bg-slate-100/80 dark:hover:bg-slate-800/60 rounded-lg transition-colors"
           >
             {t('nav.features', 'Features')}
           </a>
           <a
             href="/#contact"
             onClick={(e) => handleNavClick(e, '#contact')}
-            className="px-3 py-1.5 text-sm font-medium text-slate-600 dark:text-slate-300 hover:text-blue-600 dark:hover:text-blue-400 hover:bg-slate-100 dark:hover:bg-slate-800/60 rounded-lg transition-colors flex items-center gap-1"
+            className="px-3.5 py-1.5 text-sm font-semibold text-slate-700 dark:text-slate-200 hover:text-emerald-700 dark:hover:text-emerald-400 hover:bg-slate-100/80 dark:hover:bg-slate-800/60 rounded-lg transition-colors flex items-center gap-1"
           >
             {t('nav.contact', 'Contact')}
           </a>
@@ -84,7 +84,7 @@ const TopNav: React.FC = () => {
           {/* Emergency Hotline Direct Call Pill */}
           <a
             href="tel:108"
-            className="hidden lg:flex items-center gap-1.5 px-3 py-1 bg-red-50 hover:bg-red-100 text-red-700 dark:bg-red-950/40 dark:hover:bg-red-950/60 dark:text-red-300 border border-red-200 dark:border-red-900/60 rounded-full text-xs font-semibold cursor-pointer shadow-sm hover:shadow active:scale-95 transition-all"
+            className="hidden lg:flex items-center gap-1.5 px-3.5 py-1.5 bg-red-50 hover:bg-red-100 text-red-700 border border-red-200 rounded-full text-xs font-bold cursor-pointer shadow-sm active:scale-95 transition-all"
             title="Click to Call Emergency 108 immediately"
           >
             <PhoneCall className="w-3.5 h-3.5 text-red-600 animate-pulse" />
@@ -92,7 +92,7 @@ const TopNav: React.FC = () => {
           </a>
 
           <Link to="/login">
-            <Button size="sm" className="gap-2 font-semibold shadow-sm hover:shadow-md transition-all bg-blue-600 hover:bg-blue-700 text-white">
+            <Button size="sm" className="gap-2 font-bold shadow-md shadow-emerald-600/20 hover:shadow-lg hover:shadow-emerald-600/30 transition-all bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-700 hover:to-teal-700 text-white">
               {t('nav.signIn', 'Sign In')} <ArrowRight className="h-4 w-4" />
             </Button>
           </Link>
@@ -101,7 +101,7 @@ const TopNav: React.FC = () => {
           <Button
             variant="ghost"
             size="sm"
-            className="md:hidden p-2 text-slate-600 dark:text-slate-300"
+            className="md:hidden p-2 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
             onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
             aria-label="Toggle Navigation Menu"
           >
@@ -112,7 +112,7 @@ const TopNav: React.FC = () => {
 
       {/* Mobile Drawer Dropdown */}
       {mobileMenuOpen && (
-        <div className="md:hidden border-t border-slate-200 dark:border-slate-800 bg-white/95 dark:bg-slate-900/95 backdrop-blur-lg px-4 py-4 space-y-2 animate-in slide-in-from-top-2 duration-200 shadow-lg">
+        <div className="md:hidden border-t border-slate-200 dark:border-slate-800 bg-white/95 dark:bg-slate-900/95 backdrop-blur-xl px-4 py-4 space-y-2 animate-in slide-in-from-top-2 duration-200 shadow-xl">
           <div className="pb-2 mb-2 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
             <span className="text-xs font-bold text-slate-500 uppercase">{t('nav.selectLanguage', 'Language')}</span>
             <LanguageSelector />
