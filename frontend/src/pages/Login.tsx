@@ -1,6 +1,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import React, { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
+import { useTranslation } from 'react-i18next';
 import { useAuth } from '@/contexts/AuthContext';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -10,8 +11,10 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Ambulance, Zap, ShieldCheck, AlertCircle, Shield, Car, Stethoscope, Activity } from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
 import { UserRole } from '@/types';
+import { LanguageSelector } from '@/components/LanguageSelector';
 
 const Login: React.FC = () => {
+  const { t } = useTranslation();
   const [activeRole, setActiveRole] = useState<UserRole>('admin');
   const [password, setPassword] = useState('');
   const [moUsername, setMoUsername] = useState('');
@@ -109,14 +112,17 @@ const Login: React.FC = () => {
         </div>
       </div>
 
-      <div className="flex w-full lg:w-1/2 items-center justify-center p-6 sm:p-12 overflow-y-auto">
+      <div className="flex w-full lg:w-1/2 items-center justify-center p-6 sm:p-12 overflow-y-auto relative">
+        <div className="absolute top-4 right-4 sm:top-6 sm:right-6">
+          <LanguageSelector compact />
+        </div>
         <Card className="w-full max-w-md shadow-medium animate-fade-in">
           <CardHeader className="space-y-1 text-center">
             <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-white p-2 shadow-sm ring-1 ring-slate-200 lg:hidden">
               <img src="/logo-icon.png" alt="PulseCorridorex" className="h-9 w-9 object-contain" />
             </div>
-            <CardTitle className="text-2xl font-bold">System Portal</CardTitle>
-            <CardDescription>Select your role and authenticate to continue</CardDescription>
+            <CardTitle className="text-2xl font-bold">{t('auth.loginTitle', 'System Portal')}</CardTitle>
+            <CardDescription>{t('auth.loginSubtitle', 'Select your role and authenticate to continue')}</CardDescription>
           </CardHeader>
 
           <Tabs defaultValue="admin" className="w-full" onValueChange={(v) => { setActiveRole(v as UserRole); setError(''); }}>
@@ -190,19 +196,20 @@ const Login: React.FC = () => {
                 </TabsContent>
 
                 <div className="space-y-2">
-                  <Label htmlFor="password">Password</Label>
+                  <Label htmlFor="password">{t('auth.password', 'Password')}</Label>
                   <Input id="password" type="password" placeholder="••••••••" value={password} onChange={(e) => setPassword(e.target.value)} required autoComplete="current-password" />
                 </div>
               </CardContent>
 
               <CardFooter className="flex flex-col gap-3">
                 <Button type="submit" className="w-full" size="lg" isLoading={isLoading} loadingText="Authenticating...">
-
-
-
-                  <ShieldCheck className="mr-2 h-4 w-4" />Sign In
-
+                  <ShieldCheck className="mr-2 h-4 w-4" />{t('auth.signInButton', 'Sign In')}
                 </Button>
+                <div className="text-center text-xs text-muted-foreground pt-1">
+                  <Link to="/signup" className="text-blue-600 hover:underline font-semibold">
+                    {t('auth.needRegistration', 'Register as Ambulance Driver')} →
+                  </Link>
+                </div>
                 <Button
                   type="button"
                   variant="outline"

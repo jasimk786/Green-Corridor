@@ -1,6 +1,7 @@
 import { PrivacyPolicyModal, TermsOfServiceModal } from '@/components/LegalModals';
 import { Link } from 'react-router-dom';
 import { useEffect, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { AmbulanceIntro } from '@/components/AmbulanceIntro';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
@@ -63,6 +64,7 @@ const FeatureCard = ({ icon: Icon, title, desc, tag }: { icon: React.ElementType
 );
 
 const Index = () => {
+  const { t } = useTranslation();
   const [privacyOpen, setPrivacyOpen] = useState(false);
   const [termsOpen, setTermsOpen] = useState(false);
 
@@ -191,29 +193,29 @@ const Index = () => {
                 <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75" />
                 <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-400" />
               </span>
-              <span>Live Emergency Preemption Active · Citywide Network</span>
+              <span>{t('landing.heroBadge', 'SMART EMERGENCY TRAFFIC INFRASTRUCTURE')}</span>
             </div>
 
             <h1 className="mb-6 text-5xl font-extrabold text-white lg:text-7xl leading-[1.08] tracking-tight">
-              Clear the Way.<br />
+              {t('landing.heroTitlePrefix', 'Next-Gen Intelligent')}<br />
               <span className="text-transparent bg-clip-text bg-gradient-to-r from-emerald-400 via-teal-300 to-cyan-300">
-                Save the Golden Hour.
+                {t('landing.heroTitleHighlight', 'Green Corridor')}
               </span>
             </h1>
 
             <p className="mb-10 text-lg text-slate-300 lg:text-xl max-w-2xl leading-relaxed">
-              PulseCorridorex synchronizes emergency ambulances, traffic signal controllers, municipal Traffic Management Centers, and trauma hospital emergency rooms — shaving up to <strong className="text-white font-semibold">30% off transit delays</strong> when every second matters.
+              {t('landing.heroSubtitle', 'Autonomous, low-latency traffic signal preemption, predictive junction queuing, and real-time corridor clearance for life-saving emergency medical transit.')}
             </p>
 
             <div className="flex flex-col sm:flex-row gap-4">
               <Link to="/login">
                 <Button size="lg" className="bg-blue-600 hover:bg-blue-700 text-white font-semibold shadow-lg px-8 gap-2 w-full sm:w-auto h-12">
-                  Sign In to Portal <ArrowRight className="h-4 w-4" />
+                  {t('nav.signIn', 'Sign In to Portal')} <ArrowRight className="h-4 w-4" />
                 </Button>
               </Link>
               <a href="#about">
                 <Button size="lg" variant="outline" className="border-white/20 bg-white/10 hover:bg-white/20 text-white font-semibold px-8 gap-2 w-full sm:w-auto h-12 backdrop-blur-sm">
-                  Learn About System <ChevronRight className="h-4 w-4" />
+                  {t('nav.about', 'Learn About System')} <ChevronRight className="h-4 w-4" />
                 </Button>
               </a>
             </div>
@@ -228,7 +230,7 @@ const Index = () => {
                 </div>
                 <div>
                   <p className="text-white text-sm font-semibold flex items-center gap-2">
-                    Active Green Corridor
+                    {t('common.emergencyGridActive', 'Active Green Corridor')}
                     <span className="flex h-2 w-2 rounded-full bg-emerald-400 animate-ping" />
                   </p>
                   <p className="text-slate-400 text-xs">KA-09-EM-108 · In Transit</p>
@@ -237,20 +239,20 @@ const Index = () => {
 
               <div className="space-y-2.5 text-xs text-slate-300 border-y border-white/10 py-3">
                 <div className="flex justify-between items-center">
-                  <span className="text-slate-400">Destination</span>
+                  <span className="text-slate-400">{t('driver.selectHospital', 'Destination')}</span>
                   <span className="text-white font-semibold">Mission Hospital (Trauma)</span>
                 </div>
                 <div className="flex justify-between items-center">
-                  <span className="text-slate-400">Predicted ETA</span>
+                  <span className="text-slate-400">{t('driver.eta', 'Predicted ETA')}</span>
                   <span className="text-emerald-400 font-bold">4 min 12 sec</span>
                 </div>
                 <div className="flex justify-between items-center">
-                  <span className="text-slate-400">Preempted Signals</span>
-                  <span className="text-white font-medium">8 / 8 Green Cleared <Check className="inline h-3.5 w-3.5 text-emerald-400 ml-1" /></span>
+                  <span className="text-slate-400">{t('driver.signalStatus', 'Preempted Signals')}</span>
+                  <span className="text-white font-medium">8 / 8 {t('driver.greenGranted', 'Green Cleared')} <Check className="inline h-3.5 w-3.5 text-emerald-400 ml-1" /></span>
                 </div>
                 <div className="flex justify-between items-center">
-                  <span className="text-slate-400">Corridor Speed</span>
-                  <span className="text-cyan-400 font-medium">62 km/h (No stops)</span>
+                  <span className="text-slate-400">{t('driver.currentSpeed', 'Corridor Speed')}</span>
+                  <span className="text-cyan-400 font-medium">62 km/h</span>
                 </div>
               </div>
 
@@ -443,46 +445,46 @@ const Index = () => {
         <div className="max-w-6xl mx-auto space-y-16">
           <div className="text-center max-w-2xl mx-auto space-y-3">
             <span className="text-xs font-bold uppercase tracking-widest text-emerald-600 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-950/60 px-3 py-1 rounded-full">
-              Operational Workflow
+              {t('nav.howItWorks', 'Operational Workflow')}
             </span>
             <h2 className="text-3xl lg:text-4xl font-extrabold text-slate-900 dark:text-slate-100">
-              How PulseCorridorex Operates in Real Time
+              {t('landing.howItWorksTitle', 'How PulseCorridorex Operates in Real Time')}
             </h2>
             <p className="text-slate-600 dark:text-slate-400 text-sm lg:text-base">
-              A 4-stage coordinated sequence from emergency pick-up to hospital handover.
+              {t('landing.howItWorksSubtitle', 'A 4-stage coordinated sequence from emergency pick-up to hospital handover.')}
             </p>
           </div>
 
           <div className="grid md:grid-cols-4 gap-6 relative">
             <div className="bg-white dark:bg-slate-900 p-6 rounded-2xl border border-slate-200 dark:border-slate-800 space-y-3">
               <span className="text-3xl font-black text-blue-600/30 dark:text-blue-400/30">01</span>
-              <h4 className="text-base font-bold text-slate-900 dark:text-slate-100">Emergency Triggered</h4>
+              <h4 className="text-base font-bold text-slate-900 dark:text-slate-100">{t('landing.step1Title', 'Emergency Triggered')}</h4>
               <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
-                Driver taps 1-touch Emergency Mode on the driver terminal or TMC dispatches an active unit with patient vitals.
+                {t('landing.step1Desc', 'Driver taps 1-touch Emergency Mode on the driver terminal or TMC dispatches an active unit with patient vitals.')}
               </p>
             </div>
 
             <div className="bg-white dark:bg-slate-900 p-6 rounded-2xl border border-slate-200 dark:border-slate-800 space-y-3">
               <span className="text-3xl font-black text-emerald-600/30 dark:text-emerald-400/30">02</span>
-              <h4 className="text-base font-bold text-slate-900 dark:text-slate-100">Route & Signal Density Scan</h4>
+              <h4 className="text-base font-bold text-slate-900 dark:text-slate-100">{t('landing.step2Title', 'Route & Signal Density Scan')}</h4>
               <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
-                Algorithms analyze alternative routes to the destination hospital, factoring in signal density, red-light counts, and road width.
+                {t('landing.step2Desc', 'Algorithms analyze alternative routes to the destination hospital, factoring in signal density, red-light counts, and road width.')}
               </p>
             </div>
 
             <div className="bg-white dark:bg-slate-900 p-6 rounded-2xl border border-slate-200 dark:border-slate-800 space-y-3">
               <span className="text-3xl font-black text-purple-600/30 dark:text-purple-400/30">03</span>
-              <h4 className="text-base font-bold text-slate-900 dark:text-slate-100">Green Wave Preemption</h4>
+              <h4 className="text-base font-bold text-slate-900 dark:text-slate-100">{t('landing.step3Title', 'Green Wave Preemption')}</h4>
               <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
-                As the vehicle enters 200m–500m threshold zones, approach signals shift to green, clearing accumulated vehicle queues.
+                {t('landing.step3Desc', 'As the vehicle enters 200m–500m threshold zones, approach signals shift to green, clearing accumulated vehicle queues.')}
               </p>
             </div>
 
             <div className="bg-white dark:bg-slate-900 p-6 rounded-2xl border border-slate-200 dark:border-slate-800 space-y-3">
               <span className="text-3xl font-black text-rose-600/30 dark:text-rose-400/30">04</span>
-              <h4 className="text-base font-bold text-slate-900 dark:text-slate-100">Immediate Trauma Intake</h4>
+              <h4 className="text-base font-bold text-slate-900 dark:text-slate-100">{t('landing.step4Title', 'Immediate Trauma Intake')}</h4>
               <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
-                Hospital Medical Officers monitor the live pinpoint approach on their screen, with trauma bays and doctors ready at bay arrival.
+                {t('landing.step4Desc', 'Hospital Medical Officers monitor the live pinpoint approach on their screen, with trauma bays and doctors ready at bay arrival.')}
               </p>
             </div>
           </div>
@@ -494,13 +496,13 @@ const Index = () => {
         <div className="max-w-6xl mx-auto space-y-16">
           <div className="text-center max-w-2xl mx-auto space-y-3">
             <span className="text-xs font-bold uppercase tracking-widest text-blue-600 dark:text-blue-400 bg-blue-50 dark:bg-blue-950/60 px-3 py-1 rounded-full">
-              Full Spectrum Capabilities
+              {t('nav.features', 'Key Features')}
             </span>
             <h2 className="text-3xl lg:text-4xl font-extrabold text-slate-900 dark:text-slate-100">
-              Enterprise Grade Emergency Infrastructure
+              {t('landing.featuresTitle', 'Enterprise Grade Emergency Infrastructure')}
             </h2>
             <p className="text-slate-600 dark:text-slate-400 text-sm lg:text-base">
-              Engineered with safety interlocks, audit logging, and multi-tier role authorization.
+              {t('landing.featuresSubtitle', 'Engineered with safety interlocks, audit logging, and multi-tier role authorization.')}
             </p>
           </div>
 
@@ -732,21 +734,21 @@ const Index = () => {
             </div>
 
             <div className="flex flex-wrap items-center justify-center gap-6 text-sm">
-              <a href="#about" className="hover:text-blue-600 dark:hover:text-blue-400 transition-colors">About</a>
-              <a href="#how-it-works" className="hover:text-blue-600 dark:hover:text-blue-400 transition-colors">How It Works</a>
-              <a href="#features" className="hover:text-blue-600 dark:hover:text-blue-400 transition-colors">Features</a>
-              <a href="#contact" className="hover:text-blue-600 dark:hover:text-blue-400 transition-colors">Contact</a>
-              <button type="button" onClick={() => setPrivacyOpen(true)} className="hover:text-blue-600 dark:hover:text-blue-400 transition-colors">Privacy Policy</button>
-              <button type="button" onClick={() => setTermsOpen(true)} className="hover:text-blue-600 dark:hover:text-blue-400 transition-colors">Terms of Service</button>
-              <Link to="/login" className="font-semibold text-blue-600 dark:text-blue-400 hover:underline">Portal Sign In →</Link>
+              <a href="#about" className="hover:text-blue-600 dark:hover:text-blue-400 transition-colors">{t('nav.about', 'About')}</a>
+              <a href="#how-it-works" className="hover:text-blue-600 dark:hover:text-blue-400 transition-colors">{t('nav.howItWorks', 'How It Works')}</a>
+              <a href="#features" className="hover:text-blue-600 dark:hover:text-blue-400 transition-colors">{t('nav.features', 'Features')}</a>
+              <a href="#contact" className="hover:text-blue-600 dark:hover:text-blue-400 transition-colors">{t('nav.contact', 'Contact')}</a>
+              <button type="button" onClick={() => setPrivacyOpen(true)} className="hover:text-blue-600 dark:hover:text-blue-400 transition-colors">{t('common.privacyPolicy', 'Privacy Policy')}</button>
+              <button type="button" onClick={() => setTermsOpen(true)} className="hover:text-blue-600 dark:hover:text-blue-400 transition-colors">{t('common.termsOfService', 'Terms of Service')}</button>
+              <Link to="/login" className="font-semibold text-blue-600 dark:text-blue-400 hover:underline">{t('nav.signIn', 'Portal Sign In')} →</Link>
             </div>
           </div>
 
           <div className="pt-6 border-t border-slate-200 dark:border-slate-800 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-slate-500">
-            <p>© 2026 PulseCorridorex Emergency Systems · Mission Hospital & Smart City TMC Network.</p>
+            <p>© 2026 {t('common.brandName', 'PulseCorridorex')} {t('common.allRightsReserved', 'All rights reserved.')}</p>
             <div className="flex items-center gap-2">
               <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
-              <span>All Systems Operational (Port 8000 / 5173)</span>
+              <span>{t('common.systemLive', 'All Systems Operational')}</span>
             </div>
           </div>
         </div>
