@@ -16,21 +16,31 @@ export default {
     extend: {
       fontFamily: {
         sans: [
-          'Plus Jakarta Sans',
-          'Nirmala UI',
+          'Inter',
+          '-apple-system',
+          'BlinkMacSystemFont',
+          'Segoe UI',
+          'Roboto',
           'Noto Sans Kannada',
           'Noto Sans Devanagari',
           'Noto Sans Tamil',
           'Noto Sans Telugu',
           'Noto Sans Malayalam',
-          'Segoe UI',
           'sans-serif',
         ],
         display: [
-          'Sora',
-          'Plus Jakarta Sans',
-          'Nirmala UI',
+          'Manrope',
+          'Inter',
           'sans-serif',
+        ],
+        mono: [
+          'JetBrains Mono',
+          'ui-monospace',
+          'SFMono-Regular',
+          'Menlo',
+          'Monaco',
+          'Consolas',
+          'monospace',
         ],
       },
       colors: {

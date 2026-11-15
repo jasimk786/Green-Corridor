@@ -86,11 +86,11 @@ const AdminDashboard: React.FC = () => {
               <Card key={label} className="border-slate-200 dark:border-slate-800 shadow-sm hover:shadow-md transition-shadow">
                 <CardContent className="flex items-center gap-4 p-6">
                   <div className={`p-3 rounded-xl bg-slate-50 dark:bg-slate-900 ring-1 ring-inset ring-slate-200 dark:ring-slate-800 ${color.replace('text-', 'text-')}`}>
-                    <Icon className={`h-6 w-6 ${color}`} />
+                    <Icon className={`h-5 w-5 ${color}`} strokeWidth={1.75} />
                   </div>
                   <div>
-                    <p className="text-sm font-medium text-slate-500 dark:text-slate-400">{label}</p>
-                    <p className="text-3xl font-bold text-slate-900 dark:text-slate-100">{value}</p>
+                    <p className="text-xs font-medium uppercase tracking-wider text-slate-500 dark:text-slate-400">{label}</p>
+                    <p className="text-2xl lg:text-3xl font-bold font-mono text-slate-900 dark:text-slate-100">{value}</p>
                   </div>
                 </CardContent>
               </Card>
