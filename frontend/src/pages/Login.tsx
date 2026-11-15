@@ -11,7 +11,6 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Ambulance, Zap, ShieldCheck, AlertCircle, Shield, Car, Stethoscope, Activity } from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
 import { UserRole } from '@/types';
-import { LanguageSelector } from '@/components/LanguageSelector';
 import { SmartCorridorBackground } from '@/components/SmartCorridorBackground';
 
 const Login: React.FC = () => {
@@ -136,10 +135,6 @@ const Login: React.FC = () => {
 
       {/* Right Panel - Sign In Form */}
       <div className="flex w-full lg:w-1/2 items-center justify-center p-6 sm:p-12 overflow-y-auto relative z-10">
-        <div className="absolute top-4 right-4 sm:top-6 sm:right-6 z-20">
-          <LanguageSelector compact />
-        </div>
-
         <Card className="relative z-10 w-full max-w-md bg-white/98 border border-slate-200/90 shadow-md text-slate-900 rounded-xl">
           <CardHeader className="space-y-1 text-center pb-4">
             <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-xl bg-white border border-slate-200 shadow-xs p-1.5 lg:hidden">
