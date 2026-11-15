@@ -1,6 +1,6 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import React, { useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { useAuth } from '@/contexts/AuthContext';
 import { Button } from '@/components/ui/button';
@@ -236,11 +236,6 @@ const Login: React.FC = () => {
                 <Button type="submit" className="w-full bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-700 hover:to-teal-700 text-white font-bold shadow-lg shadow-emerald-600/20 transition-all" size="lg" isLoading={isLoading} loadingText="Authenticating...">
                   <ShieldCheck className="mr-2 h-4 w-4" />{t('auth.signInButton', 'Sign In')}
                 </Button>
-                <div className="text-center text-xs text-slate-500 pt-1">
-                  <Link to="/signup" className="text-emerald-700 hover:text-emerald-800 hover:underline font-bold transition-colors">
-                    {t('auth.needRegistration', 'Register as Ambulance Driver')} →
-                  </Link>
-                </div>
                 <Button
                   type="button"
                   variant="outline"
