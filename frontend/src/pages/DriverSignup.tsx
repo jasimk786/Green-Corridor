@@ -20,16 +20,13 @@ const DriverSignup: React.FC = () => {
       {/* Left Panel - Premium Animated Corridor & Branding */}
       <div className="hidden lg:flex lg:w-1/2 relative z-10 items-center justify-center p-12 border-r border-slate-200/80">
         <div className="relative z-10 max-w-md text-center">
-          <div className="mb-6 flex justify-center">
-            <div className="relative group">
-              <div className="absolute -inset-1 rounded-3xl bg-gradient-to-r from-emerald-500 to-cyan-500 opacity-20 blur-xl group-hover:opacity-40 transition duration-1000" />
-              <div className="relative rounded-2xl bg-white/90 border border-slate-200/90 p-5 shadow-xl backdrop-blur-xl">
-                <img src="/logo-icon.png" alt="PulseCorridorex" className="h-20 w-20 object-contain drop-shadow-[0_4px_12px_rgba(5,150,105,0.25)]" />
-              </div>
+          <div className="mb-5 flex justify-center">
+            <div className="rounded-xl bg-white border border-slate-200/90 p-3.5 shadow-xs">
+              <img src="/logo-icon.png" alt="PulseCorridorex" className="h-16 w-16 object-contain" />
             </div>
           </div>
-          <h1 className="mb-3 text-4xl font-black text-slate-900 tracking-tight">{t('common.brandName', 'PulseCorridorex')}</h1>
-          <p className="text-base text-slate-600 font-medium">
+          <h1 className="mb-2 text-3xl font-bold text-slate-900 tracking-tight">{t('common.brandName', 'PulseCorridorex')}</h1>
+          <p className="text-sm text-slate-600 font-normal">
             {t('landing.heroSubtitle', 'Register as an ambulance driver and help save lives with our smart traffic management system.')}
           </p>
         </div>
@@ -37,33 +34,30 @@ const DriverSignup: React.FC = () => {
 
       {/* Right Panel - Message */}
       <div className="flex w-full lg:w-1/2 items-center justify-center p-6 sm:p-12 overflow-y-auto relative z-10">
-        <div className="absolute top-1/4 right-1/4 w-80 h-80 bg-emerald-500/10 rounded-full blur-3xl pointer-events-none" />
-        <div className="absolute bottom-1/4 left-1/4 w-80 h-80 bg-cyan-500/10 rounded-full blur-3xl pointer-events-none" />
-
         <div className="absolute top-4 right-4 sm:top-6 sm:right-6 z-20">
           <LanguageSelector compact />
         </div>
 
-        <Card className="relative z-10 w-full max-w-md bg-white/95 border-slate-200/90 backdrop-blur-2xl shadow-2xl shadow-slate-300/40 text-slate-900 animate-fade-in rounded-2xl">
-          <CardHeader className="space-y-1.5 text-center">
-            <div className="mx-auto mb-3 flex h-14 w-14 items-center justify-center rounded-2xl bg-white border border-slate-200 shadow-sm p-2 lg:hidden">
-              <img src="/logo-icon.png" alt="PulseCorridorex" className="h-9 w-9 object-contain" />
+        <Card className="relative z-10 w-full max-w-md bg-white/98 border border-slate-200/90 shadow-md text-slate-900 rounded-xl">
+          <CardHeader className="space-y-1 text-center pb-4">
+            <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-xl bg-white border border-slate-200 shadow-xs p-1.5 lg:hidden">
+              <img src="/logo-icon.png" alt="PulseCorridorex" className="h-full w-full object-contain" />
             </div>
-            <CardTitle className="text-2xl font-black tracking-tight text-slate-900">{t('auth.driverSignupTitle', 'Driver Registration')}</CardTitle>
-            <CardDescription className="text-slate-500 text-xs sm:text-sm">
+            <CardTitle className="text-xl font-bold tracking-tight text-slate-900">{t('auth.driverSignupTitle', 'Driver Registration')}</CardTitle>
+            <CardDescription className="text-slate-500 text-xs">
               {t('auth.driverSignupSubtitle', 'Driver Registration is currently managed via hospital portal.')}
             </CardDescription>
           </CardHeader>
           <CardContent className="space-y-4 text-center">
-            <div className="flex flex-col items-center gap-4 rounded-xl bg-amber-50 border border-amber-200 p-6 text-amber-900">
-              <AlertCircle className="h-10 w-10 text-amber-600 flex-shrink-0 animate-pulse" />
-              <p className="text-sm font-semibold leading-relaxed">Driver self-registration is disabled. Please contact your Medical Officer to receive your login credentials.</p>
+            <div className="flex flex-col items-center gap-3 rounded-lg bg-amber-50/80 border border-amber-200/90 p-5 text-amber-900">
+              <AlertCircle className="h-8 w-8 text-amber-600 flex-shrink-0 animate-pulse" strokeWidth={1.75} />
+              <p className="text-xs sm:text-sm font-medium leading-relaxed">Driver self-registration is disabled. Please contact your Medical Officer to receive your login credentials.</p>
             </div>
           </CardContent>
-          <CardFooter className="flex flex-col gap-4">
+          <CardFooter className="pt-2">
             <Button 
               onClick={() => navigate('/login')}
-              className="w-full bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-700 hover:to-teal-700 text-white font-bold shadow-lg shadow-emerald-600/20 transition-all" 
+              className="w-full bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-sm h-10 rounded-lg shadow-xs transition-colors" 
               size="lg"
             >
               {t('nav.signIn', 'Back to Sign In')}
