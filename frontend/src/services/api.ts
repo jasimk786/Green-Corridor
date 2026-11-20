@@ -481,6 +481,21 @@ export const driverApi = {
     const response = await api.get('/driver/profile');
     return response.data;
   },
+  updateProfile: async (payload: {
+    name?: string;
+    mobileNumber?: string;
+    phone?: string;
+    address?: string;
+    city?: string;
+    state?: string;
+    pincode?: string;
+    dob?: string;
+    gender?: string;
+    avatarUrl?: string;
+  }) => {
+    const response = await api.put('/driver/profile', payload);
+    return response.data;
+  },
 };
 
 export const medicalOfficerApi = {

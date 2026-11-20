@@ -30,7 +30,7 @@ const TopNav: React.FC = () => {
 
         {/* Logo */}
         <Link to="/" className="flex items-center gap-2.5 group shrink-0">
-          <div className="flex h-9 w-9 sm:h-10 sm:w-10 items-center justify-center rounded-lg bg-white dark:bg-slate-800 border border-slate-200/90 dark:border-slate-700 shadow-xs p-1 group-hover:border-emerald-500 transition-colors">
+          <div className="flex h-9 w-9 sm:h-10 sm:w-10 items-center justify-center rounded-lg bg-white dark:bg-slate-800 border border-slate-200/90 dark:border-slate-700 shadow-xs p-1 group-hover:border-emerald-500 transition-colors overflow-hidden">
             <img src="/logo-icon.png" alt="PulseCorridorex Logo" className="h-full w-full object-contain" />
           </div>
           <div className="flex flex-col">

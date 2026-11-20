@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { adminApi, adminExtApi } from '@/services/api';
+import { realtimeService } from '@/services/realtimeService';
 import { Driver } from '@/types';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
@@ -66,6 +67,40 @@ const ApprovedDrivers: React.FC = () => {
 
   useEffect(() => {
     void fetchDrivers();
+  }, []);
+
+  useEffect(() => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const handleProfileSync = (data: any) => {
+      if (!data) return;
+      setDrivers((prev) =>
+        prev.map((d) => {
+          const match =
+            (data.driverId && (d.driverId === data.driverId || d.id === data.driverId)) ||
+            (data.id && (d.id === data.id || d._id === data.id));
+          if (match) {
+            return {
+              ...d,
+              name: data.name || d.name,
+              phone: data.phone || data.mobileNumber || d.phone,
+              mobileNumber: data.mobileNumber || data.phone || d.mobileNumber,
+              address: data.address || d.address,
+              city: data.city || d.city,
+              state: data.state || d.state,
+              pincode: data.pincode || d.pincode,
+              avatarUrl: data.avatarUrl !== undefined ? data.avatarUrl : d.avatarUrl,
+              ambulanceId: data.ambulanceId || d.ambulanceId,
+            };
+          }
+          return d;
+        })
+      );
+    };
+
+    realtimeService.subscribe('driver:profile_updated', handleProfileSync);
+    return () => {
+      realtimeService.unsubscribe('driver:profile_updated', handleProfileSync);
+    };
   }, []);
 
   const getHospitalName = (driver: DriverRecord) =>

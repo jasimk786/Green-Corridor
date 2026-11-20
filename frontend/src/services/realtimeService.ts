@@ -88,6 +88,7 @@ class RealtimeService {
         'trip:completed',
         'gps:disconnected',
         'gps:reconnected',
+        'driver:profile_updated',
         'ambulance:route_deviation',
         'ambulance:unauthorized_destination',
         'ambulance:unexpected_stop',

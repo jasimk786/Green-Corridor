@@ -2,6 +2,7 @@
 import React, { createContext, useContext, useState, useEffect, ReactNode } from 'react';
 import { User } from '@/types';
 import { authApi } from '@/services/api';
+import { realtimeService } from '@/services/realtimeService';
 
 interface AuthContextType {
   user: User | null;
@@ -10,6 +11,7 @@ interface AuthContextType {
   isAuthenticated: boolean;
   login: (identifier: string, password: string, role?: string, ambulanceId?: string) => Promise<void>;
   logout: () => void;
+  updateCurrentUser: (updated: Partial<User>) => void;
 }
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
@@ -34,6 +36,36 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     setIsLoading(false);
   }, []);
 
+  useEffect(() => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const handleProfileSync = (data: any) => {
+      if (!data) return;
+      setUser((prev) => {
+        if (!prev) return prev;
+        const matches =
+          (data.driverId && (prev.id === data.driverId || (prev as Record<string, unknown>).driverId === data.driverId)) ||
+          (data.id && prev.id === data.id);
+        if (matches) {
+          const next = {
+            ...prev,
+            name: data.name || prev.name,
+            phone: data.phone || data.mobileNumber || prev.phone,
+            avatarUrl: data.avatarUrl !== undefined ? data.avatarUrl : prev.avatarUrl,
+            address: data.address || prev.address,
+          };
+          localStorage.setItem('user', JSON.stringify(next));
+          return next;
+        }
+        return prev;
+      });
+    };
+
+    realtimeService.subscribe('driver:profile_updated', handleProfileSync);
+    return () => {
+      realtimeService.unsubscribe('driver:profile_updated', handleProfileSync);
+    };
+  }, []);
+
   const login = async (identifier: string, password: string, role?: string, ambulanceId?: string) => {
     const response = await authApi.login({
       email: identifier,
@@ -56,8 +88,17 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     setUser(null);
   };
 
+  const updateCurrentUser = (updated: Partial<User>) => {
+    setUser((prev) => {
+      if (!prev) return prev;
+      const next = { ...prev, ...updated };
+      localStorage.setItem('user', JSON.stringify(next));
+      return next;
+    });
+  };
+
   return (
-    <AuthContext.Provider value={{ user, token, isLoading, isAuthenticated: !!token && !!user, login, logout }}>
+    <AuthContext.Provider value={{ user, token, isLoading, isAuthenticated: !!token && !!user, login, logout, updateCurrentUser }}>
       {children}
     </AuthContext.Provider>
   );

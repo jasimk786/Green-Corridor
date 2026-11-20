@@ -4,6 +4,7 @@ import { useAuth } from './AuthContext';
 import { useToast } from '@/hooks/use-toast';
 import type { User } from '@/types';
 import api from '@/services/api';
+import { realtimeService } from '@/services/realtimeService';
 
 export interface MOHospital {
   id: string;
@@ -190,6 +191,36 @@ export const MedicalOfficerProvider: React.FC<{ children: ReactNode }> = ({ chil
   }, []);
 
   useEffect(() => { void fetchBackendData(); }, [fetchBackendData]);
+
+  useEffect(() => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const handleProfileSync = (data: any) => {
+      if (!data) return;
+      setDrivers((prev) =>
+        prev.map((d) => {
+          const match =
+            (data.driverId && (d.id === data.driverId || (d as Record<string, unknown>).driverId === data.driverId)) ||
+            (data.id && (d.id === data.id || (d as Record<string, unknown>)._id === data.id));
+          if (match) {
+            return {
+              ...d,
+              name: data.name || d.name,
+              mobileNumber: data.mobileNumber || data.phone || d.mobileNumber,
+              address: data.address || d.address,
+              photoUrl: data.avatarUrl !== undefined ? data.avatarUrl : d.photoUrl,
+              assignedAmbulanceId: data.ambulanceId || d.assignedAmbulanceId,
+            };
+          }
+          return d;
+        })
+      );
+    };
+
+    realtimeService.subscribe('driver:profile_updated', handleProfileSync);
+    return () => {
+      realtimeService.unsubscribe('driver:profile_updated', handleProfileSync);
+    };
+  }, []);
 
   const logAudit = (action: string, entityType: string, entityId: string, reason: string, role: string, module: string) => {
     const newLog: MOAuditLog = {
