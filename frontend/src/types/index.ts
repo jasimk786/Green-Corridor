@@ -9,6 +9,7 @@ export interface User {
   email: string;
   role: UserRole;
   name: string;
+  avatarUrl?: string;
   hospitalId?: string;
   driverId?: string;
   ambulanceId?: string;

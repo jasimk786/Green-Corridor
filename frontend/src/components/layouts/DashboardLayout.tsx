@@ -1,9 +1,17 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { useAuth } from '@/contexts/AuthContext';
 import { Button } from '@/components/ui/button';
 import { LanguageSelector } from '@/components/LanguageSelector';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
 import {
   LogOut,
   Menu,
@@ -33,6 +41,8 @@ import {
   Clock,
   Home,
   CheckCircle2,
+  User,
+  ChevronDown,
 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import { TmcAiAssistant } from '@/components/ai/TmcAiAssistant';
@@ -66,6 +76,7 @@ const roleNav: Record<string, SidebarItem[]> = {
     { name: 'Current Trip', href: '/driver/trip', icon: Navigation },
     { name: 'Trip History', href: '/driver/history', icon: History },
     { name: 'Notifications', href: '/driver/notifications', icon: Bell },
+    { name: 'Driver Profile', href: '/driver/profile', icon: User },
   ],
   'tmc': [
     { name: 'Dashboard', href: '/tmc', icon: LayoutDashboard, dataTour: 'tmc-overview' },
@@ -142,9 +153,40 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ children, role
   const location = useLocation();
   const navigate = useNavigate();
   const [mobileOpen, setMobileOpen] = useState(false);
-  const [isCollapsed, setIsCollapsed] = useState(() => {
-    return localStorage.getItem('gc_sidebar_collapsed') === 'true';
-  });
+  const [touchExpanded, setTouchExpanded] = useState(false);
+  const sidebarRef = useRef<HTMLElement | null>(null);
+
+  // Automatically close mobile menu and touch sidebar on navigation item click
+  const handleNavClick = () => {
+    setMobileOpen(false);
+    setTouchExpanded(false);
+  };
+
+  // Touch device support (tap to toggle, tap outside to close on touch devices)
+  const handleSidebarTouch = () => {
+    if (typeof window !== 'undefined' && window.matchMedia('(hover: none)').matches) {
+      setTouchExpanded((prev) => !prev);
+    }
+  };
+
+  useEffect(() => {
+    const handleTouchOutside = (e: TouchEvent | MouseEvent) => {
+      if (
+        touchExpanded &&
+        sidebarRef.current &&
+        !sidebarRef.current.contains(e.target as Node)
+      ) {
+        setTouchExpanded(false);
+      }
+    };
+
+    document.addEventListener('touchstart', handleTouchOutside);
+    document.addEventListener('mousedown', handleTouchOutside);
+    return () => {
+      document.removeEventListener('touchstart', handleTouchOutside);
+      document.removeEventListener('mousedown', handleTouchOutside);
+    };
+  }, [touchExpanded]);
 
   const [currentTime, setCurrentTime] = useState<string>('');
   const [isAiOpen, setIsAiOpen] = useState<boolean>(false);
@@ -167,12 +209,6 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ children, role
     return () => clearInterval(interval);
   }, []);
 
-  const toggleCollapse = () => {
-    const next = !isCollapsed;
-    setIsCollapsed(next);
-    localStorage.setItem('gc_sidebar_collapsed', String(next));
-  };
-
   const navigation = roleNav[role] || [];
   const currentNavItem = navigation.find(
     (n) =>
@@ -188,44 +224,55 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ children, role
 
   return (
     <div className="flex h-screen bg-slate-50 dark:bg-background overflow-hidden text-slate-800 dark:text-slate-100 font-sans">
-      {/* Desktop Sidebar */}
+      {/* Desktop Sidebar (Pure CSS 60fps Hover Animation) */}
       <aside
-        className={`hidden md:flex flex-col bg-[#0F172A] border-r border-slate-800/80 shadow-2xl shrink-0 z-30 transition-all duration-300 ease-in-out ${
-          isCollapsed ? 'w-20' : 'w-64'
+        ref={sidebarRef}
+        onClick={handleSidebarTouch}
+        className={`group/sidebar hidden md:flex flex-col bg-[#0F172A] border-r border-slate-800/80 shadow-2xl shrink-0 z-30 w-[72px] hover:w-[250px] overflow-hidden will-change-[width] ${
+          touchExpanded ? '!w-[250px]' : ''
         }`}
+        style={{
+          transition: 'width 250ms cubic-bezier(0.22, 1, 0.36, 1)',
+        }}
       >
         {/* Brand Header */}
-        <div className="flex h-16 items-center px-4 border-b border-slate-800/80 bg-[#0F172A] shrink-0 justify-between">
-          <div className="flex items-center min-w-0">
-            <div className="flex items-center justify-center w-9 h-9 rounded-xl bg-white border border-slate-700 shrink-0 shadow-inner">
-              <img src="/logo-icon.png" alt="PulseCorridorex" className="w-full h-full object-contain p-0.5" />
-            </div>
-            {!isCollapsed && (
-              <div className="ml-3 flex flex-col min-w-0">
-                <div className="flex items-center gap-1.5">
-                  <span className="font-extrabold text-slate-100 tracking-wide text-xs truncate">
-                    PulseCorridorex
-                  </span>
-                  <span className="inline-block w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
-                </div>
-                <span className="font-medium text-slate-400 capitalize text-xs truncate">
-                  {role.replace('-', ' ')} Portal
-                </span>
+        <div className="flex h-16 items-center border-b border-slate-800/80 bg-[#0F172A] px-2 shrink-0 justify-between overflow-hidden">
+          <div className="flex items-center min-w-0 flex-1 overflow-hidden">
+            {/* Fixed Logo Container - always 56px wide and centered in 72px sidebar */}
+            <div className="w-[56px] h-16 shrink-0 flex items-center justify-center">
+              <div
+                className="flex items-center justify-center w-10 h-10 rounded-xl bg-white border border-slate-700/80 shrink-0 shadow-sm p-1.5 overflow-hidden transition-transform duration-200"
+                title="PulseCorridorex"
+              >
+                <img src="/logo-icon.png" alt="PulseCorridorex" className="w-full h-full object-contain" />
               </div>
-            )}
+            </div>
+
+            {/* Brand Text - smoothly animates opacity and transform without reflow */}
+            <div
+              className={`flex flex-col min-w-0 ml-1 whitespace-nowrap overflow-hidden opacity-0 -translate-x-2.5 pointer-events-none group-hover/sidebar:opacity-100 group-hover/sidebar:translate-x-0 group-hover/sidebar:pointer-events-auto flex-1 ${
+                touchExpanded ? '!opacity-100 !translate-x-0 !pointer-events-auto' : ''
+              }`}
+              style={{
+                transition: 'opacity 200ms cubic-bezier(0.22, 1, 0.36, 1), transform 200ms cubic-bezier(0.22, 1, 0.36, 1)',
+              }}
+            >
+              <div className="flex items-center gap-1.5">
+                <span className="font-extrabold text-slate-100 tracking-wide text-xs truncate">
+                  PulseCorridorex
+                </span>
+                <span className="inline-block w-2 h-2 rounded-full bg-emerald-400 animate-pulse shrink-0"></span>
+              </div>
+              <span className="font-medium text-slate-400 capitalize text-xs truncate">
+                {role.replace('-', ' ')} Portal
+              </span>
+            </div>
           </div>
-          <button
-            onClick={toggleCollapse}
-            className="hidden lg:flex items-center justify-center h-7 w-7 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition-colors"
-            title={isCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-          >
-            {isCollapsed ? <ChevronRight className="h-4 w-4" /> : <ChevronLeft className="h-4 w-4" />}
-          </button>
         </div>
 
         {/* Navigation Items */}
-        <div className="flex-1 overflow-y-auto py-5 px-3 space-y-1 scrollbar-thin">
-          <nav className="space-y-1">
+        <div className="flex-1 overflow-y-auto py-4 px-2 space-y-1.5 scrollbar-thin overflow-x-hidden">
+          <nav className="space-y-1.5">
             {navigation.map((item) => {
               const Icon = item.icon;
               const isActive =
@@ -236,24 +283,46 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ children, role
                   key={item.name}
                   to={item.href}
                   data-tour={item.dataTour}
-                  title={isCollapsed ? item.name : undefined}
-                  className={`group flex items-center px-3 py-2.5 text-sm font-medium rounded-lg transition-all duration-150 ${
+                  onClick={handleNavClick}
+                  title={item.name}
+                  className={`group relative flex items-center h-11 w-full rounded-xl text-sm font-medium transition-colors duration-200 select-none overflow-hidden ${
                     isActive
-                      ? 'bg-blue-600/20 text-blue-400 border-l-4 border-blue-500 font-semibold shadow-sm pl-2.5'
+                      ? 'bg-blue-600/20 text-blue-400 font-semibold shadow-xs'
                       : 'text-slate-400 hover:bg-slate-800/70 hover:text-slate-100'
                   }`}
                 >
-                  <Icon
-                    className={`h-4 w-4 shrink-0 transition-colors ${
-                      isActive ? 'text-blue-400' : 'text-slate-400 group-hover:text-slate-200'
-                    } ${!isCollapsed ? 'mr-3' : 'mx-auto'}`}
+                  {/* Active Indicator Bar */}
+                  <span
+                    className={`absolute left-0 top-2 bottom-2 w-1 rounded-r-full transition-all duration-200 ${
+                      isActive ? 'bg-blue-500 opacity-100' : 'bg-transparent opacity-0'
+                    }`}
                   />
-                  {!isCollapsed && <span className="truncate">{item.name}</span>}
-                  {!isCollapsed && item.badge && (
-                    <span className="ml-auto text-[10px] uppercase font-bold px-1.5 py-0.5 rounded bg-blue-500/20 text-blue-300">
-                      {item.badge}
-                    </span>
-                  )}
+
+                  {/* Icon Container: Always 56px wide, perfectly centered */}
+                  <div className="w-[56px] h-11 shrink-0 flex items-center justify-center">
+                    <Icon
+                      className={`h-5 w-5 transition-transform duration-200 group-hover:scale-110 ${
+                        isActive ? 'text-blue-400' : 'text-slate-400 group-hover:text-slate-200'
+                      }`}
+                    />
+                  </div>
+
+                  {/* Text Label - pure GPU transition */}
+                  <div
+                    className={`flex items-center justify-between flex-1 min-w-0 pr-3 whitespace-nowrap overflow-hidden opacity-0 -translate-x-2.5 pointer-events-none group-hover/sidebar:opacity-100 group-hover/sidebar:translate-x-0 group-hover/sidebar:pointer-events-auto ${
+                      touchExpanded ? '!opacity-100 !translate-x-0 !pointer-events-auto' : ''
+                    }`}
+                    style={{
+                      transition: 'opacity 200ms cubic-bezier(0.22, 1, 0.36, 1), transform 200ms cubic-bezier(0.22, 1, 0.36, 1)',
+                    }}
+                  >
+                    <span className="truncate">{item.name}</span>
+                    {item.badge && (
+                      <span className="ml-2 text-[10px] uppercase font-bold px-1.5 py-0.5 rounded bg-blue-500/20 text-blue-300 shrink-0">
+                        {item.badge}
+                      </span>
+                    )}
+                  </div>
                 </Link>
               );
             })}
@@ -261,29 +330,59 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ children, role
         </div>
 
         {/* User Profile Card & Logout */}
-        <div className="p-3 border-t border-slate-800/80 bg-slate-900/60 shrink-0">
-          <div className="flex items-center mb-3 px-1">
-            <div className="w-9 h-9 rounded-xl bg-gradient-to-tr from-blue-600 to-indigo-600 flex items-center justify-center text-white font-bold text-sm uppercase shadow-md shrink-0 ring-2 ring-blue-500/30">
-              {user?.name?.[0] || 'U'}
-            </div>
-            {!isCollapsed && (
-              <div className="ml-3 min-w-0 flex-1">
-                <p className="text-sm font-bold text-slate-100 truncate">{user?.name || 'Authorized User'}</p>
-                <p className="text-xs text-slate-400 truncate">{user?.email || formatRoleTitle(role)}</p>
+        <div className="p-2 border-t border-slate-800/80 bg-slate-900/60 shrink-0 space-y-1">
+          {/* User Profile Link */}
+          <Link
+            to={role === 'driver' ? '/driver/profile' : '#'}
+            onClick={handleNavClick}
+            className="flex items-center h-11 w-full rounded-xl transition-colors duration-200 select-none overflow-hidden hover:bg-slate-800/70 group"
+            title={user?.name || (role === 'driver' ? 'View Driver Profile' : 'Profile')}
+          >
+            <div className="w-[56px] h-11 shrink-0 flex items-center justify-center">
+              <div className="w-9 h-9 rounded-xl bg-gradient-to-tr from-blue-600 to-indigo-600 flex items-center justify-center text-white font-bold text-sm uppercase shadow-md shrink-0 ring-2 ring-blue-500/30 overflow-hidden">
+                {user?.avatarUrl ? (
+                  <img src={user.avatarUrl} alt={user?.name || 'User'} className="w-full h-full object-cover" />
+                ) : (
+                  user?.name?.[0] || 'U'
+                )}
               </div>
-            )}
-          </div>
+            </div>
+            <div
+              className={`flex flex-col min-w-0 pr-2 whitespace-nowrap overflow-hidden opacity-0 -translate-x-2.5 pointer-events-none group-hover/sidebar:opacity-100 group-hover/sidebar:translate-x-0 group-hover/sidebar:pointer-events-auto flex-1 ${
+                touchExpanded ? '!opacity-100 !translate-x-0 !pointer-events-auto' : ''
+              }`}
+              style={{
+                transition: 'opacity 200ms cubic-bezier(0.22, 1, 0.36, 1), transform 200ms cubic-bezier(0.22, 1, 0.36, 1)',
+              }}
+            >
+              <p className="text-sm font-bold text-slate-100 group-hover:text-blue-400 transition-colors truncate">
+                {user?.name || 'Authorized User'}
+              </p>
+              <p className="text-xs text-slate-400 truncate">{user?.email || formatRoleTitle(role)}</p>
+            </div>
+          </Link>
+
+          {/* Logout Button */}
           <Button
             variant="ghost"
             size="sm"
-            className={`w-full text-slate-400 hover:text-rose-400 hover:bg-rose-950/30 transition-colors ${
-              isCollapsed ? 'px-0 justify-center' : 'justify-start'
-            }`}
+            className="h-9 w-full p-0 justify-start rounded-xl text-slate-400 hover:text-rose-400 hover:bg-rose-950/30 transition-colors duration-200 select-none overflow-hidden group"
             onClick={handleLogout}
-            title={isCollapsed ? 'Logout session' : undefined}
+            title={t('common.logout', 'Logout Session')}
           >
-            <LogOut className={`h-4 w-4 shrink-0 ${!isCollapsed ? 'mr-2' : ''}`} />
-            {!isCollapsed && <span>{t('common.logout', 'Logout Session')}</span>}
+            <div className="w-[56px] h-9 shrink-0 flex items-center justify-center">
+              <LogOut className="h-4 w-4 transition-transform duration-200 group-hover:scale-110" />
+            </div>
+            <div
+              className={`whitespace-nowrap overflow-hidden text-xs font-semibold opacity-0 -translate-x-2.5 pointer-events-none group-hover/sidebar:opacity-100 group-hover/sidebar:translate-x-0 group-hover/sidebar:pointer-events-auto flex-1 text-left ${
+                touchExpanded ? '!opacity-100 !translate-x-0 !pointer-events-auto' : ''
+              }`}
+              style={{
+                transition: 'opacity 200ms cubic-bezier(0.22, 1, 0.36, 1), transform 200ms cubic-bezier(0.22, 1, 0.36, 1)',
+              }}
+            >
+              {t('common.logout', 'Logout Session')}
+            </div>
           </Button>
         </div>
       </aside>
@@ -293,8 +392,8 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ children, role
         {/* Mobile Header */}
         <header className="flex h-16 items-center justify-between bg-white/95 dark:bg-slate-900/95 backdrop-blur-md px-4 border-b border-slate-200 dark:border-slate-800 shadow-sm z-20 md:hidden shrink-0">
           <div className="flex items-center min-w-0">
-            <div className="flex items-center justify-center w-8 h-8 rounded-lg bg-white dark:bg-slate-800 ring-1 ring-slate-200 dark:ring-slate-700 shadow-sm mr-2 shrink-0">
-              <img src="/logo-icon.png" alt="PulseCorridorex" className="w-full h-full object-contain p-0.5" />
+            <div className="flex items-center justify-center w-9 h-9 rounded-xl bg-white border border-slate-200 dark:border-slate-700 shadow-xs p-1.5 mr-2.5 shrink-0 overflow-hidden">
+              <img src="/logo-icon.png" alt="PulseCorridorex" className="w-full h-full object-contain" />
             </div>
             <div className="flex flex-col min-w-0">
               <span className="font-extrabold text-xs text-slate-900 dark:text-slate-100 tracking-wide truncate">
@@ -321,8 +420,8 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ children, role
               <SheetContent side="left" className="w-72 p-0 bg-[#0F172A] border-r-slate-800 z-[9999] flex flex-col">
                 <SheetTitle className="sr-only">Navigation Menu</SheetTitle>
                 <div className="flex h-16 items-center px-6 border-b border-slate-800/80 shrink-0">
-                  <div className="flex items-center justify-center w-8 h-8 rounded-lg bg-white text-blue-400 mr-3">
-                    <img src="/logo-icon.png" alt="PulseCorridorex" className="w-full h-full object-contain p-0.5" />
+                  <div className="flex items-center justify-center w-10 h-10 rounded-xl bg-white border border-slate-700 p-1.5 mr-3 shrink-0 overflow-hidden">
+                    <img src="/logo-icon.png" alt="PulseCorridorex" className="w-full h-full object-contain" />
                   </div>
                   <div className="flex flex-col min-w-0">
                     <span className="font-extrabold text-slate-100 tracking-wide text-xs truncate">
@@ -346,7 +445,7 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ children, role
                           key={item.name}
                           to={item.href}
                           data-tour={item.dataTour}
-                          onClick={() => setMobileOpen(false)}
+                          onClick={handleNavClick}
                           className={`flex items-center px-3.5 py-2.5 text-sm font-medium rounded-lg transition-all duration-150 ${
                             isActive
                               ? 'bg-blue-600/20 text-blue-400 border-l-4 border-blue-500 font-semibold'
@@ -421,6 +520,58 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ children, role
               <Shield className="h-3.5 w-3.5 mr-1.5 text-blue-600" />
               {formatRoleTitle(role)}
             </div>
+
+            {/* Top Navbar Profile Dropdown (Driver & Users) */}
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className="flex items-center gap-1.5 h-9 px-2 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 border border-slate-200/90 dark:border-slate-700/90 text-slate-800 dark:text-slate-200 font-medium transition-colors"
+                >
+                  <div className="w-7 h-7 rounded-lg bg-gradient-to-tr from-blue-600 to-indigo-600 flex items-center justify-center text-white font-bold text-xs shadow-xs ring-1 ring-blue-500/30 overflow-hidden">
+                    {user?.avatarUrl ? (
+                      <img src={user.avatarUrl} alt={user?.name || 'User'} className="w-full h-full object-cover" />
+                    ) : (
+                      user?.name?.[0]?.toUpperCase() || 'U'
+                    )}
+                  </div>
+                  <span className="hidden sm:inline text-xs font-bold text-slate-900 dark:text-slate-100 max-w-[100px] truncate">
+                    {user?.name || 'Account'}
+                  </span>
+                  <ChevronDown className="h-3.5 w-3.5 text-slate-400" />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="w-56 p-1.5 z-50 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-xl rounded-xl">
+                <DropdownMenuLabel className="px-2.5 py-2">
+                  <p className="text-xs font-bold text-slate-900 dark:text-slate-100">{user?.name || 'Authorized User'}</p>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">{user?.email || formatRoleTitle(role)}</p>
+                  {role === 'driver' && (
+                    <div className="mt-1.5 flex items-center gap-1.5 text-[10px] font-semibold text-emerald-700 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-950/60 px-2 py-0.5 rounded border border-emerald-200/70">
+                      <Car className="h-3 w-3" />
+                      <span>ID: {user?.id || 'DRV-001'}</span>
+                    </div>
+                  )}
+                </DropdownMenuLabel>
+                <DropdownMenuSeparator className="my-1 bg-slate-100 dark:bg-slate-800" />
+                {role === 'driver' && (
+                  <DropdownMenuItem
+                    onClick={() => navigate('/driver/profile')}
+                    className="flex items-center gap-2 px-2.5 py-1.5 text-xs text-slate-700 dark:text-slate-300 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer font-medium"
+                  >
+                    <User className="h-3.5 w-3.5 text-blue-600" />
+                    <span>Driver Profile & Settings</span>
+                  </DropdownMenuItem>
+                )}
+                <DropdownMenuItem
+                  onClick={handleLogout}
+                  className="flex items-center gap-2 px-2.5 py-1.5 text-xs text-rose-600 dark:text-rose-400 rounded-lg hover:bg-rose-50 dark:hover:bg-rose-950/40 cursor-pointer font-semibold"
+                >
+                  <LogOut className="h-3.5 w-3.5" />
+                  <span>{t('common.logout', 'Logout Session')}</span>
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
 
             {(role === 'tmc' || role === 'medical-officer' || role === 'admin') && (
               <Button

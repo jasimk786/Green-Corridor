@@ -2,6 +2,7 @@
 import React, { useEffect, useState } from 'react';
 import { AlertCircle, Ambulance, RefreshCw } from 'lucide-react';
 import { tmcApi } from '@/services/api';
+import { realtimeService } from '@/services/realtimeService';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -61,6 +62,26 @@ export const TmcAmbulances: React.FC = () => {
     void load();
     const id = window.setInterval(() => { void load(); }, 30000);
     return () => window.clearInterval(id);
+  }, []);
+
+  useEffect(() => {
+    const handleProfileSync = (data: any) => {
+      if (!data?.name) return;
+      setAmbulances((prev) =>
+        prev.map((amb) => {
+          // If ambulanceNumber or trip matches or driver was updated
+          if (data.ambulanceId && amb.ambulanceNumber === data.ambulanceId) {
+            return { ...amb, driverName: data.name };
+          }
+          return amb;
+        })
+      );
+    };
+
+    realtimeService.subscribe('driver:profile_updated', handleProfileSync);
+    return () => {
+      realtimeService.unsubscribe('driver:profile_updated', handleProfileSync);
+    };
   }, []);
 
   return (

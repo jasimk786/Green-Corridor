@@ -37,7 +37,7 @@ const AdminLayout: React.FC<AdminLayoutProps> = ({ children }) => {
       {/* Mobile Header */}
       <header className="fixed top-0 left-0 right-0 z-50 flex h-16 items-center justify-between bg-sidebar px-4 lg:hidden">
         <div className="flex items-center gap-3">
-          <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-white dark:bg-slate-800 p-1 shadow-sm ring-1 ring-slate-200 dark:ring-slate-700">
+          <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-white dark:bg-slate-800 p-1 shadow-sm ring-1 ring-slate-200 dark:ring-slate-700 overflow-hidden">
             <img src="/logo-icon.png" alt="PulseCorridorex" className="h-full w-full object-contain" />
           </div>
           <span className="text-lg font-semibold text-sidebar-foreground">
@@ -69,7 +69,7 @@ const AdminLayout: React.FC<AdminLayoutProps> = ({ children }) => {
           {/* Logo */}
           <div className="hidden lg:flex h-20 items-center justify-between px-6 border-b border-sidebar-border">
             <div className="flex items-center gap-3">
-              <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-white dark:bg-slate-800 p-1.5 shadow-sm ring-1 ring-slate-200 dark:ring-slate-700">
+              <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-white dark:bg-slate-800 p-1.5 shadow-sm ring-1 ring-slate-200 dark:ring-slate-700 overflow-hidden">
                 <img src="/logo-icon.png" alt="PulseCorridorex" className="h-full w-full object-contain" />
               </div>
               <div>

@@ -1,3 +1,4 @@
+import logging
 from datetime import datetime
 import re
 import secrets
@@ -6,6 +7,7 @@ from typing import Any, Dict, Optional
 
 from bson import ObjectId
 from fastapi import APIRouter, HTTPException, Request, status
+from pydantic import BaseModel
 
 from app.database.mongodb import db
 from app.models.schemas import (
@@ -21,6 +23,7 @@ from app.utils.serializers import doc_to_dict
 from app.utils.email import send_credentials_email, send_removal_email
 
 router = APIRouter(tags=["Onboarding"])
+logger = logging.getLogger(__name__)
 
 
 def _role(request: Request) -> str:
@@ -568,4 +571,127 @@ async def get_driver_profile(request: Request):
         },
         "hospital": doc_to_dict(hospital) if hospital else None,
         "activeTrip": doc_to_dict(active_trip_doc) if active_trip_doc else None
+    }
+
+
+class DriverProfileUpdatePayload(BaseModel):
+    name: Optional[str] = None
+    mobileNumber: Optional[str] = None
+    phone: Optional[str] = None
+    address: Optional[str] = None
+    city: Optional[str] = None
+    state: Optional[str] = None
+    pincode: Optional[str] = None
+    dob: Optional[str] = None
+    gender: Optional[str] = None
+    avatarUrl: Optional[str] = None
+
+
+@router.put("/api/driver/profile")
+@router.patch("/api/driver/profile")
+async def update_driver_profile(payload: DriverProfileUpdatePayload, request: Request):
+    user_id = getattr(request.state, "user_id", None)
+    if not user_id:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Authentication required")
+
+    role = str(getattr(request.state, "role", "")).lower()
+    if role not in {"driver", "admin"}:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Only driver or authorized admin may update this profile")
+
+    # Locate driver record
+    driver = None
+    if ObjectId.is_valid(str(user_id)):
+        try:
+            driver = await db.drivers.find_one({"_id": ObjectId(user_id)})
+        except Exception:
+            pass
+    if not driver:
+        driver = await db.drivers.find_one({"$or": [{"_id": str(user_id)}, {"id": str(user_id)}, {"driverId": str(user_id)}]})
+    if not driver and ObjectId.is_valid(str(user_id)):
+        driver = await db.users.find_one({"_id": ObjectId(user_id)})
+    if not driver:
+        driver = await db.users.find_one({"$or": [{"_id": str(user_id)}, {"id": str(user_id)}]})
+
+    if not driver:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Driver record not found")
+
+    update_fields: Dict[str, Any] = {}
+    if payload.name is not None and payload.name.strip():
+        update_fields["name"] = payload.name.strip()
+    
+    phone_val = payload.mobileNumber or payload.phone
+    if phone_val is not None:
+        clean_phone = phone_val.strip()
+        if clean_phone:
+            # Check for duplicate phone across other drivers/users
+            existing_phone = await db.users.find_one({
+                "_id": {"$ne": driver["_id"]},
+                "$or": [{"mobileNumber": clean_phone}, {"phone": clean_phone}]
+            })
+            if existing_phone:
+                raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Phone number is already associated with another account")
+            update_fields["mobileNumber"] = clean_phone
+            update_fields["phone"] = clean_phone
+
+    if payload.address is not None:
+        update_fields["address"] = payload.address.strip()
+    if payload.city is not None:
+        update_fields["city"] = payload.city.strip()
+    if payload.state is not None:
+        update_fields["state"] = payload.state.strip()
+    if payload.pincode is not None:
+        update_fields["pincode"] = payload.pincode.strip()
+    if payload.dob is not None:
+        update_fields["dob"] = payload.dob.strip()
+    if payload.gender is not None:
+        update_fields["gender"] = payload.gender.strip()
+    if payload.avatarUrl is not None:
+        update_fields["avatarUrl"] = payload.avatarUrl.strip()
+
+    if not update_fields:
+        return {"message": "No profile changes provided", "driver": doc_to_dict(driver)}
+
+    update_fields["updatedAt"] = datetime.utcnow()
+
+    # Update in drivers collection
+    await db.drivers.update_one({"_id": driver["_id"]}, {"$set": update_fields})
+    if driver.get("driverId"):
+        await db.drivers.update_many({"driverId": driver["driverId"]}, {"$set": update_fields})
+
+    # Synchronize relevant user account fields in users collection
+    user_sync_fields = {k: v for k, v in update_fields.items() if k in {"name", "phone", "mobileNumber", "address", "city", "state", "pincode", "avatarUrl", "updatedAt"}}
+    await db.users.update_one({"_id": driver["_id"]}, {"$set": user_sync_fields})
+    if driver.get("driverId"):
+        await db.users.update_many({"driverId": driver["driverId"]}, {"$set": user_sync_fields})
+    if driver.get("email"):
+        await db.users.update_many({"email": driver["email"]}, {"$set": user_sync_fields})
+
+    # Return updated document
+    updated_driver = await db.drivers.find_one({"_id": driver["_id"]}) or await db.users.find_one({"_id": driver["_id"]})
+    updated_dict = doc_to_dict(updated_driver)
+
+    # Centralized Real-time Synchronization across all portals
+    try:
+        from app.realtime.event_broadcaster import broadcaster
+        broadcast_payload = {
+            "driverId": driver.get("driverId") or str(driver["_id"]),
+            "id": str(driver["_id"]),
+            "name": updated_dict.get("name"),
+            "phone": updated_dict.get("phone") or updated_dict.get("mobileNumber"),
+            "mobileNumber": updated_dict.get("mobileNumber") or updated_dict.get("phone"),
+            "address": updated_dict.get("address"),
+            "city": updated_dict.get("city"),
+            "state": updated_dict.get("state"),
+            "pincode": updated_dict.get("pincode"),
+            "avatarUrl": updated_dict.get("avatarUrl"),
+            "ambulanceId": updated_dict.get("ambulanceId") or updated_dict.get("assignedAmbulanceId"),
+            "updatedAt": datetime.utcnow().isoformat()
+        }
+        await broadcaster.broadcast("driver:profile_updated", broadcast_payload)
+    except Exception as e:
+        logger.error(f"Failed to broadcast driver profile update: {e}")
+
+    return {
+        "message": "Driver profile updated successfully",
+        "driver": updated_dict
     }
