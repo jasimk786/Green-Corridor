@@ -43,6 +43,7 @@ import {
   CheckCircle2,
   User,
   ChevronDown,
+  Siren,
 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import { TmcAiAssistant } from '@/components/ai/TmcAiAssistant';
@@ -71,6 +72,7 @@ const roleNav: Record<string, SidebarItem[]> = {
   ],
   'driver': [
     { name: 'Dashboard', href: '/driver', icon: LayoutDashboard, dataTour: 'driver-overview' },
+    { name: 'Vehicle Tablet Mode', href: '/ambulance', icon: Siren, badge: 'HUD' },
     { name: 'Hospitals', href: '/driver/hospitals', icon: Building2, dataTour: 'driver-hospitals' },
     { name: 'Emergency Priority', href: '/driver/emergency', icon: AlertTriangle, dataTour: 'driver-controls' },
     { name: 'Current Trip', href: '/driver/trip', icon: Navigation },
@@ -241,7 +243,7 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ children, role
             {/* Fixed Logo Container - always 56px wide and centered in 72px sidebar */}
             <div className="w-[56px] h-16 shrink-0 flex items-center justify-center">
               <div
-                className="flex items-center justify-center w-10 h-10 rounded-xl bg-white border border-slate-700/80 shrink-0 shadow-sm p-1.5 overflow-hidden transition-transform duration-200"
+                className="flex items-center justify-center w-10 h-10 rounded-xl bg-white border border-slate-200/90 shadow-sm p-1 overflow-hidden transition-transform duration-200"
                 title="PulseCorridorex"
               >
                 <img src="/logo-icon.png" alt="PulseCorridorex" className="w-full h-full object-contain" />
@@ -392,7 +394,7 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ children, role
         {/* Mobile Header */}
         <header className="flex h-16 items-center justify-between bg-white/95 dark:bg-slate-900/95 backdrop-blur-md px-4 border-b border-slate-200 dark:border-slate-800 shadow-sm z-20 md:hidden shrink-0">
           <div className="flex items-center min-w-0">
-            <div className="flex items-center justify-center w-9 h-9 rounded-xl bg-white border border-slate-200 dark:border-slate-700 shadow-xs p-1.5 mr-2.5 shrink-0 overflow-hidden">
+            <div className="flex items-center justify-center w-9 h-9 rounded-xl bg-white border border-slate-200 dark:border-slate-700 shadow-xs p-1 mr-2.5 shrink-0 overflow-hidden">
               <img src="/logo-icon.png" alt="PulseCorridorex" className="w-full h-full object-contain" />
             </div>
             <div className="flex flex-col min-w-0">
@@ -420,7 +422,7 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ children, role
               <SheetContent side="left" className="w-72 p-0 bg-[#0F172A] border-r-slate-800 z-[9999] flex flex-col">
                 <SheetTitle className="sr-only">Navigation Menu</SheetTitle>
                 <div className="flex h-16 items-center px-6 border-b border-slate-800/80 shrink-0">
-                  <div className="flex items-center justify-center w-10 h-10 rounded-xl bg-white border border-slate-700 p-1.5 mr-3 shrink-0 overflow-hidden">
+                  <div className="flex items-center justify-center w-10 h-10 rounded-xl bg-white border border-slate-200/90 shadow-sm p-1 mr-3 shrink-0 overflow-hidden">
                     <img src="/logo-icon.png" alt="PulseCorridorex" className="w-full h-full object-contain" />
                   </div>
                   <div className="flex flex-col min-w-0">

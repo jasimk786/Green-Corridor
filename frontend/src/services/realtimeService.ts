@@ -177,6 +177,18 @@ class RealtimeService {
     };
   }
 
+  public on(event: string, callback: RealtimeCallback): () => void {
+    return this.subscribe(event, callback);
+  }
+
+  public off(event: string, callback: RealtimeCallback): void {
+    this.listeners.get(event)?.delete(callback);
+  }
+
+  public unsubscribe(event: string, callback: RealtimeCallback): void {
+    this.off(event, callback);
+  }
+
   private emit(event: string, data: any) {
     const callbacks = this.listeners.get(event);
     if (callbacks) {
