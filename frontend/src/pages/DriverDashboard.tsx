@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState, useCallback } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { useAuth } from '@/contexts/AuthContext';
 import { tripApi, driverApi, mapApi } from '@/services/api';
@@ -617,8 +618,21 @@ function getRecommendedRouteIndex(candidates: RouteCandidate[], activeIndex: num
 	return bestIndex;
 }
 
-const DriverDashboard: React.FC = () => {
+export interface DriverDashboardProps {
+	isTabletMode?: boolean;
+	onLockCockpit?: () => void;
+	pairedVehicleNumber?: string;
+	pairedAmbulanceId?: string;
+}
+
+const DriverDashboard: React.FC<DriverDashboardProps> = ({
+	isTabletMode = false,
+	onLockCockpit,
+	pairedVehicleNumber,
+	pairedAmbulanceId,
+}) => {
 	const { t } = useTranslation();
+	const navigate = useNavigate();
 	const { user, logout } = useAuth();
 	const { toast } = useToast();
 	const [currentPosition, setCurrentPosition] = useState<[number, number] | null>(null);
@@ -776,6 +790,16 @@ const DriverDashboard: React.FC = () => {
 
 	const [driverProfile, setDriverProfile] = useState<{ id?: string; name?: string; driverId?: string; mobileNumber?: string; status?: string } | null>(null);
 	const [ambulanceInfo, setAmbulanceInfo] = useState<{ ambulanceId?: string; vehicleNumber?: string; vehicleType?: string; status?: string } | null>(null);
+
+	useEffect(() => {
+		if (pairedVehicleNumber || pairedAmbulanceId) {
+			setAmbulanceInfo((prev) => ({
+				...(prev || {}),
+				vehicleNumber: pairedVehicleNumber || prev?.vehicleNumber || 'KA-09-EM-108',
+				ambulanceId: pairedAmbulanceId || prev?.ambulanceId || 'AMB-001',
+			}));
+		}
+	}, [pairedVehicleNumber, pairedAmbulanceId]);
 	const [assignedMedicalOfficer, setAssignedMedicalOfficer] = useState<{ id?: string; name?: string; email?: string; phone?: string; hospitalName?: string } | null>(null);
 	const [copiedTripId, setCopiedTripId] = useState(false);
 	const [isMonitorExpanded, setIsMonitorExpanded] = useState(true);
@@ -2870,10 +2894,10 @@ const DriverDashboard: React.FC = () => {
 				}
 			`}</style>
 
-			<div className="space-y-6 animate-in fade-in duration-300">
-				<Card className="overflow-hidden border-slate-200 dark:border-slate-800 shadow-lg">
-					<CardContent className="p-0 sm:p-6">
-						<div className="flex flex-col lg:flex-row gap-6">
+			<div className={`space-y-6 animate-in fade-in duration-300 ${isTabletMode ? 'space-y-3 p-1 sm:p-2' : ''}`}>
+				<Card className={`overflow-hidden border-slate-200 dark:border-slate-800 shadow-md ${isTabletMode ? 'rounded-2xl bg-white dark:bg-card border' : 'shadow-lg'}`}>
+					<CardContent className={`p-4 sm:p-6 ${isTabletMode ? 'p-3 sm:p-5' : ''}`}>
+						<div className={`flex flex-col lg:flex-row gap-6 ${isTabletMode ? 'lg:flex-row gap-4' : ''}`}>
 							<div className="flex-1 flex flex-col space-y-4 p-4 sm:p-0">
 								<div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-slate-50 dark:bg-slate-900/50 p-4 rounded-xl border border-slate-100 dark:border-slate-800/60">
 									<div>
@@ -2916,6 +2940,18 @@ const DriverDashboard: React.FC = () => {
 												{isRefreshingMap ? <Loader2 className="h-3.5 w-3.5 mr-1 animate-spin" /> : <RefreshCw className="h-3.5 w-3.5 mr-1 text-slate-500" />}
 												Sync Map
 											</Button>
+											{!isTabletMode && (
+												<Button
+													size="sm"
+													variant="outline"
+													className="bg-emerald-50 dark:bg-emerald-950/40 border-emerald-300 dark:border-emerald-700/60 hover:bg-emerald-100 dark:hover:bg-emerald-900/50 text-emerald-700 dark:text-emerald-300 h-8 text-xs font-bold shadow-sm"
+													onClick={() => navigate('/ambulance')}
+													title="Switch to dedicated In-Vehicle Ambulance Tablet HUD"
+												>
+													<Siren className="h-3.5 w-3.5 mr-1 text-emerald-600 dark:text-emerald-400" />
+													Vehicle Tablet
+												</Button>
+											)}
 										</div>
 										<div className="flex flex-wrap items-center gap-1.5 pt-0.5 justify-start sm:justify-end text-[11px] font-medium text-slate-500">
 											<span>Presets:</span>

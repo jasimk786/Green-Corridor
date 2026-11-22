@@ -1,0 +1,25 @@
+{
+  "name": "PulseCorridorEx",
+  "short_name": "PulseCorridorEx",
+  "description": "PulseCorridorEx - Smart Ambulance Emergency Traffic Navigation & Green Corridor Application",
+  "start_url": "/ambulance",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#0B132B",
+  "theme_color": "#0F172A",
+  "orientation": "any",
+  "icons": [
+    {
+      "src": "/logo-icon.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/logo.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}

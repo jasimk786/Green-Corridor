@@ -12,6 +12,7 @@ interface AuthContextType {
   login: (identifier: string, password: string, role?: string, ambulanceId?: string) => Promise<void>;
   logout: () => void;
   updateCurrentUser: (updated: Partial<User>) => void;
+  setAuthenticatedSession: (token: string, user: User) => void;
 }
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
@@ -97,8 +98,15 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     });
   };
 
+  const setAuthenticatedSession = (newToken: string, newUser: User) => {
+    localStorage.setItem('token', newToken);
+    localStorage.setItem('user', JSON.stringify(newUser));
+    setToken(newToken);
+    setUser(newUser);
+  };
+
   return (
-    <AuthContext.Provider value={{ user, token, isLoading, isAuthenticated: !!token && !!user, login, logout, updateCurrentUser }}>
+    <AuthContext.Provider value={{ user, token, isLoading, isAuthenticated: !!token && !!user, login, logout, updateCurrentUser, setAuthenticatedSession }}>
       {children}
     </AuthContext.Provider>
   );

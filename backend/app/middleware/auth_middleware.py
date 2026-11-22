@@ -41,6 +41,24 @@ PUBLIC_ROUTES = [
     "/api/trip/emergency-command",
     "/api/ai/status",
     "/api/junctions/coordination/active-conflicts",
+    "/api/auth/ambulance/device-status",
+    "/api/auth/ambulance/pair-device",
+    "/api/auth/ambulance/generate-pairing-code",
+    "/api/auth/ambulance/driver-login",
+    "/api/auth/ambulance/verify-pin",
+    "/api/auth/ambulance/setup-pin",
+    "/api/auth/ambulance/reset-pin",
+    "/api/auth/ambulance/pin-status",
+    "/api/auth/ambulance/unpair-device",
+    "/auth/ambulance/device-status",
+    "/auth/ambulance/pair-device",
+    "/auth/ambulance/generate-pairing-code",
+    "/auth/ambulance/driver-login",
+    "/auth/ambulance/verify-pin",
+    "/auth/ambulance/setup-pin",
+    "/auth/ambulance/reset-pin",
+    "/auth/ambulance/pin-status",
+    "/auth/ambulance/unpair-device",
 ]
 
 
@@ -69,9 +87,9 @@ class JWTAuthMiddleware(BaseHTTPMiddleware):
                 request.state.role = payload.get("role", "driver")
                 request.state.hospital_id = payload.get("hospital_id")
 
-        # Allow public routes or GET requests on junctions for map visualization
+        # Allow public routes, ambulance cockpit auth, or GET requests on junctions for map visualization
         is_public = any(path == route or (route != "/" and path.startswith(f"{route}/")) for route in PUBLIC_ROUTES)
-        if is_public or (request.method in ("GET", "HEAD") and path.startswith("/api/junctions")):
+        if is_public or path.startswith("/api/auth/ambulance") or path.startswith("/auth/ambulance") or (request.method in ("GET", "HEAD") and path.startswith("/api/junctions")):
             return await call_next(request)
 
         # For non-public routes, require valid auth

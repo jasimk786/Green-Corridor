@@ -56,6 +56,7 @@ const DriverTrip = lazy(() => import("./pages/driver/DriverPages").then((m) => (
 const DriverHistory = lazy(() => import("./pages/driver/DriverPages").then((m) => ({ default: m.DriverHistory })));
 const DriverNotifications = lazy(() => import("./pages/driver/DriverPages").then((m) => ({ default: m.DriverNotifications })));
 const DriverProfilePage = lazy(() => import("./pages/driver/DriverProfilePage"));
+const AmbulanceDriverMode = lazy(() => import("./pages/ambulance/AmbulanceDriverMode"));
 
 const MODashboard = lazy(() => import("./pages/medical-officer/Dashboard").then((m) => ({ default: m.Dashboard })));
 const HospitalDetails = lazy(() => import("./pages/medical-officer/HospitalDetails").then((m) => ({ default: m.HospitalDetails })));
@@ -133,6 +134,9 @@ const App = () => (
             <Route path="/driver/history" element={<ProtectedRoute allowedRoles={['driver']}><DashboardLayout role="driver"><DriverHistory /></DashboardLayout></ProtectedRoute>} />
             <Route path="/driver/notifications" element={<ProtectedRoute allowedRoles={['driver']}><DashboardLayout role="driver"><DriverNotifications /></DashboardLayout></ProtectedRoute>} />
             <Route path="/driver/profile" element={<ProtectedRoute allowedRoles={['driver']}><DashboardLayout role="driver"><DriverProfilePage /></DashboardLayout></ProtectedRoute>} />
+
+            {/* Dedicated Vehicle Tablet / Ambulance Driver Cockpit Mode */}
+            <Route path="/ambulance" element={<AmbulanceDriverMode />} />
 
             {/* Admin Routes */}
             <Route path="/admin" element={<ProtectedRoute allowedRoles={['admin']}><AdminDashboard /></ProtectedRoute>} />

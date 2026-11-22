@@ -57,7 +57,19 @@ api.interceptors.response.use(
     if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('gc-api-end'));
     if (error.response?.status === 401) {
       const url = error.config?.url || '';
-      if (!url.includes('/auth/login') && !url.includes('/auth/me') && !url.includes('/auth/signup') && !window.location.pathname.includes('/login')) {
+      const isAuthExempt =
+        url.includes('/auth/login') ||
+        url.includes('/auth/me') ||
+        url.includes('/auth/signup') ||
+        url.includes('/auth/ambulance') ||
+        url.includes('/ambulance');
+
+      const isPathExempt =
+        typeof window !== 'undefined' &&
+        (window.location.pathname.includes('/login') ||
+          window.location.pathname.includes('/ambulance'));
+
+      if (!isAuthExempt && !isPathExempt) {
         localStorage.removeItem('token');
         localStorage.removeItem('user');
         window.location.href = '/login';
@@ -100,6 +112,103 @@ export const authApi = {
 
   resetOnboardingState: async (): Promise<{ message: string }> => {
     const response = await api.post<{ message: string }>('/auth/onboarding/reset');
+    return response.data;
+  },
+
+  setupAmbulancePin: async (pin: string, identifier?: string): Promise<{ success: boolean; message: string }> => {
+    const response = await api.post('/auth/ambulance/setup-pin', { pin, identifier });
+    return response.data;
+  },
+
+  verifyAmbulancePin: async (pin: string, identifier?: string, ambulanceId?: string): Promise<AuthResponse> => {
+    const response = await api.post<AuthResponse>('/auth/ambulance/verify-pin', { pin, identifier, ambulanceId });
+    return response.data;
+  },
+
+  resetAmbulancePin: async (data: { identifier: string; password: string; newPin: string }): Promise<AuthResponse> => {
+    const response = await api.post<AuthResponse>('/auth/ambulance/reset-pin', data);
+    return response.data;
+  },
+
+  getAmbulancePinStatus: async (identifier?: string): Promise<{
+    hasPin: boolean;
+    isLocked: boolean;
+    lockoutRemainingSec: number;
+    ambulanceNumber?: string;
+    driverName?: string;
+    driverId?: string;
+  }> => {
+    const response = await api.get('/auth/ambulance/pin-status', { params: { identifier } });
+    return response.data;
+  },
+
+  generateAmbulancePairingCode: async (params?: { ambulanceId?: string; vehicleNumber?: string }): Promise<{
+    success: boolean;
+    pairingCode: string;
+    ambulanceId: string;
+    vehicleNumber: string;
+    hospitalName?: string;
+    expiresAt: string;
+  }> => {
+    const response = await api.post('/auth/ambulance/generate-pairing-code', params || {});
+    return response.data;
+  },
+
+  pairAmbulanceDevice: async (data: {
+    pairingCode: string;
+    deviceId: string;
+    deviceName?: string;
+  }): Promise<{
+    success: boolean;
+    deviceToken: string;
+    ambulanceId: string;
+    vehicleNumber: string;
+    hospitalName?: string;
+    message: string;
+  }> => {
+    const response = await api.post('/auth/ambulance/pair-device', data);
+    return response.data;
+  },
+
+  getAmbulanceDeviceStatus: async (deviceId: string): Promise<{
+    isPaired: boolean;
+    ambulanceId?: string;
+    vehicleNumber?: string;
+    hospitalName?: string;
+    hospitalId?: string;
+    pairedAt?: string;
+    assignedDriverId?: string;
+  }> => {
+    const response = await api.get('/auth/ambulance/device-status', { params: { deviceId } });
+    return response.data;
+  },
+
+  registerAmbulanceDevice: async (data: {
+    deviceId: string;
+    deviceName?: string;
+  }): Promise<{
+    success: boolean;
+    isPaired: boolean;
+    ambulanceId: string;
+    vehicleNumber: string;
+    hospitalName?: string;
+  }> => {
+    const response = await api.post('/auth/ambulance/register-device', data);
+    return response.data;
+  },
+
+  unpairAmbulanceDevice: async (deviceId: string): Promise<{ success: boolean; message: string }> => {
+    const response = await api.post('/auth/ambulance/unpair-device', { deviceId });
+    return response.data;
+  },
+
+  loginAmbulanceDriver: async (data: {
+    username: string;
+    password: string;
+    deviceId?: string;
+    ambulanceId?: string;
+  }): Promise<AuthResponse & { hasPin: boolean; ambulanceId: string; vehicleNumber: string }> => {
+    const response = await api.post('/auth/ambulance/driver-login', data);
     return response.data;
   },
 
