@@ -111,11 +111,13 @@ async def register_driver(payload: MODriverRegistrationSchema, request: Request)
     hospital_id = getattr(request.state, "hospital_id", None)
     
     doc = payload.dict()
+    doc.pop("password", None)
     doc["id"] = driver_id
     doc["driverId"] = driver_id
+    doc["username"] = driver_id
     doc["password_hash"] = hash_password(password)
     doc["role"] = "driver"
-    doc["status"] = "Active"
+    doc["status"] = "ACTIVE"
     doc["hospitalId"] = hospital_id
     doc["assignedAmbulanceId"] = payload.ambulanceId if payload.ambulanceId else None
     doc["createdAt"] = datetime.utcnow()

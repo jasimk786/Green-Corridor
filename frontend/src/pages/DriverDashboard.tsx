@@ -623,6 +623,8 @@ export interface DriverDashboardProps {
 	onLockCockpit?: () => void;
 	pairedVehicleNumber?: string;
 	pairedAmbulanceId?: string;
+	pairedDriverName?: string;
+	pairedDriverId?: string;
 }
 
 const DriverDashboard: React.FC<DriverDashboardProps> = ({
@@ -630,6 +632,8 @@ const DriverDashboard: React.FC<DriverDashboardProps> = ({
 	onLockCockpit,
 	pairedVehicleNumber,
 	pairedAmbulanceId,
+	pairedDriverName,
+	pairedDriverId,
 }) => {
 	const { t } = useTranslation();
 	const navigate = useNavigate();
@@ -795,8 +799,8 @@ const DriverDashboard: React.FC<DriverDashboardProps> = ({
 		if (pairedVehicleNumber || pairedAmbulanceId) {
 			setAmbulanceInfo((prev) => ({
 				...(prev || {}),
-				vehicleNumber: pairedVehicleNumber || prev?.vehicleNumber || 'KA-09-EM-108',
-				ambulanceId: pairedAmbulanceId || prev?.ambulanceId || 'AMB-001',
+				vehicleNumber: pairedVehicleNumber || prev?.vehicleNumber,
+				ambulanceId: pairedAmbulanceId || prev?.ambulanceId,
 			}));
 		}
 	}, [pairedVehicleNumber, pairedAmbulanceId]);
@@ -3802,13 +3806,13 @@ const DriverDashboard: React.FC<DriverDashboardProps> = ({
 													<div>
 														<span className="text-slate-400 block text-[10px] uppercase font-semibold">Ambulance</span>
 														<span className="font-bold text-slate-900 dark:text-slate-100 font-mono">
-															{ambulanceInfo?.vehicleNumber || 'KA-09-EM-108'}
+															{ambulanceInfo?.vehicleNumber || pairedVehicleNumber || user?.ambulanceNumber || '---'}
 														</span>
 													</div>
 													<div>
 														<span className="text-slate-400 block text-[10px] uppercase font-semibold">Driver Code</span>
 														<span className="font-bold text-slate-900 dark:text-slate-100 font-mono">
-															{driverProfile?.driverId || (user as any)?.driverId || 'DRV-001'}
+															{driverProfile?.driverId || pairedDriverId || (user as any)?.driverId || '---'}
 														</span>
 													</div>
 													<div>

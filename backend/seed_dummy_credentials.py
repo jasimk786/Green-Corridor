@@ -102,6 +102,33 @@ async def seed_dummy_credentials():
         await db.ambulances.insert_one(amb2_data)
         print(f"  Created ambulance AMB-002 ({amb2_data['vehicleNumber']})")
 
+    # Ambulance 3: AMB-0111 (assigned to DRV-0111)
+    amb111 = await db.ambulances.find_one({"$or": [{"id": "AMB-0111"}, {"ambulanceId": "AMB-0111"}]})
+    amb111_data = {
+        "id": "AMB-0111",
+        "ambulanceId": "AMB-0111",
+        "vehicleNumber": "KA-09-EM-111",
+        "vehicleType": "Advanced Life Support (ALS)",
+        "vehicleModel": "Force Traveller 3350",
+        "baseLocation": "Mission Hospital, Mysore",
+        "hospitalId": hospital_id,
+        "hospitalName": "Mission Hospital",
+        "assignedDriverId": "DRV-0111",
+        "status": "Available",
+        "gcComponentIds": "GC-BOX-0111",
+        "details": "Equipped with defibrillator, ventilator, multi-para monitor, oxygen cylinder",
+        "insuranceExpiry": "2027-12-31",
+        "fitnessExpiry": "2027-12-31",
+        "updatedAt": now
+    }
+    if amb111:
+        await db.ambulances.update_one({"_id": amb111["_id"]}, {"$set": amb111_data})
+        print(f"  Updated ambulance AMB-0111 ({amb111_data['vehicleNumber']})")
+    else:
+        amb111_data["createdAt"] = now
+        await db.ambulances.insert_one(amb111_data)
+        print(f"  Created ambulance AMB-0111 ({amb111_data['vehicleNumber']})")
+
     print("\n--- 3. Setting up System Admin ---")
     admin_doc = {
         "name": "System Administrator",
