@@ -74,7 +74,6 @@ export const AmbulanceDriverMode: React.FC = () => {
   const [showPassword, setShowPassword] = useState<boolean>(false);
   const [isLoginLoading, setIsLoginLoading] = useState<boolean>(false);
   const [loginError, setLoginError] = useState<string>('');
-  const [selectedAmbulance, setSelectedAmbulance] = useState<string>('AUTO');
 
   // PIN Setup State
   const [newPin, setNewPin] = useState<string>('');
@@ -435,13 +434,13 @@ export const AmbulanceDriverMode: React.FC = () => {
         username: usernameInput.trim(),
         password: passwordInput.trim(),
         deviceId,
-        ambulanceId: selectedAmbulance !== 'AUTO' ? selectedAmbulance : undefined,
+        ambulanceId: pairedDevice?.ambulanceId,
       });
 
       setAuthenticatedSession(res.token, res.user);
-      localStorage.setItem('gc_ambulance_last_driver', usernameInput.trim());
+      localStorage.setItem('gc_ambulance_last_driver', res.user?.driverId || usernameInput.trim());
 
-      const effectiveAmbId = selectedAmbulance !== 'AUTO' ? selectedAmbulance : (res.ambulanceId || pairedDevice?.ambulanceId || 'AMB-0111');
+      const effectiveAmbId = res.ambulanceId || pairedDevice?.ambulanceId;
       const effectiveVehicleNo = res.vehicleNumber || pairedDevice?.vehicleNumber || effectiveAmbId;
 
       const deviceData: PairedAmbulanceDevice = {
@@ -456,7 +455,7 @@ export const AmbulanceDriverMode: React.FC = () => {
 
       toast({
         title: 'Driver Authorized',
-        description: `Welcome, ${res.user?.name || usernameInput}! Vehicle: ${res.vehicleNumber}`,
+        description: `Welcome, ${res.user?.name || usernameInput}! Vehicle: ${effectiveVehicleNo}`,
       });
 
       if (!res.hasPin) {
@@ -670,7 +669,6 @@ export const AmbulanceDriverMode: React.FC = () => {
     setUsernameInput('');
     setPasswordInput('');
     setEnteredPin('');
-    setSelectedAmbulance('AUTO');
     setState('DRIVER_LOGIN');
   };
 
@@ -844,63 +842,35 @@ export const AmbulanceDriverMode: React.FC = () => {
     return (
       <div className="flex min-h-screen w-screen items-center justify-center bg-[#0B1120] text-slate-100 p-4 font-sans">
         <div className="w-full max-w-md bg-[#0F172A] border border-slate-800 rounded-3xl p-6 sm:p-8 shadow-2xl space-y-5">
-          {/* Pilot Login Header */}
-          <div className="text-center space-y-2">
-            <div className="inline-flex items-center justify-center w-14 h-14 rounded-2xl bg-blue-600/20 text-blue-400 border border-blue-500/30 p-2.5 mx-auto">
-              <Ambulance className="h-8 w-8 text-blue-400" />
-            </div>
-            <h2 className="text-xl sm:text-2xl font-black text-white">Ambulance Pilot Login</h2>
-            <p className="text-xs text-slate-400">
-              Sign in with your driver credentials. The tablet will automatically operate your assigned unit.
-            </p>
-          </div>
-
-          {/* Active Paired Vehicle Indicator with Instant Change/Unbind */}
+          {/* Active Paired Vehicle Indicator */}
           {pairedDevice && (
-            <div className="flex items-center justify-between p-3 rounded-2xl bg-slate-900/90 border border-slate-800 text-xs">
-              <div className="flex items-center gap-2">
-                <Ambulance className="h-4 w-4 text-emerald-400" />
-                <span className="text-slate-400">Current Unit:</span>
-                <span className="font-bold text-white">
-                  {pairedDevice.vehicleNumber || pairedDevice.ambulanceId}
-                </span>
-                <span className="font-mono text-emerald-400 bg-emerald-500/10 px-1.5 py-0.5 rounded text-[10px]">
-                  {pairedDevice.ambulanceId}
-                </span>
+            <div className="flex items-center justify-between p-3.5 rounded-2xl bg-slate-900/90 border border-slate-800 text-xs">
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-xl bg-blue-600/20 text-blue-400 flex items-center justify-center">
+                  <Ambulance className="h-5 w-5 text-blue-400" />
+                </div>
+                <div>
+                  <span className="text-[10px] text-slate-400 font-bold uppercase tracking-wider block">Assigned Vehicle</span>
+                  <span className="font-extrabold text-sm text-white font-mono">{pairedDevice.vehicleNumber}</span>
+                </div>
               </div>
-              <button
-                type="button"
-                onClick={() => {
-                  setPairedDevice(null);
-                  localStorage.removeItem('gc_ambulance_paired_device');
-                  setSelectedAmbulance('AUTO');
-                }}
-                className="text-xs text-blue-400 hover:text-blue-300 underline font-medium"
-              >
-                Change Vehicle
-              </button>
+              <div className="flex items-center gap-2">
+                <Badge variant="outline" className="text-emerald-400 border-emerald-500/30 bg-emerald-500/10 font-mono text-xs">
+                  {pairedDevice.ambulanceId}
+                </Badge>
+              </div>
             </div>
           )}
 
+          {/* Authentication Header */}
+          <div className="text-center space-y-1">
+            <h2 className="text-xl sm:text-2xl font-black text-white">Driver Authentication</h2>
+            <p className="text-xs text-slate-400">
+              Sign in with your authorized driver credentials to operate this unit.
+            </p>
+          </div>
+
           <form onSubmit={handleDriverLogin} className="space-y-4">
-            <div className="space-y-1.5">
-              <label className="text-xs font-bold text-slate-300 uppercase tracking-wider block">
-                Ambulance Unit
-              </label>
-              <div className="relative">
-                <select
-                  value={selectedAmbulance}
-                  onChange={(e) => setSelectedAmbulance(e.target.value)}
-                  className="w-full h-12 bg-slate-900 border border-slate-700 text-slate-100 rounded-xl px-3.5 text-xs font-medium focus:border-blue-500 focus:ring-1 focus:ring-blue-500 appearance-none cursor-pointer"
-                >
-                  <option value="AUTO">✨ Auto-Detect from Driver Profile</option>
-                  <option value="AMB-0111">AMB-0111 (Jasim Hussain K)</option>
-                  <option value="AMB-001">AMB-001 (KA-09-EM-108 - Apex Trauma)</option>
-                  <option value="AMB-002">AMB-002 (KA-09-EM-109)</option>
-                </select>
-                <ChevronDown className="h-4 w-4 text-slate-400 absolute right-3.5 top-4 pointer-events-none" />
-              </div>
-            </div>
             <div className="space-y-1.5">
               <label className="text-xs font-bold text-slate-300 uppercase tracking-wider block">
                 Driver Username / ID
@@ -1386,8 +1356,10 @@ export const AmbulanceDriverMode: React.FC = () => {
       <main className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden bg-slate-50 dark:bg-background">
         <DriverDashboard
           isTabletMode={true}
-          pairedVehicleNumber={pairedDevice?.vehicleNumber || pairedDevice?.ambulanceId || 'AMB-0111'}
-          pairedAmbulanceId={pairedDevice?.ambulanceId || 'AMB-0111'}
+          pairedVehicleNumber={pairedDevice?.vehicleNumber || pairedDevice?.ambulanceId}
+          pairedAmbulanceId={pairedDevice?.ambulanceId}
+          pairedDriverName={user?.name}
+          pairedDriverId={user?.driverId || (user as any)?.id}
           onLockCockpit={handleLockCockpit}
         />
       </main>

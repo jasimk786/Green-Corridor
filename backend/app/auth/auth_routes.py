@@ -15,7 +15,14 @@ def _check_rate_limit(ip: str, max_requests: int = 15, window_sec: int = 60) -> 
     return True
 
 from fastapi import APIRouter, HTTPException, status, Response, Request
-from app.auth.auth_service import signup_driver, login, get_current_user, _find_user_by_identifier, _normalize_role
+from app.auth.auth_service import (
+    signup_driver,
+    login,
+    get_current_user,
+    _find_user_by_identifier,
+    _normalize_role,
+    check_driver_ambulance_authorization
+)
 from app.models.schemas import DriverSignup, LoginSchema
 from app.utils.security import decode_jwt_token, hash_password, verify_password, create_token
 from app.utils.serializers import doc_to_dict
@@ -24,6 +31,29 @@ from fastapi import Query
 from app.database.mongodb import db
 from pydantic import BaseModel
 from bson import ObjectId
+
+
+async def _resolve_hospital_name(amb_doc: Optional[dict] = None, user: Optional[dict] = None) -> str:
+    """Dynamically resolve the hospital name from MongoDB records."""
+    if amb_doc and amb_doc.get("hospitalName") and amb_doc.get("hospitalName") not in ["Apex Trauma Center", ""]:
+        return amb_doc["hospitalName"]
+
+    hosp_id = (amb_doc.get("hospitalId") if amb_doc else None) or (user.get("hospitalId") if user else None)
+    if hosp_id:
+        query = {"$or": [{"id": hosp_id}, {"registrationNumber": hosp_id}]}
+        if ObjectId.is_valid(hosp_id):
+            query["$or"].append({"_id": ObjectId(hosp_id)})
+        hosp = await db.hospitals.find_one(query)
+        if hosp and hosp.get("name"):
+            return hosp["name"]
+
+    # Check verified hospitals in MongoDB
+    verified_hosp = await db.hospitals.find_one({"status": "VERIFIED"}) or await db.hospitals.find_one({})
+    if verified_hosp and verified_hosp.get("name"):
+        return verified_hosp["name"]
+
+    return "Mission Hospital"
+
 
 router = APIRouter(prefix="/api/auth")
 legacy_router = APIRouter(prefix="/auth")
@@ -47,10 +77,19 @@ async def login_endpoint(payload: LoginSchema, response: Response, request: Requ
         raise HTTPException(status_code=status.HTTP_429_TOO_MANY_REQUESTS, detail="Too many login attempts. Please wait 1 minute before retrying.")
 
     res = await login(payload.dict())
-    if res is None:
+    if not res:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid credentials")
-    if isinstance(res, dict) and res.get("status") == "ACCOUNT_NOT_ACTIVE":
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=res.get("message", "Account not active"))
+    if isinstance(res, dict) and "error" in res:
+        err_type = res.get("error")
+        detail = res.get("detail", "Authentication failed")
+        if err_type in ["USER_NOT_FOUND", "INVALID_PASSWORD"]:
+            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=detail)
+        elif err_type in ["ROLE_MISMATCH", "ACCOUNT_NOT_ACTIVE", "UNAUTHORIZED_AMBULANCE"]:
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=detail)
+        elif err_type == "IDENTIFIER_OR_PASSWORD_MISSING":
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=detail)
+        else:
+            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=detail)
     
     # Auto-detect HTTPS for secure cookie flag in production while supporting localhost
     is_secure = request.url.scheme == "https" or request.headers.get("x-forwarded-proto") == "https" or os.getenv("COOKIE_SECURE", "false").lower() == "true"
@@ -279,19 +318,33 @@ async def ambulance_verify_pin_endpoint(payload: AmbulancePinVerifySchema, respo
             detail=f"Incorrect PIN. {remaining} attempt{'s' if remaining != 1 else ''} remaining."
         )
 
-    # 4. Check vehicle authorization if ambulanceId is provided
-    # Accept and associate driver with active vehicle
-    ambulance_id = payload.ambulanceId or user.get("assignedAmbulanceId") or user.get("ambulanceId") or "AMB-0111"
-    amb_doc = None
-    if ambulance_id:
+    # 4. Check vehicle authorization if ambulanceId is provided or driver has assigned vehicle
+    target_ambulance = payload.ambulanceId or user.get("assignedAmbulanceId") or user.get("ambulanceId")
+    ambulance_id = target_ambulance
+    vehicle_number = target_ambulance
+
+    role = _normalize_role(user.get("role") or "driver")
+    if target_ambulance and role == "driver":
+        auth_ok, amb_doc, auth_err = await check_driver_ambulance_authorization(user, target_ambulance)
+        if not auth_ok:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=auth_err
+            )
+        if amb_doc:
+            ambulance_id = amb_doc.get("id") or amb_doc.get("ambulanceId") or target_ambulance
+            vehicle_number = amb_doc.get("vehicleNumber") or ambulance_id
+    elif target_ambulance:
         amb_doc = await db.ambulances.find_one({
             "$or": [
-                {"id": ambulance_id},
-                {"ambulanceId": ambulance_id},
-                {"vehicleNumber": ambulance_id}
+                {"id": target_ambulance},
+                {"ambulanceId": target_ambulance},
+                {"vehicleNumber": target_ambulance}
             ]
         })
-    vehicle_number = (amb_doc.get("vehicleNumber") if amb_doc else None) or ambulance_id or "AMB-0111"
+        if amb_doc:
+            ambulance_id = amb_doc.get("id") or amb_doc.get("ambulanceId") or target_ambulance
+            vehicle_number = amb_doc.get("vehicleNumber") or ambulance_id
 
     # 5. Success: Reset Lockout and Issue Token
     success_doc = {
@@ -423,8 +476,8 @@ async def ambulance_pin_status_endpoint(request: Request, identifier: Optional[s
         "hasPin": bool(user.get("pin_hash")),
         "isLocked": is_locked,
         "lockoutRemainingSec": remaining_sec,
-        "ambulanceNumber": user.get("ambulanceNumber") or user.get("vehicleNumber") or "KA-09-EM-108",
-        "driverName": user.get("name") or "Ambulance Driver",
+        "ambulanceNumber": user.get("ambulanceNumber") or user.get("vehicleNumber") or user.get("assignedAmbulanceId"),
+        "driverName": user.get("name"),
         "driverId": str(user.get("driverId") or user["_id"])
     }
 
@@ -446,12 +499,13 @@ async def generate_pairing_code_endpoint(payload: AmbulanceGeneratePairingCodeRe
     if not amb:
         amb = await db.ambulances.find_one({})
         if not amb:
+            hosp_name = await _resolve_hospital_name()
             amb = {
                 "id": "AMB-001",
                 "ambulanceId": "AMB-001",
                 "vehicleNumber": "KA-09-EM-108",
                 "vehicleType": "ALS",
-                "hospitalName": "Apex Trauma Center",
+                "hospitalName": hosp_name,
                 "createdAt": datetime.utcnow()
             }
             await db.ambulances.insert_one(amb)
@@ -469,12 +523,14 @@ async def generate_pairing_code_endpoint(payload: AmbulanceGeneratePairingCodeRe
         }}
     )
 
+    hosp_name = await _resolve_hospital_name(amb)
+
     return {
         "success": True,
         "pairingCode": code,
         "ambulanceId": amb.get("id") or amb.get("ambulanceId") or "AMB-001",
         "vehicleNumber": amb.get("vehicleNumber") or "KA-09-EM-108",
-        "hospitalName": amb.get("hospitalName") or "Apex Trauma Center",
+        "hospitalName": hosp_name,
         "expiresAt": expires_at.isoformat()
     }
 
@@ -494,11 +550,12 @@ async def pair_device_endpoint(payload: AmbulancePairRequest):
     if not amb and code in ["PCEX01", "PC7842", "AMB108", "108108", "DEMO01"]:
         amb = await db.ambulances.find_one({})
         if not amb:
+            hosp_name = await _resolve_hospital_name()
             amb = {
                 "id": "AMB-001",
                 "ambulanceId": "AMB-001",
                 "vehicleNumber": "KA-09-EM-108",
-                "hospitalName": "Apex Trauma Center",
+                "hospitalName": hosp_name,
                 "createdAt": now
             }
             await db.ambulances.insert_one(amb)
@@ -516,10 +573,14 @@ async def pair_device_endpoint(payload: AmbulancePairRequest):
         "role": "ambulance-tablet"
     })
 
+    await db.ambulances.update_many(
+        {"pairedDeviceId": payload.deviceId.strip()},
+        {"$set": {"pairedDeviceId": None, "pairingStatus": "unpaired", "unpairedAt": now}}
+    )
     await db.ambulances.update_one(
         {"_id": amb["_id"]},
         {"$set": {
-            "pairedDeviceId": payload.deviceId,
+            "pairedDeviceId": payload.deviceId.strip(),
             "pairedDeviceName": payload.deviceName or "Ambulance Cockpit Tablet",
             "pairedAt": now,
             "pairingStatus": "paired",
@@ -528,13 +589,17 @@ async def pair_device_endpoint(payload: AmbulancePairRequest):
         }}
     )
 
+    amb_id = amb.get("id") or amb.get("ambulanceId")
+    veh_no = amb.get("vehicleNumber") or amb_id
+    hosp_name = await _resolve_hospital_name(amb)
+
     return {
         "success": True,
         "deviceToken": device_token,
-        "ambulanceId": amb.get("id") or amb.get("ambulanceId") or "AMB-001",
-        "vehicleNumber": amb.get("vehicleNumber") or "KA-09-EM-108",
-        "hospitalName": amb.get("hospitalName") or "Apex Trauma Center",
-        "message": f"Device registered to vehicle {amb.get('vehicleNumber')} successfully."
+        "ambulanceId": amb_id,
+        "vehicleNumber": veh_no,
+        "hospitalName": hosp_name,
+        "message": f"Device registered to vehicle {veh_no} successfully."
     }
 
 
@@ -558,11 +623,15 @@ async def device_status_endpoint(deviceId: Optional[str] = Query(None)):
     if not amb:
         return {"isPaired": False}
 
+    amb_id = amb.get("id") or amb.get("ambulanceId")
+    veh_no = amb.get("vehicleNumber") or amb_id
+    hosp_name = await _resolve_hospital_name(amb)
+
     return {
         "isPaired": True,
-        "ambulanceId": amb.get("id") or amb.get("ambulanceId") or "AMB-0111",
-        "vehicleNumber": amb.get("vehicleNumber") or amb.get("ambulanceId") or "AMB-0111",
-        "hospitalName": amb.get("hospitalName") or "Apex Trauma Center",
+        "ambulanceId": amb_id,
+        "vehicleNumber": veh_no,
+        "hospitalName": hosp_name,
         "hospitalId": amb.get("hospitalId"),
         "pairedAt": amb.get("pairedAt").isoformat() if isinstance(amb.get("pairedAt"), datetime) else None,
         "assignedDriverId": amb.get("assignedDriverId")
@@ -576,7 +645,7 @@ async def register_device_from_driver_endpoint(payload: AmbulancePairRequest, re
     token_str = request.headers.get("Authorization", "").replace("Bearer ", "").strip()
     if not token_str:
         token_str = request.cookies.get("token", "")
-    token_data = decode_token(token_str) if token_str else None
+    token_data = decode_jwt_token(token_str) if token_str else None
     if not token_data or token_data.get("role") not in ["driver", "admin", "tmc", "tmc-operator", "tmc-supervisor", "medical-officer"]:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Authentication required to register vehicle tablet.")
 
@@ -600,15 +669,20 @@ async def register_device_from_driver_endpoint(payload: AmbulancePairRequest, re
     if not amb:
         amb = await db.ambulances.find_one({})
     if not amb:
+        hosp_name = await _resolve_hospital_name(None, user)
         amb = {
             "id": assigned_amb or "AMB-001",
             "ambulanceId": assigned_amb or "AMB-001",
             "vehicleNumber": "KA-09-EM-108",
-            "hospitalName": "Apex Trauma Center",
+            "hospitalName": hosp_name,
             "createdAt": datetime.utcnow()
         }
         await db.ambulances.insert_one(amb)
 
+    await db.ambulances.update_many(
+        {"pairedDeviceId": payload.deviceId.strip()},
+        {"$set": {"pairedDeviceId": None, "pairingStatus": "unpaired", "unpairedAt": datetime.utcnow()}}
+    )
     await db.ambulances.update_one(
         {"_id": amb["_id"]},
         {"$set": {
@@ -618,12 +692,16 @@ async def register_device_from_driver_endpoint(payload: AmbulancePairRequest, re
             "pairingStatus": "paired"
         }}
     )
+    amb_id = amb.get("id") or amb.get("ambulanceId")
+    veh_no = amb.get("vehicleNumber") or amb_id
+    hosp_name = await _resolve_hospital_name(amb, user)
+
     return {
         "success": True,
         "isPaired": True,
-        "ambulanceId": amb.get("id") or amb.get("ambulanceId") or "AMB-001",
-        "vehicleNumber": amb.get("vehicleNumber") or "KA-09-EM-108",
-        "hospitalName": amb.get("hospitalName") or "Apex Trauma Center"
+        "ambulanceId": amb_id,
+        "vehicleNumber": veh_no,
+        "hospitalName": hosp_name
     }
 
 
@@ -645,118 +723,114 @@ async def unpair_device_endpoint(payload: AmbulanceUnpairRequest):
 @router.post("/ambulance/driver-login")
 @legacy_router.post("/ambulance/driver-login")
 async def ambulance_driver_login_endpoint(payload: AmbulanceDriverLoginRequest, response: Response, request: Request):
-    """Authenticate driver on an ambulance tablet, dynamically associating authorized driver with vehicle."""
+    """Authenticate driver on an ambulance tablet, strictly verifying authorization for the paired vehicle."""
     res = await login({"username": payload.username, "password": payload.password})
     if not res:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid username or password.")
-    if isinstance(res, dict) and res.get("status") == "ACCOUNT_NOT_ACTIVE":
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Driver account is not active. Please contact administrator.")
+    if isinstance(res, dict) and "error" in res:
+        err_type = res.get("error")
+        detail = res.get("detail", "Authentication failed")
+        if err_type in ["USER_NOT_FOUND", "INVALID_PASSWORD"]:
+            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=detail)
+        elif err_type in ["ROLE_MISMATCH", "ACCOUNT_NOT_ACTIVE", "UNAUTHORIZED_AMBULANCE"]:
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=detail)
+        elif err_type == "IDENTIFIER_OR_PASSWORD_MISSING":
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=detail)
+        else:
+            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=detail)
 
     user = res.get("user") or {}
     role = _normalize_role(user.get("role") or "")
     if role not in ["driver", "admin", "tmc", "tmc-operator", "tmc-supervisor", "medical-officer"]:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Only authorized emergency vehicle drivers can access Ambulance Mode.")
 
-    ambulance_id = payload.ambulanceId
-    if ambulance_id == "AUTO":
-        ambulance_id = None
-
-    vehicle_number = None
-    hospital_name = "Apex Trauma Center"
-
-    # If payload specified a specific ambulance, resolve that ambulance
-    if ambulance_id:
-        amb_match = await db.ambulances.find_one({
-            "$or": [
-                {"id": ambulance_id},
-                {"ambulanceId": ambulance_id},
-                {"vehicleNumber": ambulance_id}
-            ]
-        })
-        if amb_match:
-            ambulance_id = amb_match.get("id") or amb_match.get("ambulanceId") or ambulance_id
-            vehicle_number = amb_match.get("vehicleNumber") or amb_match.get("ambulanceId") or ambulance_id
-            hospital_name = amb_match.get("hospitalName") or hospital_name
-            if payload.deviceId:
-                await db.ambulances.update_many(
-                    {"pairedDeviceId": payload.deviceId.strip()},
-                    {"$set": {"pairedDeviceId": None, "pairingStatus": "unpaired"}}
-                )
-                await db.ambulances.update_one(
-                    {"_id": amb_match["_id"]},
-                    {"$set": {
-                        "pairedDeviceId": payload.deviceId.strip(),
-                        "pairedDeviceName": "Ambulance Cockpit Tablet",
-                        "pairingStatus": "paired",
-                        "pairedAt": datetime.utcnow()
-                    }}
-                )
-    else:
-        # Check if driver has a specific assigned vehicle in their profile
-        assigned_amb = user.get("assignedAmbulanceId") or user.get("assignedAmbulance") or user.get("ambulanceId") or user.get("ambulanceNumber")
-        if not assigned_amb and user.get("driverId"):
-            drv_doc = await db.drivers.find_one({"driverId": user.get("driverId")})
-            if drv_doc:
-                assigned_amb = drv_doc.get("ambulanceId") or drv_doc.get("assignedAmbulanceId")
-        if assigned_amb:
-            amb_match = await db.ambulances.find_one({
+    # 1. Resolve Paired Ambulance from Device ID
+    paired_amb = None
+    if payload.deviceId:
+        paired_amb = await db.ambulances.find_one({"pairedDeviceId": payload.deviceId.strip()})
+        if not paired_amb:
+            paired_amb = await db.ambulances.find_one({
                 "$or": [
-                    {"id": assigned_amb},
-                    {"ambulanceId": assigned_amb},
-                    {"vehicleNumber": assigned_amb}
+                    {"hardwareDeviceId": payload.deviceId.strip()},
+                    {"ambulanceId": payload.deviceId.strip()},
                 ]
             })
-            if amb_match:
-                ambulance_id = amb_match.get("id") or amb_match.get("ambulanceId") or assigned_amb
-                vehicle_number = amb_match.get("vehicleNumber") or amb_match.get("ambulanceId") or assigned_amb
-                hospital_name = amb_match.get("hospitalName") or hospital_name
-                if payload.deviceId:
-                    await db.ambulances.update_many(
-                        {"pairedDeviceId": payload.deviceId.strip()},
-                        {"$set": {"pairedDeviceId": None, "pairingStatus": "unpaired"}}
-                    )
-                    await db.ambulances.update_one(
-                        {"_id": amb_match["_id"]},
-                        {"$set": {
-                            "pairedDeviceId": payload.deviceId.strip(),
-                            "pairedDeviceName": "Ambulance Cockpit Tablet",
-                            "pairingStatus": "paired",
-                            "pairedAt": datetime.utcnow()
-                        }}
-                    )
-            else:
-                ambulance_id = assigned_amb
-                vehicle_number = user.get("ambulanceNumber") or user.get("vehicleNumber") or assigned_amb
-                if payload.deviceId:
-                    await db.ambulances.update_many(
-                        {"pairedDeviceId": payload.deviceId.strip()},
-                        {"$set": {"pairedDeviceId": None, "pairingStatus": "unpaired"}}
-                    )
-                    await db.ambulances.update_one(
-                        {"ambulanceId": assigned_amb},
-                        {"$set": {
-                            "id": assigned_amb,
-                            "ambulanceId": assigned_amb,
-                            "vehicleNumber": vehicle_number,
-                            "hospitalName": hospital_name,
-                            "pairedDeviceId": payload.deviceId.strip(),
-                            "pairingStatus": "paired",
-                            "pairedAt": datetime.utcnow()
-                        }},
-                        upsert=True
-                    )
-        else:
-            if payload.deviceId:
-                amb_doc = await db.ambulances.find_one({"pairedDeviceId": payload.deviceId.strip()})
-                if amb_doc:
-                    ambulance_id = amb_doc.get("id") or amb_doc.get("ambulanceId") or "AMB-0111"
-                    vehicle_number = amb_doc.get("vehicleNumber") or amb_doc.get("ambulanceId") or "AMB-0111"
-                    hospital_name = amb_doc.get("hospitalName") or hospital_name
 
-    if not ambulance_id:
-        ambulance_id = "AMB-0111"
-    if not vehicle_number:
-        vehicle_number = ambulance_id
+    # 2. Check Authorization if the Tablet is Paired to an Ambulance
+    if paired_amb:
+        amb_id = paired_amb.get("id") or paired_amb.get("ambulanceId")
+        veh_num = paired_amb.get("vehicleNumber") or amb_id
+
+        # Strict Driver-Ambulance Authorization check
+        if role == "driver":
+            auth_ok, amb_doc, auth_err = await check_driver_ambulance_authorization(user, amb_id)
+            if not auth_ok:
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail=auth_err
+                )
+
+        # If payload requested a specific ambulanceId and it doesn't match the paired tablet, reject
+        if payload.ambulanceId and payload.ambulanceId != "AUTO":
+            req_amb = payload.ambulanceId.strip()
+            paired_identifiers = {
+                str(x) for x in [paired_amb.get("id"), paired_amb.get("ambulanceId"), paired_amb.get("vehicleNumber")] if x is not None
+            }
+            if req_amb not in paired_identifiers:
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail=f"This tablet is paired to ambulance '{veh_num}'. Cannot operate unassigned ambulance '{req_amb}' without re-pairing."
+                )
+
+        ambulance_id = amb_id
+        vehicle_number = veh_num
+        hospital_name = await _resolve_hospital_name(paired_amb, user)
+    else:
+        # Tablet is not paired to any ambulance. Determine target ambulance from payload.ambulanceId or driver profile
+        target_amb_id = payload.ambulanceId if (payload.ambulanceId and payload.ambulanceId != "AUTO") else (user.get("assignedAmbulanceId") or user.get("ambulanceId"))
+        if not target_amb_id and user.get("driverId"):
+            drv_doc = await db.drivers.find_one({"driverId": user.get("driverId")})
+            if drv_doc:
+                target_amb_id = drv_doc.get("ambulanceId") or drv_doc.get("assignedAmbulanceId")
+
+        if not target_amb_id:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="This tablet is not registered to an ambulance, and your driver profile has no assigned vehicle. Please pair the device first."
+            )
+
+        if role == "driver":
+            auth_ok, amb_doc, auth_err = await check_driver_ambulance_authorization(user, target_amb_id)
+            if not auth_ok:
+                raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=auth_err)
+        else:
+            amb_doc = await db.ambulances.find_one({
+                "$or": [
+                    {"id": target_amb_id},
+                    {"ambulanceId": target_amb_id},
+                    {"vehicleNumber": target_amb_id}
+                ]
+            })
+
+        ambulance_id = (amb_doc.get("id") or amb_doc.get("ambulanceId")) if amb_doc else target_amb_id
+        vehicle_number = (amb_doc.get("vehicleNumber") if amb_doc else None) or ambulance_id
+        hospital_name = await _resolve_hospital_name(amb_doc, user)
+
+        # Pair this un-paired tablet to the authorized ambulance
+        if payload.deviceId and amb_doc:
+            await db.ambulances.update_many(
+                {"pairedDeviceId": payload.deviceId.strip()},
+                {"$set": {"pairedDeviceId": None, "pairingStatus": "unpaired"}}
+            )
+            await db.ambulances.update_one(
+                {"_id": amb_doc["_id"]},
+                {"$set": {
+                    "pairedDeviceId": payload.deviceId.strip(),
+                    "pairedDeviceName": "Ambulance Cockpit Tablet",
+                    "pairingStatus": "paired",
+                    "pairedAt": datetime.utcnow()
+                }}
+            )
 
     db_user, _ = await _find_user_by_identifier(payload.username)
     has_pin = bool(db_user and db_user.get("pin_hash"))
