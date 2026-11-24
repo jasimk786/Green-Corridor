@@ -1,6 +1,8 @@
 from datetime import datetime
 import secrets
 import string
+import re
+from bson import ObjectId
 from fastapi import APIRouter, HTTPException, Request, status
 from pydantic import BaseModel
 
@@ -94,7 +96,13 @@ async def get_mo_drivers(request: Request):
     
     combined = {str(d.get("_id")): d for d in user_docs + docs}
     
-    return [doc_to_dict(doc) for doc in combined.values()]
+    result = []
+    for doc in combined.values():
+        d_dict = doc_to_dict(doc)
+        st = str(d_dict.get("status") or "ACTIVE").strip()
+        d_dict["status"] = "Active" if st.upper() in {"ACTIVE", "APPROVED", "AVAILABLE"} else ("Inactive" if st.upper() in {"INACTIVE", "DISABLED", "SUSPENDED"} else st)
+        result.append(d_dict)
+    return result
 
 @router.post("/register-driver")
 async def register_driver(payload: MODriverRegistrationSchema, request: Request):
@@ -126,6 +134,45 @@ async def register_driver(payload: MODriverRegistrationSchema, request: Request)
     
     await db.users.insert_one(doc)
     await db.drivers.insert_one(doc.copy())
+
+    # Ensure assigned ambulance exists in municipal fleet and is linked to driver
+    if payload.ambulanceId and payload.ambulanceId.strip():
+        amb_id = payload.ambulanceId.strip()
+        amb_regex = f"^{re.escape(amb_id)}$"
+        existing_amb = await db.ambulances.find_one({
+            "$or": [
+                {"id": {"$regex": amb_regex, "$options": "i"}},
+                {"ambulanceId": {"$regex": amb_regex, "$options": "i"}},
+                {"vehicleNumber": {"$regex": amb_regex, "$options": "i"}}
+            ]
+        })
+        if existing_amb:
+            await db.ambulances.update_one(
+                {"_id": existing_amb["_id"]},
+                {"$set": {
+                    "assignedDriverId": driver_id,
+                    "hospitalId": hospital_id or existing_amb.get("hospitalId"),
+                    "updatedAt": datetime.utcnow()
+                }}
+            )
+        else:
+            hosp = None
+            if hospital_id and ObjectId.is_valid(hospital_id):
+                hosp = await db.hospitals.find_one({"_id": ObjectId(hospital_id)})
+            hosp_name = (hosp.get("name") if hosp else None) or "Mission Hospital"
+            new_amb = {
+                "id": amb_id,
+                "ambulanceId": amb_id,
+                "vehicleNumber": amb_id,
+                "vehicleType": "ALS",
+                "hospitalId": hospital_id,
+                "hospitalName": hosp_name,
+                "assignedDriverId": driver_id,
+                "status": "Available",
+                "createdAt": datetime.utcnow(),
+                "updatedAt": datetime.utcnow()
+            }
+            await db.ambulances.insert_one(new_amb)
     
     email_sent = await send_credentials_email(
         to=payload.email,
@@ -179,7 +226,8 @@ async def assign_driver(payload: MOAssignDriverSchema, request: Request):
     if not driver:
         raise HTTPException(status_code=404, detail="Driver not found")
         
-    if driver.get("status") != "ACTIVE" and driver.get("status") != "Active":
+    driver_status = str(driver.get("status") or "").strip().upper()
+    if driver_status not in {"ACTIVE", "APPROVED", "AVAILABLE"}:
         raise HTTPException(status_code=400, detail="Only active drivers can be assigned")
         
     ambulance = await db.ambulances.find_one({"id": payload.ambulanceId})
@@ -243,6 +291,49 @@ async def delete_driver(driver_id: str, request: Request):
     await db.users.delete_one({"_id": real_id})
     
     return {"message": "Driver permanently deleted"}
+
+@router.put("/drivers/{driver_id}")
+async def update_mo_driver(driver_id: str, payload: dict, request: Request):
+    _require_mo(request)
+    hospital_id = getattr(request.state, "hospital_id", None)
+    
+    query = [{"id": driver_id}, {"driverId": driver_id}]
+    from bson import ObjectId
+    from bson.errors import InvalidId
+    try:
+        query.append({"_id": ObjectId(driver_id)})
+    except InvalidId:
+        pass
+        
+    driver = await db.drivers.find_one({"$or": query})
+    if not driver:
+        driver = await db.users.find_one({"$or": query})
+    if not driver:
+        raise HTTPException(status_code=404, detail="Driver not found")
+        
+    if hospital_id and driver.get("hospitalId") and driver.get("hospitalId") != hospital_id:
+        raise HTTPException(status_code=403, detail="Not authorized to update this driver")
+        
+    update_data = {}
+    for field in ["name", "mobileNumber", "phone", "licenseNumber", "licenseExpiry", "drivingExperience", "employmentId", "address"]:
+        if field in payload and payload[field] is not None:
+            update_data[field] = payload[field]
+            
+    if "status" in payload:
+        st = str(payload["status"]).strip()
+        update_data["status"] = "ACTIVE" if st.upper() in {"ACTIVE", "APPROVED", "AVAILABLE"} else "INACTIVE"
+        
+    if "ambulanceId" in payload or "assignedAmbulanceId" in payload:
+        new_amb = (payload.get("ambulanceId") or payload.get("assignedAmbulanceId") or "").strip()
+        update_data["assignedAmbulanceId"] = new_amb if new_amb else None
+        
+    update_data["updatedAt"] = datetime.utcnow()
+    
+    real_id = driver.get("_id")
+    await db.drivers.update_one({"_id": real_id}, {"$set": update_data})
+    await db.users.update_one({"_id": real_id}, {"$set": update_data})
+    
+    return {"message": "Driver updated successfully"}
 
 @router.get("/trip-logs")
 async def get_mo_trip_logs(request: Request):

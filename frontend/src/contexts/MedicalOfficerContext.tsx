@@ -72,6 +72,7 @@ interface MOContextType {
   logSignalControl: (signalId: string, action: 'changed' | 'override') => void;
   logDeviceEvent: (deviceId: string, event: string, details: string) => void;
   logUserActivity: (action: string, targetUserId: string) => void;
+  refreshData: () => Promise<void>;
   isDataLoaded: boolean;
 }
 
@@ -178,8 +179,13 @@ export const MedicalOfficerProvider: React.FC<{ children: ReactNode }> = ({ chil
         setHospitals(hospitalsRes.value.data);
       if (ambulancesRes.status === 'fulfilled' && Array.isArray(ambulancesRes.value.data) && ambulancesRes.value.data.length > 0)
         setAmbulances(ambulancesRes.value.data);
-      if (driversRes.status === 'fulfilled' && Array.isArray(driversRes.value.data) && driversRes.value.data.length > 0)
-        setDrivers(driversRes.value.data);
+      if (driversRes.status === 'fulfilled' && Array.isArray(driversRes.value.data) && driversRes.value.data.length > 0) {
+        const normalizedDrivers = driversRes.value.data.map(d => ({
+          ...d,
+          status: /active|approved/i.test(String(d.status || '')) ? ('Active' as const) : ('Inactive' as const)
+        }));
+        setDrivers(normalizedDrivers);
+      }
       if (tripsRes.status === 'fulfilled' && Array.isArray(tripsRes.value.data)) {
         setTrips(tripsRes.value.data);
       }
@@ -287,7 +293,7 @@ export const MedicalOfficerProvider: React.FC<{ children: ReactNode }> = ({ chil
     logAudit('Updated Ambulance', 'Ambulance', id, reason, user?.role || 'medical-officer', 'MedicalOfficerContext');
   };
 
-  const updateDriver = (id: string, data: Partial<MODriver>, reason: string) => {
+  const updateDriver = async (id: string, data: Partial<MODriver>, reason: string) => {
     if (!reason || reason.trim().length === 0) {
       toast({
         title: 'Validation Error',
@@ -298,6 +304,11 @@ export const MedicalOfficerProvider: React.FC<{ children: ReactNode }> = ({ chil
     }
 
     setDrivers(prev => prev.map(d => (d.id === id ? { ...d, ...data } : d)));
+    try {
+      await api.put(`/medical-officer/drivers/${id}`, data);
+    } catch (err: any) {
+      console.warn('Backend update driver returned:', err?.response?.data || err?.message);
+    }
     logAudit('Updated Driver', 'Driver', id, reason, user?.role || 'medical-officer', 'MedicalOfficerContext');
   };
 
@@ -369,6 +380,7 @@ export const MedicalOfficerProvider: React.FC<{ children: ReactNode }> = ({ chil
         logSignalControl,
         logDeviceEvent,
         logUserActivity,
+        refreshData: fetchBackendData,
         isDataLoaded,
       }}
     >
