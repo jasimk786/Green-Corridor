@@ -165,3 +165,40 @@ async def test_backup_api_rbac_authorization():
         assert data["status"] == "HEALTHY"
         assert "provider" in data
 
+
+@pytest.mark.asyncio
+async def test_offset_naive_datetime_handling():
+    """Verify offset-naive datetimes stored in MongoDB do not cause TypeError comparisons."""
+    import datetime as dt_module
+
+    # Insert a naive UTC datetime into backup_locks and backup_history
+    naive_now = dt_module.datetime.utcnow()
+    await db.backup_locks.update_one(
+        {"_id": "active_backup_job"},
+        {"$set": {"expires_at": naive_now, "job_type": "TEST_NAIVE"}},
+        upsert=True
+    )
+    await db.backup_history.insert_one({
+        "backup_id": "test_naive_datetime_backup",
+        "created_at": naive_now,
+        "status": "SUCCESS",
+        "file_size_bytes": 1024,
+        "total_documents": 10,
+        "trigger": "MANUAL",
+    })
+
+    try:
+        # get_system_status must handle naive datetimes seamlessly without throwing TypeError
+        status = await DatabaseBackupService.get_system_status()
+        assert status["status"] == "HEALTHY"
+        assert isinstance(status["last_backup"]["created_at"], str)
+
+        # acquire_distributed_lock must safely compare naive expires_at
+        acquired = await DatabaseBackupService.acquire_distributed_lock("TEST_JOB_AFTER_NAIVE")
+        assert acquired is True
+        await DatabaseBackupService.release_distributed_lock()
+    finally:
+        await db.backup_locks.delete_one({"_id": "active_backup_job"})
+        await db.backup_history.delete_one({"backup_id": "test_naive_datetime_backup"})
+
+

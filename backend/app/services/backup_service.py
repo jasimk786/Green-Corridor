@@ -73,6 +73,15 @@ class DatabaseBackupService:
     """Enterprise backup, restore, and retention engine for MongoDB."""
 
     @staticmethod
+    def _to_utc(dt: Any) -> datetime:
+        """Convert any naive or aware datetime to an offset-aware UTC datetime."""
+        if isinstance(dt, datetime):
+            if dt.tzinfo is None:
+                return dt.replace(tzinfo=timezone.utc)
+            return dt.astimezone(timezone.utc)
+        return datetime.now(timezone.utc)
+
+    @staticmethod
     def get_provider_info() -> Dict[str, Any]:
         """Detect whether MongoDB is Atlas, hosted, or local."""
         is_atlas = "mongodb+srv://" in MONGO_URL.lower() or "mongodb.net" in MONGO_URL.lower()
@@ -146,15 +155,27 @@ class DatabaseBackupService:
             total_storage_bytes += f.stat().st_size
             file_count += 1
 
-        # Check distributed lock
+        # Check distributed lock safely
         lock_doc = await db.backup_locks.find_one({"_id": "active_backup_job"})
-        is_locked = bool(lock_doc and lock_doc.get("expires_at", datetime.now(timezone.utc)) > datetime.now(timezone.utc))
+        is_locked = False
+        if lock_doc and "expires_at" in lock_doc:
+            exp = lock_doc.get("expires_at")
+            if isinstance(exp, datetime):
+                is_locked = cls._to_utc(exp) > datetime.now(timezone.utc)
 
         # Next scheduled backup (default 02:00 UTC daily)
         now = datetime.now(timezone.utc)
         next_run = now.replace(hour=2, minute=0, second=0, microsecond=0)
         if next_run <= now:
             next_run += timedelta(days=1)
+
+        last_created_str = None
+        if last_backup and "created_at" in last_backup:
+            raw_c = last_backup.get("created_at")
+            if isinstance(raw_c, datetime):
+                last_created_str = cls._to_utc(raw_c).isoformat()
+            else:
+                last_created_str = str(raw_c) if raw_c else None
 
         return {
             "status": "HEALTHY" if connected else "DISCONNECTED",
@@ -169,7 +190,7 @@ class DatabaseBackupService:
             "indexes_size_bytes": db_stats.get("indexSize", 0),
             "last_backup": {
                 "backup_id": last_backup.get("backup_id") if last_backup else None,
-                "created_at": last_backup.get("created_at") if last_backup else None,
+                "created_at": last_created_str,
                 "file_size_bytes": last_backup.get("file_size_bytes", 0) if last_backup else 0,
                 "total_documents": last_backup.get("total_documents", 0) if last_backup else 0,
                 "trigger": last_backup.get("trigger", "MANUAL") if last_backup else None,
@@ -189,14 +210,18 @@ class DatabaseBackupService:
         now = datetime.now(timezone.utc)
         expires_at = now + timedelta(seconds=timeout_seconds)
         try:
-            res = await db.backup_locks.update_one(
-                {
-                    "_id": "active_backup_job",
-                    "$or": [
-                        {"expires_at": {"$lte": now}},
-                        {"expires_at": {"$exists": False}},
-                    ],
-                },
+            # Check existing lock first
+            existing = await db.backup_locks.find_one({"_id": "active_backup_job"})
+            if existing and "expires_at" in existing:
+                exp = existing.get("expires_at")
+                if isinstance(exp, datetime) and cls._to_utc(exp) > now:
+                    logger.warning("Active backup lock held by %s until %s", existing.get("job_type"), exp)
+                    return False
+                # Expired lock found; clear it
+                await db.backup_locks.delete_one({"_id": "active_backup_job"})
+
+            await db.backup_locks.update_one(
+                {"_id": "active_backup_job"},
                 {
                     "$set": {
                         "job_type": job_type,
@@ -207,12 +232,8 @@ class DatabaseBackupService:
                 upsert=True
             )
             return True
-        except Exception:
-            # Check if current lock is expired
-            existing = await db.backup_locks.find_one({"_id": "active_backup_job"})
-            if existing and existing.get("expires_at", now) <= now:
-                await db.backup_locks.delete_one({"_id": "active_backup_job"})
-                return await cls.acquire_distributed_lock(job_type, timeout_seconds)
+        except Exception as e:
+            logger.error("Failed to acquire distributed backup lock: %s", e)
             return False
 
     @classmethod
@@ -750,8 +771,7 @@ class DatabaseBackupService:
             created = b.get("created_at")
             if not isinstance(created, datetime):
                 continue
-            if created.tzinfo is None:
-                created = created.replace(tzinfo=timezone.utc)
+            created = cls._to_utc(created)
 
             # Beyond 6 months: delete
             if created < monthly_threshold:
@@ -778,7 +798,10 @@ class DatabaseBackupService:
             existing = await db.backup_history.find_one({
                 "trigger": "SCHEDULED",
                 "status": "SUCCESS",
-                "created_at": {"$gte": today_start}
+                "$or": [
+                    {"created_at": {"$gte": today_start}},
+                    {"created_at": {"$gte": today_start.replace(tzinfo=None)}},
+                ]
             })
             if existing:
                 return

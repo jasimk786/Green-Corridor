@@ -868,7 +868,7 @@ export const backupApi = {
     return Array.isArray(response.data) ? response.data : [];
   },
   createBackup: async (payload: { note?: string; encrypt?: boolean } = {}): Promise<any> => {
-    const response = await api.post('/admin/backup/create', payload);
+    const response = await api.post('/admin/backup/create', payload, { timeout: 180000 });
     return response.data;
   },
   verifyBackup: async (backupId: string): Promise<any> => {
@@ -881,7 +881,7 @@ export const backupApi = {
     confirm: boolean;
     confirmation_text: string;
   }): Promise<any> => {
-    const response = await api.post('/admin/backup/restore', payload);
+    const response = await api.post('/admin/backup/restore', payload, { timeout: 300000 });
     return response.data;
   },
   downloadBackupBlob: async (backupId: string, filename: string): Promise<void> => {
