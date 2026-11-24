@@ -54,6 +54,13 @@ async def lifespan(app: FastAPI):
         await db.trip_locations.create_index([("tripId", 1), ("timestamp", -1)])
         await db.users.create_index("username", unique=True, sparse=True)
         await db.users.create_index("driverId", unique=True, sparse=True)
+        # Tablet hardware and device pairing indexes
+        await db.tablets.create_index("deviceId", unique=True)
+        await db.device_pairings.create_index([("pairingCode", 1), ("status", 1)])
+        await db.device_pairings.create_index("expiresAt", expireAfterSeconds=0)
+        # Driver password reset indexes
+        await db.password_resets.create_index("token", unique=True, sparse=True)
+        await db.password_resets.create_index("expiresAt", expireAfterSeconds=0)
         try:
             await db.hospitals.create_index("registrationNumber", unique=True, sparse=True)
         except Exception:

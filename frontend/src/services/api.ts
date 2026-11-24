@@ -142,6 +142,18 @@ export const authApi = {
     return response.data;
   },
 
+  enrollAmbulanceDevice: async (data?: { deviceId?: string; deviceName?: string }): Promise<{
+    success: boolean;
+    deviceId: string;
+    status: string;
+    isPaired: boolean;
+    ambulanceId?: string;
+    vehicleNumber?: string;
+  }> => {
+    const response = await api.post('/auth/ambulance/enroll-device', data || {});
+    return response.data;
+  },
+
   generateAmbulancePairingCode: async (params?: { ambulanceId?: string; vehicleNumber?: string }): Promise<{
     success: boolean;
     pairingCode: string;
@@ -149,6 +161,7 @@ export const authApi = {
     vehicleNumber: string;
     hospitalName?: string;
     expiresAt: string;
+    validitySec?: number;
   }> => {
     const response = await api.post('/auth/ambulance/generate-pairing-code', params || {});
     return response.data;
@@ -209,6 +222,54 @@ export const authApi = {
     ambulanceId?: string;
   }): Promise<AuthResponse & { hasPin: boolean; ambulanceId: string; vehicleNumber: string }> => {
     const response = await api.post('/auth/ambulance/driver-login', data);
+    return response.data;
+  },
+
+  driverForgotPassword: async (identifier: string): Promise<{
+    success: boolean;
+    message: string;
+    resetToken?: string;
+    devOtp?: string;
+    expiresAt: string;
+    validityMinutes: number;
+  }> => {
+    const response = await api.post('/auth/driver/forgot-password', { identifier });
+    return response.data;
+  },
+
+  driverVerifyResetToken: async (token: string): Promise<{
+    valid: boolean;
+    driverId?: string;
+    maskedEmail?: string;
+    token?: string;
+  }> => {
+    const response = await api.post('/auth/driver/verify-reset-token', { token });
+    return response.data;
+  },
+
+  driverResetPassword: async (data: {
+    token: string;
+    newPassword: string;
+    confirmPassword: string;
+  }): Promise<{ success: boolean; message: string }> => {
+    const response = await api.post('/auth/driver/reset-password', data);
+    return response.data;
+  },
+
+  driverChangePassword: async (data: {
+    currentPassword: string;
+    newPassword: string;
+    confirmPassword: string;
+  }): Promise<{ success: boolean; message: string }> => {
+    const response = await api.post('/auth/driver/change-password', data);
+    return response.data;
+  },
+
+  driverChangePin: async (data: {
+    password: string;
+    newPin: string;
+  }): Promise<{ success: boolean; message: string }> => {
+    const response = await api.post('/auth/driver/change-pin', data);
     return response.data;
   },
 

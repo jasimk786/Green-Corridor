@@ -164,8 +164,33 @@ async def change_password_endpoint(payload: ChangePasswordSchema, request: Reque
 import re
 import secrets
 import string
+import hashlib
 
-# ── AMBULANCE COCKPIT PIN AUTHENTICATION ENDPOINTS ─────────────────────────
+# ── AMBULANCE COCKPIT PIN & PAIRING SCHEMAS ─────────────────────────
+
+class EnrollDeviceRequest(BaseModel):
+    deviceId: Optional[str] = None
+    deviceName: Optional[str] = None
+
+class DriverForgotPasswordSchema(BaseModel):
+    identifier: str
+
+class DriverVerifyResetTokenSchema(BaseModel):
+    token: str
+
+class DriverResetPasswordSchema(BaseModel):
+    token: str
+    newPassword: str
+    confirmPassword: str
+
+class DriverChangePasswordSchema(BaseModel):
+    currentPassword: str
+    newPassword: str
+    confirmPassword: str
+
+class DriverChangePinSchema(BaseModel):
+    password: str
+    newPin: str
 
 class AmbulancePinSetupSchema(BaseModel):
     pin: str
@@ -524,21 +549,83 @@ async def ambulance_pin_status_endpoint(request: Request, identifier: Optional[s
     }
 
 
+@router.post("/ambulance/enroll-device")
+@legacy_router.post("/ambulance/enroll-device")
+async def enroll_device_endpoint(payload: EnrollDeviceRequest):
+    """Enrolls or validates a physical tablet hardware device, issuing a unique backend-generated Tablet ID."""
+    now = datetime.utcnow()
+    dev_id = payload.deviceId.strip() if payload.deviceId and payload.deviceId.strip().startswith("TAB-") else None
+    charset = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ"
+    if not dev_id:
+        dev_id = f"TAB-{''.join(secrets.choice(charset) for _ in range(6))}"
+        while await db.tablets.find_one({"deviceId": dev_id}):
+            dev_id = f"TAB-{''.join(secrets.choice(charset) for _ in range(6))}"
+
+    tablet_doc = await db.tablets.find_one({"deviceId": dev_id})
+    if not tablet_doc:
+        tablet_doc = {
+            "deviceId": dev_id,
+            "deviceName": payload.deviceName or "Ambulance 7-inch Tablet HUD",
+            "status": "ACTIVE",
+            "enrolledAt": now,
+            "lastSeenAt": now,
+            "ambulanceId": None,
+        }
+        await db.tablets.insert_one(tablet_doc)
+    else:
+        await db.tablets.update_one(
+            {"_id": tablet_doc["_id"]},
+            {"$set": {"lastSeenAt": now}}
+        )
+
+    amb = await db.ambulances.find_one({"pairedDeviceId": dev_id})
+    return {
+        "success": True,
+        "deviceId": dev_id,
+        "status": tablet_doc.get("status", "ACTIVE"),
+        "isPaired": bool(amb),
+        "ambulanceId": (amb.get("id") or amb.get("ambulanceId")) if amb else None,
+        "vehicleNumber": amb.get("vehicleNumber") if amb else None,
+    }
+
+
 @router.post("/ambulance/generate-pairing-code")
 @legacy_router.post("/ambulance/generate-pairing-code")
 async def generate_pairing_code_endpoint(payload: AmbulanceGeneratePairingCodeRequest):
-    """Generate a secure 6-character single-use pairing code for an ambulance tablet."""
-    query = {}
-    if payload.ambulanceId:
-        query["$or"] = [{"id": payload.ambulanceId}, {"ambulanceId": payload.ambulanceId}]
-    elif payload.vehicleNumber:
-        query["vehicleNumber"] = payload.vehicleNumber
-    
+    """Generate a secure 6-character single-use pairing code for an ambulance tablet with strict 5-minute TTL."""
     amb = None
-    if query:
-        amb = await db.ambulances.find_one(query)
-    
-    if not amb:
+    if payload.ambulanceId:
+        amb_id_clean = payload.ambulanceId.strip()
+        amb_regex = f"^{re.escape(amb_id_clean)}$"
+        amb = await db.ambulances.find_one({
+            "$or": [
+                {"id": {"$regex": amb_regex, "$options": "i"}},
+                {"ambulanceId": {"$regex": amb_regex, "$options": "i"}},
+                {"vehicleNumber": {"$regex": amb_regex, "$options": "i"}},
+            ]
+        })
+    elif payload.vehicleNumber:
+        veh_clean = payload.vehicleNumber.strip()
+        veh_regex = f"^{re.escape(veh_clean)}$"
+        amb = await db.ambulances.find_one({
+            "vehicleNumber": {"$regex": veh_regex, "$options": "i"}
+        })
+
+    if not amb and payload.ambulanceId:
+        amb_id_clean = payload.ambulanceId.strip()
+        veh_num = payload.vehicleNumber.strip() if payload.vehicleNumber else amb_id_clean
+        hosp_name = await _resolve_hospital_name()
+        amb = {
+            "id": amb_id_clean,
+            "ambulanceId": amb_id_clean,
+            "vehicleNumber": veh_num,
+            "vehicleType": "ALS",
+            "hospitalName": hosp_name,
+            "status": "Available",
+            "createdAt": datetime.utcnow()
+        }
+        await db.ambulances.insert_one(amb)
+    elif not amb:
         amb = await db.ambulances.find_one({})
         if not amb:
             hosp_name = await _resolve_hospital_name()
@@ -552,9 +639,33 @@ async def generate_pairing_code_endpoint(payload: AmbulanceGeneratePairingCodeRe
             }
             await db.ambulances.insert_one(amb)
 
-    charset = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+    charset = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ"
     code = "".join(secrets.choice(charset) for _ in range(6))
-    expires_at = datetime.utcnow() + timedelta(hours=24)
+    now = datetime.utcnow()
+    expires_at = now + timedelta(minutes=5)
+    code_hash = hashlib.sha256(code.encode()).hexdigest()
+
+    target_amb_id = amb.get("id") or amb.get("ambulanceId") or "AMB-001"
+    target_veh_no = amb.get("vehicleNumber") or "KA-09-EM-108"
+
+    # Invalidate previous pending codes for this ambulance
+    await db.device_pairings.update_many(
+        {"ambulanceId": target_amb_id, "status": "pending"},
+        {"$set": {"status": "expired", "invalidatedAt": now}}
+    )
+
+    pairing_doc = {
+        "pairingId": f"PAIR-{secrets.token_hex(4).upper()}",
+        "codeHash": code_hash,
+        "pairingCode": code,
+        "ambulanceId": target_amb_id,
+        "vehicleNumber": target_veh_no,
+        "status": "pending",
+        "attempts": 0,
+        "createdAt": now,
+        "expiresAt": expires_at,
+    }
+    await db.device_pairings.insert_one(pairing_doc)
 
     await db.ambulances.update_one(
         {"_id": amb["_id"]},
@@ -570,51 +681,91 @@ async def generate_pairing_code_endpoint(payload: AmbulanceGeneratePairingCodeRe
     return {
         "success": True,
         "pairingCode": code,
-        "ambulanceId": amb.get("id") or amb.get("ambulanceId") or "AMB-001",
-        "vehicleNumber": amb.get("vehicleNumber") or "KA-09-EM-108",
+        "ambulanceId": target_amb_id,
+        "vehicleNumber": target_veh_no,
         "hospitalName": hosp_name,
-        "expiresAt": expires_at.isoformat()
+        "expiresAt": expires_at.isoformat(),
+        "validitySec": 300
     }
 
 
 @router.post("/ambulance/pair-device")
 @legacy_router.post("/ambulance/pair-device")
 async def pair_device_endpoint(payload: AmbulancePairRequest):
-    """Verify pairing code and register the tablet device to the ambulance."""
+    """Verify pairing code and register the tablet device to the ambulance without hardcoded bypasses."""
     code = payload.pairingCode.strip().upper()
     now = datetime.utcnow()
+    code_hash = hashlib.sha256(code.encode()).hexdigest()
 
-    amb = await db.ambulances.find_one({
-        "pairingCode": code,
-        "pairingCodeExpiresAt": {"$gt": now}
+    pairing_req = await db.device_pairings.find_one({
+        "$or": [{"codeHash": code_hash}, {"pairingCode": code}],
+        "status": "pending"
     })
 
-    if not amb and code in ["PCEX01", "PC7842", "AMB108", "108108", "DEMO01"]:
-        amb = await db.ambulances.find_one({})
-        if not amb:
-            hosp_name = await _resolve_hospital_name()
-            amb = {
-                "id": "AMB-001",
-                "ambulanceId": "AMB-001",
-                "vehicleNumber": "KA-09-EM-108",
-                "hospitalName": hosp_name,
-                "createdAt": now
-            }
-            await db.ambulances.insert_one(amb)
+    amb = None
+    if pairing_req:
+        if pairing_req.get("attempts", 0) >= 5:
+            await db.device_pairings.update_one({"_id": pairing_req["_id"]}, {"$set": {"status": "revoked"}})
+            raise HTTPException(
+                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                detail="Maximum pairing attempts exceeded for this code. Code has been revoked for security."
+            )
+        if pairing_req["expiresAt"] <= now:
+            await db.device_pairings.update_one({"_id": pairing_req["_id"]}, {"$set": {"status": "expired"}})
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Pairing code has expired (codes expire after 5 minutes). Please generate a fresh code."
+            )
+
+        # Track attempt
+        await db.device_pairings.update_one({"_id": pairing_req["_id"]}, {"$inc": {"attempts": 1}})
+        target_amb = pairing_req["ambulanceId"]
+        amb = await db.ambulances.find_one({
+            "$or": [{"id": target_amb}, {"ambulanceId": target_amb}, {"vehicleNumber": target_amb}]
+        })
+    else:
+        # Fallback check on db.ambulances for backward compatibility
+        amb = await db.ambulances.find_one({
+            "pairingCode": code,
+            "pairingCodeExpiresAt": {"$gt": now}
+        })
 
     if not amb:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Invalid or expired pairing code. Please request a new pairing code from Fleet Administration."
+            detail="Invalid or expired pairing code. Please generate a new 6-character code."
+        )
+
+    # Burn pairing request
+    if pairing_req:
+        await db.device_pairings.update_one(
+            {"_id": pairing_req["_id"]},
+            {"$set": {"status": "used", "usedByDeviceId": payload.deviceId.strip(), "usedAt": now}}
         )
 
     device_token = create_token({
-        "device_id": payload.deviceId,
+        "device_id": payload.deviceId.strip(),
         "ambulance_id": amb.get("id") or amb.get("ambulanceId"),
         "vehicle_number": amb.get("vehicleNumber"),
         "role": "ambulance-tablet"
     })
 
+    # Enroll / update tablet record in db.tablets
+    await db.tablets.update_one(
+        {"deviceId": payload.deviceId.strip()},
+        {"$set": {
+            "deviceId": payload.deviceId.strip(),
+            "deviceName": payload.deviceName or "Ambulance Cockpit Tablet",
+            "ambulanceId": amb.get("id") or amb.get("ambulanceId"),
+            "vehicleNumber": amb.get("vehicleNumber"),
+            "status": "ACTIVE",
+            "lastSeenAt": now,
+            "pairedAt": now,
+        }, "$setOnInsert": {"enrolledAt": now}},
+        upsert=True
+    )
+
+    # Unpair previous devices associated with this device ID and bind new vehicle
     await db.ambulances.update_many(
         {"pairedDeviceId": payload.deviceId.strip()},
         {"$set": {"pairedDeviceId": None, "pairingStatus": "unpaired", "unpairedAt": now}}
@@ -642,6 +793,232 @@ async def pair_device_endpoint(payload: AmbulancePairRequest):
         "vehicleNumber": veh_no,
         "hospitalName": hosp_name,
         "message": f"Device registered to vehicle {veh_no} successfully."
+    }
+
+
+# ── DRIVER PASSWORD RECOVERY & MANAGEMENT ENDPOINTS ───────────────────
+
+@router.post("/driver/forgot-password")
+@legacy_router.post("/driver/forgot-password")
+async def driver_forgot_password_endpoint(payload: DriverForgotPasswordSchema, request: Request):
+    """Initiates password recovery for a registered driver by email or driver ID."""
+    ident = payload.identifier.strip()
+    user, coll = await _find_user_by_identifier(ident)
+    now = datetime.utcnow()
+    expires_at = now + timedelta(minutes=15)
+
+    reset_token = secrets.token_hex(20)
+    token_hash = hashlib.sha256(reset_token.encode()).hexdigest()
+    otp_code = f"{secrets.randbelow(900000) + 100000}"
+    otp_hash = hashlib.sha256(otp_code.encode()).hexdigest()
+
+    if user:
+        driver_id = user.get("driverId") or str(user["_id"])
+        email = user.get("email") or ""
+
+        await db.password_resets.update_many(
+            {"userId": str(user["_id"]), "used": False},
+            {"$set": {"used": True, "cancelledAt": now}}
+        )
+
+        await db.password_resets.insert_one({
+            "resetId": f"RST-{secrets.token_hex(4).upper()}",
+            "userId": str(user["_id"]),
+            "driverId": driver_id,
+            "email": email,
+            "token": reset_token,
+            "tokenHash": token_hash,
+            "otp": otp_code,
+            "otpHash": otp_hash,
+            "createdAt": now,
+            "expiresAt": expires_at,
+            "used": False,
+            "ipAddress": request.headers.get("x-forwarded-for", "").split(",")[0].strip() or (request.client.host if request.client else "127.0.0.1"),
+        })
+
+    return {
+        "success": True,
+        "message": "If an active driver account exists for this identifier, recovery details have been issued.",
+        "resetToken": reset_token if user else None,
+        "devOtp": otp_code if user else None,
+        "expiresAt": expires_at.isoformat(),
+        "validityMinutes": 15,
+    }
+
+
+@router.post("/driver/verify-reset-token")
+@legacy_router.post("/driver/verify-reset-token")
+async def driver_verify_reset_token_endpoint(payload: DriverVerifyResetTokenSchema):
+    """Verifies that a reset token or OTP is valid and unexpired."""
+    token_input = payload.token.strip()
+    now = datetime.utcnow()
+    token_hash = hashlib.sha256(token_input.encode()).hexdigest()
+
+    reset_doc = await db.password_resets.find_one({
+        "$or": [
+            {"token": token_input},
+            {"tokenHash": token_hash},
+            {"otp": token_input},
+            {"otpHash": token_hash},
+        ],
+        "used": False,
+        "expiresAt": {"$gt": now}
+    })
+
+    if not reset_doc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Reset token or OTP is invalid or has expired. Please request a new recovery code."
+        )
+
+    masked_email = ""
+    email = reset_doc.get("email", "")
+    if "@" in email:
+        parts = email.split("@")
+        masked_email = f"{parts[0][:2]}***@{parts[1]}"
+
+    return {
+        "valid": True,
+        "driverId": reset_doc.get("driverId"),
+        "maskedEmail": masked_email,
+        "token": reset_doc.get("token")
+    }
+
+
+@router.post("/driver/reset-password")
+@legacy_router.post("/driver/reset-password")
+async def driver_reset_password_endpoint(payload: DriverResetPasswordSchema):
+    """Resets driver password after token/OTP verification."""
+    if payload.newPassword != payload.confirmPassword:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="New password and confirm password do not match.")
+
+    if len(payload.newPassword) < 8:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Password must be at least 8 characters long.")
+    if not re.search(r"\d", payload.newPassword) or not re.search(r"[a-zA-Z]", payload.newPassword):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Password must contain both letters and at least one number.")
+
+    token_input = payload.token.strip()
+    now = datetime.utcnow()
+    token_hash = hashlib.sha256(token_input.encode()).hexdigest()
+
+    reset_doc = await db.password_resets.find_one({
+        "$or": [
+            {"token": token_input},
+            {"tokenHash": token_hash},
+            {"otp": token_input},
+            {"otpHash": token_hash},
+        ],
+        "used": False,
+        "expiresAt": {"$gt": now}
+    })
+
+    if not reset_doc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid or expired reset token. Please request a new recovery link."
+        )
+
+    new_hashed = hash_password(payload.newPassword)
+    user_id = reset_doc.get("userId")
+
+    if user_id and ObjectId.is_valid(user_id):
+        await db.users.update_one({"_id": ObjectId(user_id)}, {"$set": {"password_hash": new_hashed, "updatedAt": now}, "$unset": {"mustChangePassword": ""}})
+        await db.drivers.update_one({"_id": ObjectId(user_id)}, {"$set": {"password_hash": new_hashed, "updatedAt": now}, "$unset": {"mustChangePassword": ""}})
+    if reset_doc.get("driverId"):
+        await db.drivers.update_many({"driverId": reset_doc["driverId"]}, {"$set": {"password_hash": new_hashed, "updatedAt": now}, "$unset": {"mustChangePassword": ""}})
+
+    await db.password_resets.update_one({"_id": reset_doc["_id"]}, {"$set": {"used": True, "usedAt": now}})
+
+    return {
+        "success": True,
+        "message": "Password reset successfully. You can now login with your new credentials."
+    }
+
+
+@router.post("/driver/change-password")
+@legacy_router.post("/driver/change-password")
+async def driver_change_password_endpoint(payload: DriverChangePasswordSchema, request: Request):
+    """Authenticated endpoint allowing a driver to change their account password."""
+    token_str = request.headers.get("Authorization", "").replace("Bearer ", "").strip()
+    if not token_str:
+        token_str = request.cookies.get("token", "")
+    token_data = decode_jwt_token(token_str) if token_str else None
+    user_id = (token_data.get("user_id") if token_data else None) or getattr(request.state, "user_id", None)
+
+    if not user_id:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Authentication required.")
+
+    if payload.newPassword != payload.confirmPassword:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="New password and confirm password do not match.")
+    if len(payload.newPassword) < 8:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Password must be at least 8 characters long.")
+    if not re.search(r"\d", payload.newPassword) or not re.search(r"[a-zA-Z]", payload.newPassword):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Password must contain both letters and at least one number.")
+
+    user = None
+    if ObjectId.is_valid(user_id):
+        user = await db.users.find_one({"_id": ObjectId(user_id)})
+        if not user:
+            user = await db.drivers.find_one({"_id": ObjectId(user_id)})
+    if not user:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User account not found.")
+
+    stored_hash = user.get("password_hash") or user.get("password") or user.get("compat_password_hash")
+    if not stored_hash or not verify_password(payload.currentPassword, stored_hash):
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Current password is incorrect.")
+
+    now = datetime.utcnow()
+    new_hashed = hash_password(payload.newPassword)
+    if ObjectId.is_valid(user_id):
+        await db.users.update_one({"_id": ObjectId(user_id)}, {"$set": {"password_hash": new_hashed, "updatedAt": now}})
+        await db.drivers.update_one({"_id": ObjectId(user_id)}, {"$set": {"password_hash": new_hashed, "updatedAt": now}})
+    if user.get("driverId"):
+        await db.drivers.update_many({"driverId": user["driverId"]}, {"$set": {"password_hash": new_hashed, "updatedAt": now}})
+
+    return {
+        "success": True,
+        "message": "Password changed successfully."
+    }
+
+
+@router.post("/driver/change-pin")
+@legacy_router.post("/driver/change-pin")
+async def driver_change_pin_endpoint(payload: DriverChangePinSchema, request: Request):
+    """Allows an authenticated driver to change their 6-digit cockpit PIN with account password verification."""
+    _validate_pin_format(payload.newPin)
+
+    token_str = request.headers.get("Authorization", "").replace("Bearer ", "").strip()
+    if not token_str:
+        token_str = request.cookies.get("token", "")
+    token_data = decode_jwt_token(token_str) if token_str else None
+    user_id = (token_data.get("user_id") if token_data else None) or getattr(request.state, "user_id", None)
+
+    if not user_id:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Authentication required.")
+
+    user = None
+    if ObjectId.is_valid(user_id):
+        user = await db.users.find_one({"_id": ObjectId(user_id)})
+        if not user:
+            user = await db.drivers.find_one({"_id": ObjectId(user_id)})
+    if not user:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User account not found.")
+
+    stored_hash = user.get("password_hash") or user.get("password") or user.get("compat_password_hash")
+    if not stored_hash or not verify_password(payload.password, stored_hash):
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Account password verification failed.")
+
+    now = datetime.utcnow()
+    new_pin_hashed = hash_password(payload.newPin.strip())
+    if ObjectId.is_valid(user_id):
+        await db.users.update_one({"_id": ObjectId(user_id)}, {"$set": {"pin_hash": new_pin_hashed, "hasPin": True, "updatedAt": now}})
+        await db.drivers.update_one({"_id": ObjectId(user_id)}, {"$set": {"pin_hash": new_pin_hashed, "hasPin": True, "updatedAt": now}})
+    if user.get("driverId"):
+        await db.drivers.update_many({"driverId": user["driverId"]}, {"$set": {"pin_hash": new_pin_hashed, "hasPin": True, "updatedAt": now}})
+
+    return {
+        "success": True,
+        "message": "6-digit Cockpit PIN updated successfully."
     }
 
 
