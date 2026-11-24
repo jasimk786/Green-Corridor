@@ -286,7 +286,7 @@ export const TmcAmbulances: React.FC = () => {
                 </div>
               )}
               <p className="text-[11px] text-muted-foreground">
-                Valid 24 hours. The field driver/technician enters this on <strong>/ambulance</strong>.
+                Code is valid for 5 minutes. Single-use only. The field driver/technician enters this on <strong>/ambulance</strong>.
               </p>
             </div>
 

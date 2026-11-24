@@ -42,6 +42,7 @@ PUBLIC_ROUTES = [
     "/api/ai/status",
     "/api/junctions/coordination/active-conflicts",
     "/api/auth/ambulance/device-status",
+    "/api/auth/ambulance/enroll-device",
     "/api/auth/ambulance/pair-device",
     "/api/auth/ambulance/generate-pairing-code",
     "/api/auth/ambulance/driver-login",
@@ -50,7 +51,11 @@ PUBLIC_ROUTES = [
     "/api/auth/ambulance/reset-pin",
     "/api/auth/ambulance/pin-status",
     "/api/auth/ambulance/unpair-device",
+    "/api/auth/driver/forgot-password",
+    "/api/auth/driver/verify-reset-token",
+    "/api/auth/driver/reset-password",
     "/auth/ambulance/device-status",
+    "/auth/ambulance/enroll-device",
     "/auth/ambulance/pair-device",
     "/auth/ambulance/generate-pairing-code",
     "/auth/ambulance/driver-login",
@@ -59,6 +64,9 @@ PUBLIC_ROUTES = [
     "/auth/ambulance/reset-pin",
     "/auth/ambulance/pin-status",
     "/auth/ambulance/unpair-device",
+    "/auth/driver/forgot-password",
+    "/auth/driver/verify-reset-token",
+    "/auth/driver/reset-password",
 ]
 
 

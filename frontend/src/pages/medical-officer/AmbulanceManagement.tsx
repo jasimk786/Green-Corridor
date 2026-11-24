@@ -392,7 +392,7 @@ export const AmbulanceManagement = () => {
                 </div>
               )}
               <p className="text-[11px] text-muted-foreground">
-                Code is valid for 24 hours. Single-use only.
+                Code is valid for 5 minutes. Single-use only.
               </p>
             </div>
 

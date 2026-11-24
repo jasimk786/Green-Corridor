@@ -52,9 +52,16 @@ export const DriverProfilePage: React.FC = () => {
   const [avatarUrl, setAvatarUrl] = useState('');
 
   // Password fields
+  const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [isChangingPassword, setIsChangingPassword] = useState(false);
+
+  // Cockpit PIN fields
+  const [pinAccountPassword, setPinAccountPassword] = useState('');
+  const [newCockpitPin, setNewCockpitPin] = useState('');
+  const [confirmCockpitPin, setConfirmCockpitPin] = useState('');
+  const [isChangingPin, setIsChangingPin] = useState(false);
 
   // Fetch full driver profile from backend
   const fetchProfile = async () => {
@@ -140,8 +147,16 @@ export const DriverProfilePage: React.FC = () => {
 
   const handleChangePassword = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (newPassword.length < 6) {
-      toast({ title: 'Password Too Short', description: 'New password must be at least 6 characters long', variant: 'destructive' });
+    if (!currentPassword) {
+      toast({ title: 'Validation Error', description: 'Please enter your current account password', variant: 'destructive' });
+      return;
+    }
+    if (newPassword.length < 8) {
+      toast({ title: 'Password Too Short', description: 'New password must be at least 8 characters long', variant: 'destructive' });
+      return;
+    }
+    if (!/\d/.test(newPassword) || !/[a-zA-Z]/.test(newPassword)) {
+      toast({ title: 'Weak Password', description: 'New password must contain both letters and numbers', variant: 'destructive' });
       return;
     }
     if (newPassword !== confirmPassword) {
@@ -151,21 +166,65 @@ export const DriverProfilePage: React.FC = () => {
 
     try {
       setIsChangingPassword(true);
-      await authApi.changePassword(newPassword);
+      await authApi.driverChangePassword({
+        currentPassword,
+        newPassword,
+        confirmPassword,
+      });
       toast({
         title: 'Password Changed',
-        description: 'Your security password has been updated successfully.',
+        description: 'Your account password has been updated securely.',
       });
+      setCurrentPassword('');
       setNewPassword('');
       setConfirmPassword('');
     } catch (err: any) {
       toast({
         title: 'Change Password Failed',
-        description: err?.response?.data?.detail || err?.message || 'Could not update password',
+        description: err?.response?.data?.detail || err?.message || 'Failed to change password',
         variant: 'destructive',
       });
     } finally {
       setIsChangingPassword(false);
+    }
+  };
+
+  const handleChangeCockpitPin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!pinAccountPassword) {
+      toast({ title: 'Validation Error', description: 'Please enter your account password to authorize PIN update', variant: 'destructive' });
+      return;
+    }
+    if (!/^\d{6}$/.test(newCockpitPin.trim())) {
+      toast({ title: 'Invalid PIN', description: 'Cockpit PIN must be exactly 6 numeric digits', variant: 'destructive' });
+      return;
+    }
+    if (newCockpitPin !== confirmCockpitPin) {
+      toast({ title: 'PIN Mismatch', description: 'New PIN and confirmation PIN do not match', variant: 'destructive' });
+      return;
+    }
+
+    try {
+      setIsChangingPin(true);
+      await authApi.driverChangePin({
+        password: pinAccountPassword,
+        newPin: newCockpitPin.trim(),
+      });
+      toast({
+        title: 'Cockpit PIN Updated',
+        description: 'Your 6-digit in-vehicle unlock PIN has been saved successfully.',
+      });
+      setPinAccountPassword('');
+      setNewCockpitPin('');
+      setConfirmCockpitPin('');
+    } catch (err: any) {
+      toast({
+        title: 'PIN Update Failed',
+        description: err?.response?.data?.detail || err?.message || 'Failed to update cockpit PIN',
+        variant: 'destructive',
+      });
+    } finally {
+      setIsChangingPin(false);
     }
   };
 
@@ -621,11 +680,25 @@ export const DriverProfilePage: React.FC = () => {
               <form onSubmit={handleChangePassword} className="space-y-3.5">
                 <div className="space-y-1.5">
                   <Label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                    Current Password
+                  </Label>
+                  <Input
+                    type="password"
+                    placeholder="Enter current password"
+                    value={currentPassword}
+                    onChange={(e) => setCurrentPassword(e.target.value)}
+                    className="h-9 text-xs"
+                    required
+                  />
+                </div>
+
+                <div className="space-y-1.5">
+                  <Label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
                     New Password
                   </Label>
                   <Input
                     type="password"
-                    placeholder="Min 6 characters"
+                    placeholder="Min 8 characters (letters & numbers)"
                     value={newPassword}
                     onChange={(e) => setNewPassword(e.target.value)}
                     className="h-9 text-xs"
@@ -649,11 +722,80 @@ export const DriverProfilePage: React.FC = () => {
 
                 <Button
                   type="submit"
-                  disabled={isChangingPassword || !newPassword}
+                  disabled={isChangingPassword || !newPassword || !currentPassword}
                   className="w-full bg-slate-900 hover:bg-black text-white font-semibold text-xs h-9 shadow-xs transition-colors"
                 >
                   {isChangingPassword ? <Loader2 className="h-4 w-4 mr-1.5 animate-spin" /> : <Lock className="h-3.5 w-3.5 mr-1.5" />}
                   Update Password
+                </Button>
+              </form>
+            </CardContent>
+          </Card>
+
+          {/* Section E: Reset 6-Digit Cockpit PIN */}
+          <Card className="border-slate-200 dark:border-slate-800 shadow-xs bg-white dark:bg-slate-900">
+            <CardHeader className="pb-3 border-b border-slate-100 dark:border-slate-800">
+              <CardTitle className="text-base font-bold text-slate-900 dark:text-slate-100 flex items-center gap-2">
+                <Shield className="h-4 w-4 text-blue-600" /> Reset Cockpit PIN
+              </CardTitle>
+              <CardDescription className="text-xs">
+                Configure your 6-digit in-vehicle quick unlock PIN
+              </CardDescription>
+            </CardHeader>
+
+            <CardContent className="pt-4">
+              <form onSubmit={handleChangeCockpitPin} className="space-y-3.5">
+                <div className="space-y-1.5">
+                  <Label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                    Account Password (Verification)
+                  </Label>
+                  <Input
+                    type="password"
+                    placeholder="Enter account password"
+                    value={pinAccountPassword}
+                    onChange={(e) => setPinAccountPassword(e.target.value)}
+                    className="h-9 text-xs"
+                    required
+                  />
+                </div>
+
+                <div className="space-y-1.5">
+                  <Label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                    New 6-Digit PIN
+                  </Label>
+                  <Input
+                    type="password"
+                    maxLength={6}
+                    placeholder="6 numerical digits"
+                    value={newCockpitPin}
+                    onChange={(e) => setNewCockpitPin(e.target.value)}
+                    className="h-9 text-xs font-mono tracking-widest text-center"
+                    required
+                  />
+                </div>
+
+                <div className="space-y-1.5">
+                  <Label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                    Confirm 6-Digit PIN
+                  </Label>
+                  <Input
+                    type="password"
+                    maxLength={6}
+                    placeholder="Confirm 6 digits"
+                    value={confirmCockpitPin}
+                    onChange={(e) => setConfirmCockpitPin(e.target.value)}
+                    className="h-9 text-xs font-mono tracking-widest text-center"
+                    required
+                  />
+                </div>
+
+                <Button
+                  type="submit"
+                  disabled={isChangingPin || newCockpitPin.length !== 6 || !pinAccountPassword}
+                  className="w-full bg-blue-600 hover:bg-blue-500 text-white font-semibold text-xs h-9 shadow-xs transition-colors"
+                >
+                  {isChangingPin ? <Loader2 className="h-4 w-4 mr-1.5 animate-spin" /> : <Shield className="h-3.5 w-3.5 mr-1.5" />}
+                  Save Cockpit PIN
                 </Button>
               </form>
             </CardContent>

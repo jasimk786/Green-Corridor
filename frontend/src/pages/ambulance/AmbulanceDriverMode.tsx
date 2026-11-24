@@ -67,6 +67,7 @@ export const AmbulanceDriverMode: React.FC = () => {
   const [isPairingLoading, setIsPairingLoading] = useState<boolean>(false);
   const [pairingError, setPairingError] = useState<string>('');
   const [demoPairingCode, setDemoPairingCode] = useState<string | null>(null);
+  const [pairingCountdownSec, setPairingCountdownSec] = useState<number>(0);
 
   // Driver Login State
   const [usernameInput, setUsernameInput] = useState<string>('');
@@ -74,6 +75,17 @@ export const AmbulanceDriverMode: React.FC = () => {
   const [showPassword, setShowPassword] = useState<boolean>(false);
   const [isLoginLoading, setIsLoginLoading] = useState<boolean>(false);
   const [loginError, setLoginError] = useState<string>('');
+
+  // Forgot Password State
+  const [showForgotPasswordModal, setShowForgotPasswordModal] = useState<boolean>(false);
+  const [forgotIdentifier, setForgotIdentifier] = useState<string>('');
+  const [forgotToken, setForgotToken] = useState<string>('');
+  const [forgotNewPassword, setForgotNewPassword] = useState<string>('');
+  const [forgotConfirmPassword, setForgotConfirmPassword] = useState<string>('');
+  const [forgotStep, setForgotStep] = useState<'REQUEST' | 'RESET'>('REQUEST');
+  const [isForgotLoading, setIsForgotLoading] = useState<boolean>(false);
+  const [forgotError, setForgotError] = useState<string>('');
+  const [forgotDevOtp, setForgotDevOtp] = useState<string | null>(null);
 
   // PIN Setup State
   const [newPin, setNewPin] = useState<string>('');
@@ -104,15 +116,28 @@ export const AmbulanceDriverMode: React.FC = () => {
 
   // 1. Initialize Device ID & Check Device Pairing on Mount
   useEffect(() => {
-    let existingDevId = localStorage.getItem('gc_tablet_device_id');
-    if (!existingDevId) {
-      existingDevId = `TAB-${Math.random().toString(36).substring(2, 8).toUpperCase()}`;
-      localStorage.setItem('gc_tablet_device_id', existingDevId);
-    }
-    setDeviceId(existingDevId);
+    let activeDevId = localStorage.getItem('gc_tablet_device_id') || '';
 
     const checkDeviceAndSession = async () => {
       try {
+        // Enroll / validate hardware tablet device ID via backend API
+        try {
+          const enrollRes = await authApi.enrollAmbulanceDevice({
+            deviceId: activeDevId || undefined,
+            deviceName: deviceNameInput || 'Ambulance 7-inch Tablet HUD'
+          });
+          if (enrollRes?.deviceId) {
+            activeDevId = enrollRes.deviceId;
+            localStorage.setItem('gc_tablet_device_id', activeDevId);
+          }
+        } catch {
+          if (!activeDevId) {
+            activeDevId = `TAB-${Math.random().toString(36).substring(2, 8).toUpperCase()}`;
+            localStorage.setItem('gc_tablet_device_id', activeDevId);
+          }
+        }
+        setDeviceId(activeDevId);
+
         const storedToken = localStorage.getItem('token');
         const storedUserJson = localStorage.getItem('user');
         let currentDriver = user;
@@ -341,6 +366,15 @@ export const AmbulanceDriverMode: React.FC = () => {
     }
   };
 
+  // Pairing code 5-minute countdown effect
+  useEffect(() => {
+    if (!pairingCountdownSec || pairingCountdownSec <= 0) return;
+    const interval = setInterval(() => {
+      setPairingCountdownSec((prev) => (prev > 0 ? prev - 1 : 0));
+    }, 1000);
+    return () => clearInterval(interval);
+  }, [pairingCountdownSec]);
+
   // ── HANDLERS ─────────────────────────────────────────────────────────────
 
   // Generate Demo / Live Pairing Code for quick field setup
@@ -351,13 +385,83 @@ export const AmbulanceDriverMode: React.FC = () => {
       if (res.success && res.pairingCode) {
         setDemoPairingCode(res.pairingCode);
         setPairingCodeInput(res.pairingCode);
+        setPairingCountdownSec(res.validitySec || 300);
         toast({
           title: 'Pairing Code Generated',
-          description: `Vehicle: ${res.vehicleNumber} • Code: ${res.pairingCode} (Valid 24h)`,
+          description: `Vehicle: ${res.vehicleNumber} • Code: ${res.pairingCode} (Valid 5 minutes)`,
         });
       }
     } catch (err: any) {
       setPairingError(err?.response?.data?.detail || 'Failed to generate code.');
+    }
+  };
+
+  // Driver Forgot Password Handlers
+  const handleForgotPasswordRequest = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!forgotIdentifier.trim()) {
+      setForgotError('Please enter your Driver ID, username, or registered email.');
+      return;
+    }
+    try {
+      setIsForgotLoading(true);
+      setForgotError('');
+      const res = await authApi.driverForgotPassword(forgotIdentifier.trim());
+      if (res.resetToken || res.devOtp) {
+        setForgotToken(res.resetToken || res.devOtp || '');
+        setForgotDevOtp(res.devOtp || null);
+      }
+      setForgotStep('RESET');
+      toast({
+        title: 'Recovery Code Issued',
+        description: 'Please enter verification details and configure your new password.',
+      });
+    } catch (err: any) {
+      setForgotError(err?.response?.data?.detail || 'Failed to request password reset.');
+    } finally {
+      setIsForgotLoading(false);
+    }
+  };
+
+  const handleForgotPasswordReset = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!forgotToken.trim()) {
+      setForgotError('Please enter the verification token or OTP.');
+      return;
+    }
+    if (forgotNewPassword.length < 8) {
+      setForgotError('New password must be at least 8 characters long.');
+      return;
+    }
+    if (!/\d/.test(forgotNewPassword) || !/[a-zA-Z]/.test(forgotNewPassword)) {
+      setForgotError('New password must contain both letters and at least one number.');
+      return;
+    }
+    if (forgotNewPassword !== forgotConfirmPassword) {
+      setForgotError('New password and confirm password do not match.');
+      return;
+    }
+
+    try {
+      setIsForgotLoading(true);
+      setForgotError('');
+      const res = await authApi.driverResetPassword({
+        token: forgotToken.trim(),
+        newPassword: forgotNewPassword,
+        confirmPassword: forgotConfirmPassword,
+      });
+      toast({
+        title: 'Password Reset Successful',
+        description: res.message || 'You can now login with your new credentials.',
+      });
+      setShowForgotPasswordModal(false);
+      setForgotStep('REQUEST');
+      setPasswordInput('');
+      setUsernameInput(forgotIdentifier.trim());
+    } catch (err: any) {
+      setForgotError(err?.response?.data?.detail || 'Password reset failed. Invalid or expired token.');
+    } finally {
+      setIsForgotLoading(false);
     }
   };
 
@@ -675,24 +779,16 @@ export const AmbulanceDriverMode: React.FC = () => {
   // Driver Logout (Shared Session Termination)
   const handleDriverLogout = () => {
     sessionStorage.removeItem('gc_ambulance_cockpit_unlocked');
+    localStorage.removeItem('gc_ambulance_last_driver');
     logout();
     setUsernameInput('');
     setPasswordInput('');
     setEnteredPin('');
 
-    // If tablet remains registered, show PIN or Login as appropriate
+    // If tablet remains registered, show clean Driver Login without previous driver credentials
     const isPaired = Boolean(pairedDevice || localStorage.getItem('gc_ambulance_paired_device'));
     if (isPaired) {
-      const lastDriver = localStorage.getItem('gc_ambulance_last_driver');
-      if (lastDriver) {
-        authApi.getAmbulancePinStatus(lastDriver).then((status) => {
-          setState(status.hasPin ? 'PIN_UNLOCK' : 'DRIVER_LOGIN');
-        }).catch(() => {
-          setState('DRIVER_LOGIN');
-        });
-      } else {
-        setState('DRIVER_LOGIN');
-      }
+      setState('DRIVER_LOGIN');
     } else {
       setState('DEVICE_PAIRING');
     }
@@ -818,8 +914,22 @@ export const AmbulanceDriverMode: React.FC = () => {
               Request Live Ambulance Pairing Code
             </Button>
             {demoPairingCode && (
-              <div className="p-2 rounded-lg bg-blue-950/40 border border-blue-800/60 text-xs text-blue-300 font-mono">
-                Active Code: <strong className="text-amber-300">{demoPairingCode}</strong> (Auto-filled)
+              <div className="p-3 rounded-xl bg-blue-950/40 border border-blue-800/60 text-xs text-blue-300 font-mono space-y-1">
+                <div className="flex items-center justify-between">
+                  <span>Active Code: <strong className="text-amber-300 text-sm tracking-wider">{demoPairingCode}</strong></span>
+                  <span className={`font-bold font-mono ${pairingCountdownSec < 60 ? 'text-rose-400 animate-pulse' : 'text-blue-300'}`}>
+                    ⏱️ {Math.floor(pairingCountdownSec / 60)}:{String(pairingCountdownSec % 60).padStart(2, '0')}
+                  </span>
+                </div>
+                {pairingCountdownSec === 0 ? (
+                  <p className="text-rose-400 text-[11px] font-semibold">
+                    Code expired (5m TTL). Click above to request a fresh code.
+                  </p>
+                ) : (
+                  <p className="text-slate-400 text-[10px]">
+                    Single-use code valid for 5 minutes.
+                  </p>
+                )}
               </div>
             )}
             <div className="pt-2">
@@ -900,9 +1010,21 @@ export const AmbulanceDriverMode: React.FC = () => {
             </div>
 
             <div className="space-y-1.5">
-              <label className="text-xs font-bold text-slate-300 uppercase tracking-wider block">
-                Password
-              </label>
+              <div className="flex items-center justify-between">
+                <label className="text-xs font-bold text-slate-300 uppercase tracking-wider block">
+                  Password
+                </label>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setForgotIdentifier(usernameInput.trim());
+                    setShowForgotPasswordModal(true);
+                  }}
+                  className="text-xs text-blue-400 hover:text-blue-300 underline font-medium cursor-pointer"
+                >
+                  Forgot Password?
+                </button>
+              </div>
               <div className="relative">
                 <Input
                   type={showPassword ? 'text' : 'password'}
@@ -969,6 +1091,122 @@ export const AmbulanceDriverMode: React.FC = () => {
             </button>
           </div>
         </div>
+
+        {/* Forgot Password Modal */}
+        {showForgotPasswordModal && (
+          <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
+            <div className="w-full max-w-sm bg-[#0F172A] border border-slate-800 rounded-3xl p-6 shadow-2xl space-y-4">
+              <h3 className="text-base font-bold text-white flex items-center gap-2">
+                <KeyRound className="h-4 w-4 text-blue-400" /> Reset Driver Password
+              </h3>
+              <p className="text-xs text-slate-400">
+                {forgotStep === 'REQUEST'
+                  ? 'Enter your Driver ID, username, or registered email to request a secure recovery token.'
+                  : 'Enter the verification token or OTP to configure your new password.'}
+              </p>
+
+              {forgotStep === 'REQUEST' ? (
+                <form onSubmit={handleForgotPasswordRequest} className="space-y-3">
+                  <Input
+                    type="text"
+                    placeholder="Driver ID, Username, or Email"
+                    value={forgotIdentifier}
+                    onChange={(e) => {
+                      setForgotIdentifier(e.target.value);
+                      setForgotError('');
+                    }}
+                    className="h-11 bg-slate-900 border-slate-700 text-sm"
+                    autoFocus
+                  />
+                  {forgotError && (
+                    <div className="p-2 rounded bg-red-950/50 border border-red-800 text-red-300 text-xs">
+                      {forgotError}
+                    </div>
+                  )}
+                  <div className="flex gap-2 pt-2">
+                    <Button
+                      type="button"
+                      variant="outline"
+                      onClick={() => setShowForgotPasswordModal(false)}
+                      className="flex-1 h-10 border-slate-700 bg-slate-900 text-slate-300"
+                    >
+                      Cancel
+                    </Button>
+                    <Button
+                      type="submit"
+                      disabled={isForgotLoading || !forgotIdentifier.trim()}
+                      className="flex-1 h-10 bg-blue-600 hover:bg-blue-500 font-bold"
+                    >
+                      {isForgotLoading ? <Loader2 className="h-4 w-4 animate-spin" /> : 'Next: Verify'}
+                    </Button>
+                  </div>
+                </form>
+              ) : (
+                <form onSubmit={handleForgotPasswordReset} className="space-y-3">
+                  {forgotDevOtp && (
+                    <div className="p-2 rounded-lg bg-blue-950/60 border border-blue-800/60 text-xs text-blue-300 font-mono">
+                      Verification Code: <strong className="text-amber-300">{forgotDevOtp}</strong> (Auto-detected)
+                    </div>
+                  )}
+                  <Input
+                    type="text"
+                    placeholder="Verification Token or OTP"
+                    value={forgotToken}
+                    onChange={(e) => {
+                      setForgotToken(e.target.value);
+                      setForgotError('');
+                    }}
+                    className="h-11 bg-slate-900 border-slate-700 text-sm font-mono"
+                  />
+                  <Input
+                    type="password"
+                    placeholder="New Password (min 8 chars, letters & nums)"
+                    value={forgotNewPassword}
+                    onChange={(e) => {
+                      setForgotNewPassword(e.target.value);
+                      setForgotError('');
+                    }}
+                    className="h-11 bg-slate-900 border-slate-700 text-sm"
+                  />
+                  <Input
+                    type="password"
+                    placeholder="Confirm New Password"
+                    value={forgotConfirmPassword}
+                    onChange={(e) => {
+                      setForgotConfirmPassword(e.target.value);
+                      setForgotError('');
+                    }}
+                    className="h-11 bg-slate-900 border-slate-700 text-sm"
+                  />
+
+                  {forgotError && (
+                    <div className="p-2 rounded bg-red-950/50 border border-red-800 text-red-300 text-xs">
+                      {forgotError}
+                    </div>
+                  )}
+
+                  <div className="flex gap-2 pt-2">
+                    <Button
+                      type="button"
+                      variant="outline"
+                      onClick={() => setForgotStep('REQUEST')}
+                      className="flex-1 h-10 border-slate-700 bg-slate-900 text-slate-300"
+                    >
+                      Back
+                    </Button>
+                    <Button
+                      type="submit"
+                      disabled={isForgotLoading || !forgotToken.trim() || !forgotNewPassword}
+                      className="flex-1 h-10 bg-emerald-600 hover:bg-emerald-500 font-bold"
+                    >
+                      {isForgotLoading ? <Loader2 className="h-4 w-4 animate-spin" /> : 'Set Password'}
+                    </Button>
+                  </div>
+                </form>
+              )}
+            </div>
+          </div>
+        )}
       </div>
     );
   }
