@@ -11,6 +11,7 @@ from typing import Optional, List, Dict, Any
 from datetime import datetime
 from bson import ObjectId
 import re
+import os
 
 from app.database.mongodb import db
 from app.utils.serializers import doc_to_dict
@@ -22,6 +23,18 @@ from app.models.problem_statement import (
 )
 
 router = APIRouter(prefix="/api/problem-statements", tags=["Problem Statements"])
+
+
+def _require_admin_or_dev(request: Request):
+    app_env = os.getenv("APP_ENV", os.getenv("ENVIRONMENT", "development")).lower()
+    if app_env == "production":
+        user_id = getattr(request.state, "user_id", None)
+        role = getattr(request.state, "role", None)
+        if not user_id or role != "admin":
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Admin authorization required to modify seed or reset test data in production",
+            )
 
 
 def _normalize_statement(doc: Dict[str, Any]) -> Dict[str, Any]:
@@ -291,7 +304,8 @@ async def unselect_problem_statement(statement_id: str, payload: TeamUnselectReq
 
 
 @router.post("/{statement_id}/reset", summary="Admin reset all selections for a problem statement")
-async def reset_problem_statement_selections(statement_id: str):
+async def reset_problem_statement_selections(statement_id: str, request: Request):
+    _require_admin_or_dev(request)
     query = {"code": statement_id}
     if ObjectId.is_valid(statement_id):
         query = {"$or": [{"_id": ObjectId(statement_id)}, {"code": statement_id}]}
@@ -319,7 +333,8 @@ async def reset_problem_statement_selections(statement_id: str):
 
 
 @router.post("/seed", summary="Seed realistic problem statements with domains and limits for testing")
-async def seed_problem_statements():
+async def seed_problem_statements(request: Request):
+    _require_admin_or_dev(request)
     demo_statements = [
         {
             "code": "PS-001",

@@ -1,3 +1,6 @@
+# Security audit report
+AUDIT.md
+
 # Python virtual environment
 backend/.venv/
 backend/venv/
@@ -5,6 +8,15 @@ backend/venv/
 *.pyc
 *.pyo
 .pytest_cache/
+
+# Database backups
+backend/backups/
+backups/
+backend/data_backup_pre_cleanup/
+*.tar.gz
+*.enc
+*.bson
+*.pdf
 
 # Environment files
 backend/.env

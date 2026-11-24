@@ -5,7 +5,16 @@ from typing import Optional, Dict, Any
 import os
 import secrets
 
-SECRET_KEY = os.getenv("SECRET_KEY") or os.getenv("JWT_SECRET") or secrets.token_urlsafe(32)
+APP_ENV = os.getenv("APP_ENV", os.getenv("ENVIRONMENT", "development")).lower()
+_raw_secret = os.getenv("SECRET_KEY") or os.getenv("JWT_SECRET")
+
+if APP_ENV == "production":
+    if not _raw_secret or _raw_secret in ("your-super-secret-key-change-in-production", "secret", "change-me", "default-insecure-key"):
+        raise RuntimeError("FATAL SECURITY MISCONFIGURATION: JWT_SECRET must be explicitly set to a strong secret in production!")
+    SECRET_KEY = _raw_secret
+else:
+    SECRET_KEY = _raw_secret or "dev-secret-key-green-corridor-local"
+
 ALGORITHM = os.getenv("ALGORITHM", "HS256")
 
 pwd_context = CryptContext(schemes=["pbkdf2_sha256"], deprecated="auto")

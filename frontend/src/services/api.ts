@@ -858,4 +858,48 @@ export const reportsApi = {
   },
 };
 
+export const backupApi = {
+  getStatus: async (): Promise<any> => {
+    const response = await api.get('/admin/backup/status');
+    return response.data;
+  },
+  getHistory: async (): Promise<any[]> => {
+    const response = await api.get('/admin/backup/history');
+    return Array.isArray(response.data) ? response.data : [];
+  },
+  createBackup: async (payload: { note?: string; encrypt?: boolean } = {}): Promise<any> => {
+    const response = await api.post('/admin/backup/create', payload);
+    return response.data;
+  },
+  verifyBackup: async (backupId: string): Promise<any> => {
+    const response = await api.post(`/admin/backup/verify/${backupId}`);
+    return response.data;
+  },
+  restoreBackup: async (payload: {
+    backup_id: string;
+    target_database?: string;
+    confirm: boolean;
+    confirmation_text: string;
+  }): Promise<any> => {
+    const response = await api.post('/admin/backup/restore', payload);
+    return response.data;
+  },
+  downloadBackupBlob: async (backupId: string, filename: string): Promise<void> => {
+    const response = await api.get(`/admin/backup/download/${backupId}`, { responseType: 'blob' });
+    const blob = new Blob([response.data]);
+    const downloadUrl = window.URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = downloadUrl;
+    link.setAttribute('download', filename);
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    window.URL.revokeObjectURL(downloadUrl);
+  },
+  deleteBackup: async (backupId: string): Promise<any> => {
+    const response = await api.delete(`/admin/backup/${backupId}`);
+    return response.data;
+  },
+};
+
 export default api;

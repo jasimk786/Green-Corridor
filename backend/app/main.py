@@ -98,6 +98,24 @@ async def lifespan(app: FastAPI):
 
     watchdog_task = asyncio.create_task(_health_watchdog_loop())
     logger.info("Green Corridor System Health Watchdog started!")
+
+    # Launch Automated Database Backup background scheduler loop (checks every 30 mins)
+    backup_scheduler_task = None
+    async def _backup_scheduler_loop():
+        from app.services.backup_service import DatabaseBackupService
+        await asyncio.sleep(10.0)
+        while True:
+            try:
+                if os.getenv("ENABLE_SCHEDULED_BACKUP", "true").lower() in ("true", "1", "yes"):
+                    await DatabaseBackupService.run_scheduled_backup_job()
+            except asyncio.CancelledError:
+                break
+            except Exception as b_err:
+                logger.error("Automated backup scheduler error: %s", b_err)
+            await asyncio.sleep(1800.0)
+
+    backup_scheduler_task = asyncio.create_task(_backup_scheduler_loop())
+    logger.info("Green Corridor Automated MongoDB Backup Scheduler started!")
     logger.info("Green Corridor Backend started successfully!")
 
     yield
@@ -108,14 +126,25 @@ async def lifespan(app: FastAPI):
             await watchdog_task
         except asyncio.CancelledError:
             pass
+
+    if backup_scheduler_task and not backup_scheduler_task.done():
+        backup_scheduler_task.cancel()
+        try:
+            await backup_scheduler_task
+        except asyncio.CancelledError:
+            pass
     logger.info("Green Corridor Backend shutdown complete.")
+
+APP_ENV = os.getenv("APP_ENV", os.getenv("ENVIRONMENT", "development")).lower()
+IS_PROD = APP_ENV == "production"
 
 app = FastAPI(
     title="Green Corridor Backend",
     description="Smart Traffic Management System for Emergency Vehicles.",
     version="1.0.0",
-    docs_url="/docs",
-    redoc_url="/redoc",
+    docs_url=None if IS_PROD else "/docs",
+    redoc_url=None if IS_PROD else "/redoc",
+    openapi_url=None if IS_PROD else "/openapi.json",
     lifespan=lifespan
 )
 
@@ -186,13 +215,23 @@ app.add_middleware(JWTAuthMiddleware)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=origins,
-    allow_origin_regex=r"https?://([a-zA-Z0-9-]+\.)*(vercel\.app|onrender\.com|ngrok-free\.app|ngrok\.io|localhost)(:\d+)?$",
+    allow_origin_regex=r"^https://green-corridor(-[a-zA-Z0-9]+)?\.vercel\.app$",
     allow_credentials=True,
     allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS", "PATCH"],
     allow_headers=["*"],
     expose_headers=["*"],
     max_age=600,
 )
+
+
+@app.exception_handler(Exception)
+async def global_exception_handler(request: Request, exc: Exception):
+    logger.error("Unhandled server exception at %s %s: %s", request.method, request.url.path, exc, exc_info=True)
+    detail_msg = "An unexpected server error occurred. Please contact system support." if IS_PROD else str(exc)
+    return JSONResponse(
+        status_code=500,
+        content={"detail": detail_msg, "status": "error"}
+    )
 
 
 app.include_router(auth_router)
@@ -216,6 +255,8 @@ from app.health_routes import router as health_router
 app.include_router(health_router)
 from app.routers.ai_router import router as ai_router
 app.include_router(ai_router)
+from app.routers.backup_routes import router as backup_router
+app.include_router(backup_router)
 
 
 # Startup and background tasks now handled via FastAPI lifespan

@@ -44,6 +44,7 @@ import {
   User,
   ChevronDown,
   Siren,
+  Database,
 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import { TmcAiAssistant } from '@/components/ai/TmcAiAssistant';
@@ -106,6 +107,7 @@ const roleNav: Record<string, SidebarItem[]> = {
     { name: 'Reports', href: '/admin/reports', icon: BarChart3 },
     { name: 'Audit Logs', href: '/admin/audit-logs', icon: FileText },
     { name: 'Hardware Devices', href: '/admin/devices', icon: Cpu },
+    { name: 'Database Backup', href: '/admin/backup', icon: Database, dataTour: 'admin-backup' },
     { name: 'Settings', href: '/admin/settings', icon: Settings },
   ],
 };
