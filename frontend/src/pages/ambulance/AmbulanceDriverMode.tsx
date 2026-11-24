@@ -858,6 +858,14 @@ export const AmbulanceDriverMode: React.FC = () => {
                 <Badge variant="outline" className="text-emerald-400 border-emerald-500/30 bg-emerald-500/10 font-mono text-xs">
                   {pairedDevice.ambulanceId}
                 </Badge>
+                <button
+                  type="button"
+                  onClick={handleUnpairDevice}
+                  className="text-xs text-blue-400 hover:text-blue-300 underline font-semibold ml-1 cursor-pointer transition-colors"
+                  title="Unpair and change vehicle"
+                >
+                  Change
+                </button>
               </div>
             </div>
           )}
@@ -918,9 +926,20 @@ export const AmbulanceDriverMode: React.FC = () => {
             </div>
 
             {loginError && (
-              <div className="p-3 rounded-xl bg-red-950/50 border border-red-800 text-red-300 text-xs flex items-center gap-2">
-                <AlertTriangle className="h-4 w-4 text-red-400 shrink-0" />
-                <span>{loginError}</span>
+              <div className="p-3 rounded-xl bg-red-950/50 border border-red-800 text-red-300 text-xs flex flex-col gap-2">
+                <div className="flex items-start gap-2">
+                  <AlertTriangle className="h-4 w-4 text-red-400 shrink-0 mt-0.5" />
+                  <span>{loginError}</span>
+                </div>
+                {(loginError.toLowerCase().includes('not authorized') || loginError.toLowerCase().includes('ambulance') || loginError.toLowerCase().includes('paired')) && (
+                  <button
+                    type="button"
+                    onClick={handleUnpairDevice}
+                    className="self-start text-[11px] text-amber-300 hover:text-amber-200 underline font-semibold"
+                  >
+                    Unpair this tablet to switch vehicle →
+                  </button>
+                )}
               </div>
             )}
 
@@ -969,8 +988,8 @@ export const AmbulanceDriverMode: React.FC = () => {
             </h2>
             <p className="text-xs text-slate-400">
               {pinSetupStep === 'NEW'
-                ? 'Set a 4 to 6 digit quick PIN for rapid in-vehicle unlocking.'
-                : 'Re-enter your PIN to verify.'}
+                ? 'Set a 6-digit quick PIN for rapid in-vehicle unlocking.'
+                : 'Re-enter your 6-digit PIN to verify.'}
             </p>
           </div>
 
