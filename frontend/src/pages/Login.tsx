@@ -220,7 +220,7 @@ const Login: React.FC = () => {
                 </div>
               </CardContent>
 
-              <CardFooter className="flex flex-col gap-2.5 pt-2">
+              <CardFooter className="flex flex-col gap-2.5 pt-2 pb-5">
                 <Button type="submit" className="w-full bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-sm h-10 rounded-lg shadow-xs transition-colors" size="lg" isLoading={isLoading} loadingText="Authenticating...">
                   <ShieldCheck className="mr-1.5 h-4 w-4" strokeWidth={1.75} />{t('auth.signInButton', 'Sign In')}
                 </Button>
@@ -233,6 +233,16 @@ const Login: React.FC = () => {
                 >
                   <Zap className="h-3.5 w-3.5 mr-1.5 inline text-amber-500" strokeWidth={1.75} /> Fill Test Credentials ({activeRole})
                 </Button>
+
+                {/* Security, Compliance and Privacy Notice */}
+                <p className="mt-2 text-center text-[11px] text-slate-500 leading-relaxed">
+                  By signing in, you access an authorized municipal emergency service.
+                  <br />
+                  Data is protected under our{" "}
+                  <span className="text-emerald-600 font-medium cursor-pointer hover:underline">
+                    Privacy Policy & Emergency Terms
+                  </span>.
+                </p>
               </CardFooter>
             </form>
           </Tabs>
