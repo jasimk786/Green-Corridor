@@ -40,7 +40,7 @@ export const AmbulanceManagement = () => {
   const loadDriversForAssignment = async () => {
     try {
       const allDrivers = await medicalOfficerApi.getDrivers();
-      setAvailableDrivers(allDrivers.filter((d: any) => d.status === 'Active' || d.status === 'APPROVED'));
+      setAvailableDrivers(allDrivers.filter((d: any) => /active|approved/i.test(d.status || '')));
     } catch (e) {
       console.error(e);
     }

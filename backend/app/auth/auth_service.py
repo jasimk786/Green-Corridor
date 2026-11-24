@@ -77,7 +77,7 @@ async def _find_user_by_identifier(identifier: str):
             ]
         })
         if driver_doc:
-            for k in ["driverId", "ambulanceId", "assignedAmbulanceId", "ambulanceNumber", "vehicleNumber", "name", "mobileNumber", "phone", "hospitalId", "status", "compat_password_hash"]:
+            for k in ["driverId", "ambulanceId", "assignedAmbulanceId", "ambulanceNumber", "vehicleNumber", "name", "mobileNumber", "phone", "hospitalId", "status", "compat_password_hash", "legacy_password_hash"]:
                 if driver_doc.get(k) and not user.get(k):
                     user[k] = driver_doc[k]
 
@@ -98,6 +98,32 @@ async def check_driver_ambulance_authorization(user: dict, requested_ambulance_i
         ]
     })
     if not amb_doc:
+        # Check if the driver is legitimately assigned to this ambulance in their driver record
+        assigned_amb = user.get("assignedAmbulanceId") or user.get("ambulanceId") or user.get("ambulanceNumber")
+        if not assigned_amb and user.get("driverId"):
+            drv_doc = await db.drivers.find_one({"driverId": user.get("driverId")})
+            if drv_doc:
+                assigned_amb = drv_doc.get("ambulanceId") or drv_doc.get("assignedAmbulanceId")
+
+        if assigned_amb and str(assigned_amb).strip().lower() == requested_ambulance_id.strip().lower():
+            # Auto-provision the fleet vehicle record so the assigned driver is not blocked
+            driver_id = user.get("driverId") or str(user.get("_id"))
+            hosp_name = user.get("hospitalName") or "Mission Hospital"
+            new_amb = {
+                "id": requested_ambulance_id.strip(),
+                "ambulanceId": requested_ambulance_id.strip(),
+                "vehicleNumber": requested_ambulance_id.strip(),
+                "vehicleType": "ALS",
+                "hospitalId": user.get("hospitalId"),
+                "hospitalName": hosp_name,
+                "assignedDriverId": driver_id,
+                "status": "Available",
+                "createdAt": datetime.utcnow(),
+                "updatedAt": datetime.utcnow()
+            }
+            await db.ambulances.insert_one(new_amb)
+            return True, new_amb, None
+
         return False, None, f"Ambulance '{requested_ambulance_id}' does not exist in the municipal fleet."
 
     # Non-driver roles (admins, tmc-operators) have operational clearance

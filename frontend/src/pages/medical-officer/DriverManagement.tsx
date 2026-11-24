@@ -15,7 +15,7 @@ import { Label } from '@/components/ui/label';
 import { useToast } from '@/hooks/use-toast';
 
 export const DriverManagement = () => {
-  const { drivers, updateDriver, removeDriver } = useMedicalOfficer();
+  const { drivers, updateDriver, removeDriver, refreshData } = useMedicalOfficer();
   const [editingDriver, setEditingDriver] = useState<MODriver | null>(null);
   const [isDialogOpen, setIsDialogOpen] = useState(false);
   const { toast } = useToast();
@@ -151,7 +151,7 @@ export const DriverManagement = () => {
                   <TableCell>{driver.assignedAmbulanceId || 'None'}</TableCell>
                   <TableCell>{getLicenseStatus(driver.licenseExpiry)}</TableCell>
                   <TableCell>
-                    {driver.status === 'Active' ? (
+                    {/active|approved/i.test(driver.status || '') ? (
                       <Badge className="bg-green-500 hover:bg-green-600">Active</Badge>
                     ) : (
                       <Badge variant="secondary">Inactive</Badge>
@@ -218,7 +218,7 @@ export const DriverManagement = () => {
                 <Label>Status</Label>
                 <select 
                   className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background"
-                  value={editingDriver.status}
+                  value={/active|approved/i.test(editingDriver.status || '') ? 'Active' : 'Inactive'}
                   onChange={e => setEditingDriver({...editingDriver, status: e.target.value as any})}
                 >
                   <option value="Active">Active</option>
@@ -313,7 +313,7 @@ export const DriverManagement = () => {
                   setIsRegisterDialogOpen(false);
                   setNewDriver({ name: '', mobileNumber: '', email: '', address: '', licenseNumber: '', licenseExpiry: '', drivingExperience: '', employmentId: '', driverId: '', ambulanceId: '', password: '' });
                   toast({ title: 'Driver Registered', description: res.message || 'Credentials generated successfully.' });
-                  // refresh drivers list here if possible, but Context will need a refresh method
+                  if (refreshData) void refreshData();
                 } catch (err: any) {
                   toast({ title: 'Registration Failed', description: err.response?.data?.detail || 'An error occurred', variant: 'destructive' });
                 } finally {
