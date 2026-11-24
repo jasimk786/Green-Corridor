@@ -155,7 +155,12 @@ origins = [
     "http://127.0.0.1:3000",
     "http://127.0.0.1:5173",
     "http://127.0.0.1:5174",
+    "https://pulsecorridorex.vercel.app",
+    "https://pulse-corridorex.vercel.app",
+    "https://pulsecorridor.vercel.app",
     "https://green-corridor-henna.vercel.app",
+    "https://green-corridor-dip.vercel.app",
+    "https://green-corridor.vercel.app",
 ]
 
 frontend_url = os.getenv("FRONTEND_URL", "")
@@ -215,7 +220,7 @@ app.add_middleware(JWTAuthMiddleware)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=origins,
-    allow_origin_regex=r"^https://green-corridor(-[a-zA-Z0-9]+)?\.vercel\.app$",
+    allow_origin_regex=r"^https://(green-corridor|pulsecorridorex|pulse-corridorex|pulsecorridor)[a-zA-Z0-9_\-\.]*\.vercel\.app$",
     allow_credentials=True,
     allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS", "PATCH"],
     allow_headers=["*"],
