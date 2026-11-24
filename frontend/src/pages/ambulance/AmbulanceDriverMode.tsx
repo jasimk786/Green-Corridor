@@ -64,8 +64,6 @@ export const AmbulanceDriverMode: React.FC = () => {
   // Device Pairing State
   const [pairingCodeInput, setPairingCodeInput] = useState<string>('');
   const [deviceNameInput, setDeviceNameInput] = useState<string>('Ambulance 7-inch Tablet HUD');
-  const [targetVehicleInput, setTargetVehicleInput] = useState<string>('');
-  const [targetVehicleLabel, setTargetVehicleLabel] = useState<string>('');
   const [isPairingLoading, setIsPairingLoading] = useState<boolean>(false);
   const [pairingError, setPairingError] = useState<string>('');
   const [demoPairingCode, setDemoPairingCode] = useState<string | null>(null);
@@ -380,21 +378,17 @@ export const AmbulanceDriverMode: React.FC = () => {
   // ── HANDLERS ─────────────────────────────────────────────────────────────
 
   // Generate Demo / Live Pairing Code for quick field setup
-  const handleGenerateLivePairingCode = async (targetId?: string) => {
+  const handleGenerateLivePairingCode = async () => {
     try {
       setPairingError('');
-      const ambId = (targetId ?? targetVehicleInput ?? '').trim();
-      const res = await authApi.generateAmbulancePairingCode(
-        ambId ? { ambulanceId: ambId } : undefined
-      );
+      const res = await authApi.generateAmbulancePairingCode();
       if (res.success && res.pairingCode) {
         setDemoPairingCode(res.pairingCode);
         setPairingCodeInput(res.pairingCode);
         setPairingCountdownSec(res.validitySec || 300);
-        setTargetVehicleLabel(res.vehicleNumber || res.ambulanceId || '');
         toast({
           title: 'Pairing Code Generated',
-          description: `Vehicle: ${res.vehicleNumber} (${res.ambulanceId}) • Code: ${res.pairingCode} (Valid 5 minutes)`,
+          description: `Vehicle: ${res.vehicleNumber} • Code: ${res.pairingCode} (Valid 5 minutes)`,
         });
       }
     } catch (err: any) {
@@ -907,42 +901,22 @@ export const AmbulanceDriverMode: React.FC = () => {
           </form>
 
           {/* Quick Demo Generation for Evaluators/Admins */}
-          <div className="pt-4 border-t border-slate-800 text-center space-y-3">
-            <div className="space-y-1.5 text-left">
-              <label className="text-[11px] font-bold text-slate-400 uppercase tracking-wider block">
-                Target Ambulance Fleet ID (Optional)
-              </label>
-              <div className="flex gap-2">
-                <Input
-                  type="text"
-                  value={targetVehicleInput}
-                  onChange={(e) => setTargetVehicleInput(e.target.value.toUpperCase())}
-                  placeholder="e.g. AMB-0222, AMB-0111, AMB-001"
-                  className="h-9 bg-slate-900 border-slate-700 text-slate-200 font-mono text-xs uppercase"
-                />
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={() => handleGenerateLivePairingCode()}
-                  className="h-9 text-xs font-mono border-slate-700 bg-slate-900/80 hover:bg-slate-800 text-blue-400 hover:text-blue-300 shrink-0"
-                >
-                  <Sparkles className="h-3.5 w-3.5 mr-1.5 text-amber-400" />
-                  Request Code
-                </Button>
-              </div>
-              <p className="text-[10px] text-slate-500">
-                Enter your municipal ambulance ID above, or leave blank to auto-select from fleet.
-              </p>
-            </div>
-
+          <div className="pt-4 border-t border-slate-800 text-center space-y-2">
+            <p className="text-[11px] text-slate-400">Need a pairing code for verification?</p>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={handleGenerateLivePairingCode}
+              className="h-9 text-xs font-mono border-slate-700 bg-slate-900/80 hover:bg-slate-800 text-blue-400 hover:text-blue-300"
+            >
+              <Sparkles className="h-3.5 w-3.5 mr-1.5 text-amber-400" />
+              Request Live Ambulance Pairing Code
+            </Button>
             {demoPairingCode && (
-              <div className="p-3.5 rounded-xl bg-blue-950/40 border border-blue-800/60 text-xs text-blue-300 font-mono space-y-2">
+              <div className="p-3 rounded-xl bg-blue-950/40 border border-blue-800/60 text-xs text-blue-300 font-mono space-y-1">
                 <div className="flex items-center justify-between">
-                  <span>
-                    Code: <strong className="text-amber-300 text-sm tracking-wider">{demoPairingCode}</strong>
-                    {targetVehicleLabel && <span className="ml-2 text-[11px] text-emerald-400 font-normal">({targetVehicleLabel})</span>}
-                  </span>
+                  <span>Active Code: <strong className="text-amber-300 text-sm tracking-wider">{demoPairingCode}</strong></span>
                   <span className={`font-bold font-mono ${pairingCountdownSec < 60 ? 'text-rose-400 animate-pulse' : 'text-blue-300'}`}>
                     ⏱️ {Math.floor(pairingCountdownSec / 60)}:{String(pairingCountdownSec % 60).padStart(2, '0')}
                   </span>
@@ -952,18 +926,9 @@ export const AmbulanceDriverMode: React.FC = () => {
                     Code expired (5m TTL). Click above to request a fresh code.
                   </p>
                 ) : (
-                  <div className="pt-1">
-                    <Button
-                      type="button"
-                      size="sm"
-                      onClick={(e) => handlePairDevice(e)}
-                      disabled={isPairingLoading}
-                      className="w-full h-8 text-xs font-bold bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg shadow transition-colors"
-                    >
-                      {isPairingLoading ? <Loader2 className="h-3.5 w-3.5 mr-1.5 animate-spin" /> : null}
-                      Bind Tablet to {targetVehicleLabel || 'Vehicle'} Now →
-                    </Button>
-                  </div>
+                  <p className="text-slate-400 text-[10px]">
+                    Single-use code valid for 5 minutes.
+                  </p>
                 )}
               </div>
             )}
@@ -1092,9 +1057,9 @@ export const AmbulanceDriverMode: React.FC = () => {
                   <button
                     type="button"
                     onClick={handleUnpairDevice}
-                    className="self-start text-[11px] text-amber-300 hover:text-amber-200 underline font-semibold cursor-pointer"
+                    className="self-start text-[11px] text-amber-300 hover:text-amber-200 underline font-semibold"
                   >
-                    {pairedDevice ? 'Unpair this tablet to switch vehicle →' : 'Pair this tablet to an ambulance first →'}
+                    Unpair this tablet to switch vehicle →
                   </button>
                 )}
               </div>

@@ -35,6 +35,7 @@ const AdminMonitoring = lazy(() => import("./pages/admin/AdminMonitoring"));
 const AdminEmergencies = lazy(() => import("./pages/admin/AdminEmergencies"));
 const AdminReports = lazy(() => import("./pages/admin/AdminReports"));
 const AdminSettings = lazy(() => import("./pages/admin/AdminSettings"));
+const AdminBackup = lazy(() => import("./pages/admin/AdminBackup"));
 const AdminProblemStatements = lazy(() => import("./pages/admin/AdminProblemStatements"));
 const TmcUsers = lazy(() => import("./pages/admin/TmcUsers"));
 const AdminDrivers = lazy(() => import("./pages/admin/AdminDrivers"));
@@ -153,6 +154,7 @@ const App = () => (
             <Route path="/admin/tracking" element={<ProtectedRoute allowedRoles={['admin']}><LiveTracking /></ProtectedRoute>} />
             <Route path="/admin/devices" element={<ProtectedRoute allowedRoles={['admin']}><AdminDevices /></ProtectedRoute>} />
             <Route path="/admin/problem-statements" element={<ProtectedRoute allowedRoles={['admin']}><DashboardLayout role="admin"><AdminProblemStatements /></DashboardLayout></ProtectedRoute>} />
+            <Route path="/admin/backup" element={<ProtectedRoute allowedRoles={['admin']}><DashboardLayout role="admin"><AdminBackup /></DashboardLayout></ProtectedRoute>} />
             <Route path="/admin/settings" element={<ProtectedRoute allowedRoles={['admin']}><DashboardLayout role="admin"><AdminSettings /></DashboardLayout></ProtectedRoute>} />
 
             {/* Direct Problem Statements View for Students and Teams */}

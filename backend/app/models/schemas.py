@@ -9,6 +9,8 @@ class DriverSignup(BaseModel):
     licenseId: str
     ambulanceNumber: Optional[str] = None
     password: str
+    # Anti-bot honeypot field (must remain empty for human users)
+    honeypot: Optional[str] = None
 
 
 class LoginSchema(BaseModel):

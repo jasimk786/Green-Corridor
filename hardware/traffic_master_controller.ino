@@ -10,8 +10,10 @@
 // =====================================================
 // 1. WI-FI & BACKEND CONFIGURATION
 // =====================================================
-const char* WIFI_SSID     = "iPhone";          // Wi-Fi / Hotspot name
-const char* WIFI_PASSWORD = "123456789";       // Wi-Fi password
+// IMPORTANT: If using a mobile hotspot, ensure Hotspot Band is set to 2.4 GHz
+// (ESP32 does NOT support 5 GHz Wi-Fi)
+const char* WIFI_SSID     = "Rohith";          // Wi-Fi / Hotspot name
+const char* WIFI_PASSWORD = "1234567890";       // Wi-Fi password
 
 // Backend host: Render production or local machine IP
 // For local testing: e.g. "192.168.1.15", port 8000, USE_SSL = false
@@ -79,6 +81,7 @@ unsigned long lastHeartbeat = 0;
 unsigned long lastOledUpdate = 0;
 unsigned long lastSlaveSync = 0;
 unsigned long lastEmergencySignalAt = 0;
+unsigned long lastWifiRetry = 0;
 int lastSentDir = -1;
 int lastSentState = -1;
 bool lastSentEm = false;
@@ -90,6 +93,7 @@ bool emergency = false;
 int emergencyDir = -1;
 bool isWsConnected = false;
 bool loraAvailable = false;
+bool wsInitialized = false;
 
 // Forward declarations
 void broadcastTelemetry(const char* triggerReason);
@@ -99,6 +103,7 @@ void returnToNormal();
 void buzzerOn();
 void buzzerOff();
 void sendSlave(int dir, int trafficState, bool em, bool force = false);
+void initWebSocket();
 
 // =====================================================
 // HELPER FUNCTIONS
@@ -202,7 +207,7 @@ void broadcastTelemetry(const char* triggerReason) {
   }
 
   // 3. Serialize JSON for WebSocket Ingestion to FastAPI Backend & MapLibre
-  StaticJsonDocument<1024> doc;
+  StaticJsonDocument<512> doc;
   doc["type"]               = "TELEMETRY";
   doc["junction_id"]        = JUNCTION_ID;
   doc["hardware_device_id"] = DEVICE_ID;
@@ -261,18 +266,6 @@ void broadcastTelemetry(const char* triggerReason) {
   lastHeartbeat = millis();
 }
 
-void applyNormalLights(bool forceSlave) {
-  allRed();
-  if (state == 0) {
-    if (direction == 0)      setLight(0, false, false, true, false); // NORTH GREEN
-    else if (direction == 1) setLight(1, false, false, true, false); // EAST GREEN
-  } else if (state == 1) {
-    if (direction == 0)      setLight(0, false, true, false, false); // NORTH YELLOW
-    else if (direction == 1) setLight(1, false, true, false, false); // EAST YELLOW
-  }
-  sendSlave(direction, state, false, forceSlave);
-}
-
 // =====================================================
 // NORMAL TRAFFIC SEQUENCE (DETERMINISTIC 4-WAY ROTATION)
 // =====================================================
@@ -280,33 +273,42 @@ void normalSequence() {
   unsigned long now = millis();
 
   switch (state) {
-    case 0: // GREEN (5s)
-      applyNormalLights(false);
+    case 0: // GREEN
+      allRed();
+      if (direction == 0)      setLight(0, false, false, true, false); // NORTH GREEN
+      else if (direction == 1) setLight(1, false, false, true, false); // EAST GREEN
+
+      sendSlave(direction, 0, false);
+
       if (now - timer >= 5000) {
         state = 1;
         timer = now;
-        applyNormalLights(true);
         broadcastTelemetry("STATE_CHANGE_YELLOW");
       }
       break;
 
-    case 1: // YELLOW (2s SAFE TRANSITION)
-      applyNormalLights(false);
+    case 1: // YELLOW (SAFE TRANSITION)
+      allRed();
+      if (direction == 0)      setLight(0, false, true, false, false); // NORTH YELLOW
+      else if (direction == 1) setLight(1, false, true, false, false); // EAST YELLOW
+
+      sendSlave(direction, 1, false);
+
       if (now - timer >= 2000) {
         state = 2;
         timer = now;
-        applyNormalLights(true);
         broadcastTelemetry("STATE_CHANGE_RED_CLEARANCE");
       }
       break;
 
-    case 2: // ALL-RED CLEARANCE (1s)
-      applyNormalLights(false);
+    case 2: // ALL-RED CLEARANCE
+      allRed();
+      sendSlave(direction, 2, false);
+
       if (now - timer >= 1000) {
         direction = (direction + 1) % 4;
         state = 0;
         timer = now;
-        applyNormalLights(true);
         broadcastTelemetry("STATE_CHANGE_GREEN");
       }
       break;
@@ -324,7 +326,7 @@ void normalSequence() {
     display.setCursor(0, 0);
     display.setTextSize(1);
     display.print("MODE: NORMAL | ");
-    display.println(isWsConnected ? "WS:OK" : "WS:--");
+    display.println(isWsConnected ? "WS:OK" : (WiFi.isConnected() ? "WS:--" : "NO-WIFI"));
     display.print("DIR: "); display.println(getDirName(direction));
     display.print("STATE: "); display.println(getStateName(state));
     display.print("SEQ: #"); display.print(sequenceNum);
@@ -465,17 +467,12 @@ void webSocketEvent(WStype_t type, uint8_t * payload, size_t length) {
 
       // --- RECEIVED EMERGENCY COMMAND FROM DRIVER SOFTWARE ---
       if (strcmp(msgType, "EMERGENCY") == 0 && isEmergency) {
-        // 1. Physically switch signals to the requested approach
         emergencyMode(reqDirection);
 
-        // 2. Immediately send Physical ACK back to Render backend
-        sequenceNum++;
         StaticJsonDocument<256> ack;
         ack["type"]         = "EMERGENCY_ACK";
         ack["ambulance_id"] = ambId;
         ack["junction_id"]  = JUNCTION_ID;
-        ack["hardware_device_id"] = DEVICE_ID;
-        ack["sequence_num"] = sequenceNum;
         ack["direction"]    = reqDirection;
         ack["status"]       = "EMERGENCY_ACTIVE";
 
@@ -495,11 +492,24 @@ void webSocketEvent(WStype_t type, uint8_t * payload, size_t length) {
   }
 }
 
+void initWebSocket() {
+  if (USE_SSL) {
+    webSocket.beginSSL(BACKEND_HOST, BACKEND_PORT, WS_PATH);
+  } else {
+    webSocket.begin(BACKEND_HOST, BACKEND_PORT, WS_PATH);
+  }
+  webSocket.onEvent(webSocketEvent);
+  webSocket.setReconnectInterval(3000);
+  wsInitialized = true;
+}
+
 // =====================================================
 // 9. SETUP
 // =====================================================
 void setup() {
   Serial.begin(115200);
+  delay(500);
+  Serial.println("\n\n=== TRAFFIC MASTER CONTROLLER STARTING ===");
 
   // Initialize Signal Pins
   for (int i = 0; i < 2; i++) {
@@ -526,32 +536,60 @@ void setup() {
     display.setTextSize(1);
     display.setCursor(0, 0);
     display.println("GREEN CORRIDOR");
-    display.println("BOOTING TRAFFIC MASTER");
-    display.println("CONNECTING WIFI...");
+    display.println("BOOTING MASTER...");
+    display.print("CONNECTING: ");
+    display.println(WIFI_SSID);
     display.display();
   }
 
-  // Connect to Wi-Fi
-  Serial.printf("\nConnecting to Wi-Fi: %s", WIFI_SSID);
+  // ===================================================
+  // ROBUST WI-FI INITIALIZATION
+  // ===================================================
+  WiFi.persistent(false);             // Don't save transient Wi-Fi to flash
+  WiFi.disconnect(true);              // Disconnect any lingering connection
+  delay(200);
+  WiFi.mode(WIFI_STA);                // Explicit Station Mode
+  WiFi.setAutoReconnect(true);
+
+  Serial.printf("[WiFi] Attempting connection to SSID: '%s'\n", WIFI_SSID);
   WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
+
+  // Extended connection window: up to 30 seconds (60 * 500ms)
   int attempts = 0;
-  while (WiFi.status() != WL_CONNECTED && attempts < 20) {
+  while (WiFi.status() != WL_CONNECTED && attempts < 60) {
     delay(500);
     Serial.print(".");
     attempts++;
+
+    // Optional quick dot progress on OLED
+    if (attempts % 10 == 0) {
+      display.print(".");
+      display.display();
+    }
   }
 
   if (WiFi.status() == WL_CONNECTED) {
-    Serial.printf("\n[WiFi] Connected! IP: %s\n", WiFi.localIP().toString().c_str());
-    if (USE_SSL) {
-      webSocket.beginSSL(BACKEND_HOST, BACKEND_PORT, WS_PATH);
-    } else {
-      webSocket.begin(BACKEND_HOST, BACKEND_PORT, WS_PATH);
-    }
-    webSocket.onEvent(webSocketEvent);
-    webSocket.setReconnectInterval(3000);
+    Serial.printf("\n[WiFi] Connected successfully!\n");
+    Serial.printf("[WiFi] IP Address : %s\n", WiFi.localIP().toString().c_str());
+    Serial.printf("[WiFi] Signal (RSSI): %d dBm\n", WiFi.RSSI());
+    initWebSocket();
   } else {
-    Serial.println("\n[WiFi] Offline. Operating in LoRa autonomous fail-safe mode.");
+    Serial.printf("\n[WiFi] Connection FAILED. Status Code: %d\n", WiFi.status());
+    switch (WiFi.status()) {
+      case WL_NO_SSID_AVAIL:
+        Serial.println(" -> ERROR: SSID not found! Ensure hotspot is ON and set to 2.4 GHz band.");
+        break;
+      case WL_CONNECT_FAILED:
+        Serial.println(" -> ERROR: Password incorrect!");
+        break;
+      case WL_DISCONNECTED:
+        Serial.println(" -> ERROR: Disconnected/Timed out while handshaking.");
+        break;
+      default:
+        Serial.println(" -> ERROR: Wi-Fi unavailable.");
+        break;
+    }
+    Serial.println("[WiFi] Entering LoRa autonomous fail-safe mode.");
   }
 
   // Initialize LoRa RA-02 (Local Radio Fail-Safe with clean hardware reset)
@@ -581,14 +619,27 @@ void setup() {
 // 10. MAIN LOOP
 // =====================================================
 void loop() {
-  // Service WebSocket network loop
-  webSocket.loop();
+  // 1. Maintain WebSocket loop if connected
+  if (WiFi.isConnected()) {
+    if (!wsInitialized) {
+      initWebSocket();
+    }
+    webSocket.loop();
+  } else {
+    isWsConnected = false;
+    // Non-blocking Wi-Fi auto-reconnection attempt every 15 seconds
+    if (millis() - lastWifiRetry >= 15000) {
+      lastWifiRetry = millis();
+      Serial.println("[WiFi] Reconnecting in background...");
+      WiFi.reconnect();
+    }
+  }
 
-  // Run normal light cycle only when NOT in emergency mode
+  // 2. Traffic Light Cycle / Emergency Logic
   if (!emergency) {
     normalSequence();
   } else {
-    // Keep Slave UART link alive & fail-safe recover if emergency times out without clear/heartbeat
+    // Keep Slave UART link alive & fail-safe recover if emergency times out
     sendSlave(emergencyDir, emergencyDir == 4 ? 2 : 0, true, false);
     if (millis() - lastHeartbeat >= 5000) {
       broadcastTelemetry("EMERGENCY_HEARTBEAT");
@@ -599,9 +650,7 @@ void loop() {
     }
   }
 
-  // -------------------------------------------------
-  // CHECK LORA (Dual Fail-Safe: Ambulance radio override)
-  // -------------------------------------------------
+  // 3. LoRa Ingestion (Ambulance Radio Override)
   if (loraAvailable) {
     int packet = LoRa.parsePacket();
     if (packet) {
@@ -628,4 +677,3 @@ void loop() {
     }
   }
 }
-

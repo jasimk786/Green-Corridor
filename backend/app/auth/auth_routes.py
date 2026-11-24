@@ -2,16 +2,47 @@ from typing import Optional
 from collections import defaultdict
 import time
 import os
+from fastapi import APIRouter, HTTPException, status, Response, Request, Query
 
 _login_attempts = defaultdict(list)
+_account_attempts = defaultdict(list)
 
-def _check_rate_limit(ip: str, max_requests: int = 15, window_sec: int = 60) -> bool:
+def get_trusted_client_ip(request: Request) -> str:
+    # Check platform-specific direct ingress headers first
+    cf_ip = request.headers.get("cf-connecting-ip")
+    if cf_ip:
+        return cf_ip.strip()
+    x_real_ip = request.headers.get("x-real-ip")
+    if x_real_ip:
+        return x_real_ip.strip()
+    true_client_ip = request.headers.get("true-client-ip")
+    if true_client_ip:
+        return true_client_ip.strip()
+    # For multi-hop proxies, the rightmost hop is added by closest trusted proxy
+    forwarded = request.headers.get("x-forwarded-for")
+    if forwarded:
+        hops = [h.strip() for h in forwarded.split(",") if h.strip()]
+        if hops:
+            return hops[-1]
+    return request.client.host if request.client else "127.0.0.1"
+
+def _check_rate_limit(ip: str, identifier: str = "", max_requests: int = 15, window_sec: int = 60) -> bool:
     now = time.time()
-    recent = [t for t in _login_attempts[ip] if now - t < window_sec]
-    if len(recent) >= max_requests:
+    # Check IP limits
+    recent_ip = [t for t in _login_attempts[ip] if now - t < window_sec]
+    if len(recent_ip) >= max_requests:
         return False
-    recent.append(now)
-    _login_attempts[ip] = recent
+    recent_ip.append(now)
+    _login_attempts[ip] = recent_ip
+
+    # Check per-account brute force limits (max 8 failed/attempted requests per minute per account)
+    if identifier:
+        recent_acc = [t for t in _account_attempts[identifier] if now - t < window_sec]
+        if len(recent_acc) >= 8:
+            return False
+        recent_acc.append(now)
+        _account_attempts[identifier] = recent_acc
+
     return True
 
 from fastapi import APIRouter, HTTPException, status, Response, Request
@@ -62,6 +93,9 @@ legacy_router = APIRouter(prefix="/auth")
 @router.post("/signup-driver")
 @legacy_router.post("/signup-driver")
 async def signup_driver_endpoint(payload: DriverSignup):
+    # Anti-bot honeypot check: automated spam bots fill in hidden fields
+    if payload.honeypot:
+        return {"message": "Driver registered. Waiting for approval", "id": "req_trapped"}
     try:
         res = await signup_driver(payload)
     except ValueError as e:
@@ -72,8 +106,9 @@ async def signup_driver_endpoint(payload: DriverSignup):
 @router.post("/login")
 @legacy_router.post("/login")
 async def login_endpoint(payload: LoginSchema, response: Response, request: Request):
-    client_ip = request.headers.get("x-forwarded-for", "").split(",")[0].strip() or (request.client.host if request.client else "127.0.0.1")
-    if not _check_rate_limit(client_ip, max_requests=15, window_sec=60):
+    client_ip = get_trusted_client_ip(request)
+    account_id = payload.identifier or ""
+    if not _check_rate_limit(client_ip, identifier=account_id, max_requests=15, window_sec=60):
         raise HTTPException(status_code=status.HTTP_429_TOO_MANY_REQUESTS, detail="Too many login attempts. Please wait 1 minute before retrying.")
 
     res = await login(payload.dict())

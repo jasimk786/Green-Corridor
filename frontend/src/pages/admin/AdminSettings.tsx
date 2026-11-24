@@ -1,6 +1,7 @@
 import React from 'react';
-import { RefreshCw, Settings, ShieldCheck } from 'lucide-react';
+import { RefreshCw, Settings, ShieldCheck, Database } from 'lucide-react';
 import { useState } from 'react';
+import { Link } from 'react-router-dom';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
@@ -73,6 +74,33 @@ const AdminSettings: React.FC = () => {
                 <span className="font-mono text-xs">{value}</span>
               </div>
             ))}
+          </CardContent>
+        </Card>
+
+        <Card>
+          <CardHeader>
+            <CardTitle className="flex items-center gap-2">
+              <Database className="h-5 w-5 text-emerald-600" />
+              Database & Disaster Recovery
+            </CardTitle>
+            <CardDescription>Automated backups & retention policy</CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-3 text-sm">
+            <div className="flex items-center justify-between border-b pb-2">
+              <span className="text-muted-foreground">Automated Backups</span>
+              <Badge className="bg-emerald-600 text-white font-medium">Daily (02:00 UTC)</Badge>
+            </div>
+            <div className="flex items-center justify-between border-b pb-2">
+              <span className="text-muted-foreground">Encryption</span>
+              <Badge variant="outline">AES-256 Enabled</Badge>
+            </div>
+            <div className="pt-1">
+              <Link to="/admin/backup">
+                <Button size="sm" className="w-full bg-emerald-600 hover:bg-emerald-700 text-white text-xs h-8">
+                  Open Backup Dashboard →
+                </Button>
+              </Link>
+            </div>
           </CardContent>
         </Card>
       </div>
