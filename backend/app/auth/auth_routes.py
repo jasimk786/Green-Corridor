@@ -529,16 +529,39 @@ async def ambulance_pin_status_endpoint(request: Request, identifier: Optional[s
 async def generate_pairing_code_endpoint(payload: AmbulanceGeneratePairingCodeRequest):
     """Generate a secure 6-character single-use pairing code for an ambulance tablet."""
     query = {}
-    if payload.ambulanceId:
-        query["$or"] = [{"id": payload.ambulanceId}, {"ambulanceId": payload.ambulanceId}]
-    elif payload.vehicleNumber:
-        query["vehicleNumber"] = payload.vehicleNumber
-    
     amb = None
-    if query:
-        amb = await db.ambulances.find_one(query)
-    
-    if not amb:
+    if payload.ambulanceId:
+        amb_id_clean = payload.ambulanceId.strip()
+        amb_regex = f"^{re.escape(amb_id_clean)}$"
+        amb = await db.ambulances.find_one({
+            "$or": [
+                {"id": {"$regex": amb_regex, "$options": "i"}},
+                {"ambulanceId": {"$regex": amb_regex, "$options": "i"}},
+                {"vehicleNumber": {"$regex": amb_regex, "$options": "i"}},
+            ]
+        })
+    elif payload.vehicleNumber:
+        veh_clean = payload.vehicleNumber.strip()
+        veh_regex = f"^{re.escape(veh_clean)}$"
+        amb = await db.ambulances.find_one({
+            "vehicleNumber": {"$regex": veh_regex, "$options": "i"}
+        })
+
+    if not amb and payload.ambulanceId:
+        amb_id_clean = payload.ambulanceId.strip()
+        veh_num = payload.vehicleNumber.strip() if payload.vehicleNumber else amb_id_clean
+        hosp_name = await _resolve_hospital_name()
+        amb = {
+            "id": amb_id_clean,
+            "ambulanceId": amb_id_clean,
+            "vehicleNumber": veh_num,
+            "vehicleType": "ALS",
+            "hospitalName": hosp_name,
+            "status": "Available",
+            "createdAt": datetime.utcnow()
+        }
+        await db.ambulances.insert_one(amb)
+    elif not amb:
         amb = await db.ambulances.find_one({})
         if not amb:
             hosp_name = await _resolve_hospital_name()

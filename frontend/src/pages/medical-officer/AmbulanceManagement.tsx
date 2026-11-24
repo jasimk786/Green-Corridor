@@ -10,8 +10,8 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from 
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { useToast } from '@/hooks/use-toast';
-import { PlusCircle, UserCheck } from 'lucide-react';
-import { medicalOfficerApi } from '@/services/api';
+import { PlusCircle, UserCheck, Tablet, Copy, Check, RefreshCw } from 'lucide-react';
+import { medicalOfficerApi, authApi } from '@/services/api';
 
 export const AmbulanceManagement = () => {
   const { ambulances, updateAmbulance } = useMedicalOfficer();
@@ -36,6 +36,46 @@ export const AmbulanceManagement = () => {
   const [selectedDriverId, setSelectedDriverId] = useState('');
   const [isAssigning, setIsAssigning] = useState(false);
   const [availableDrivers, setAvailableDrivers] = useState<any[]>([]);
+
+  // Tablet Pairing State
+  const [isPairingDialogOpen, setIsPairingDialogOpen] = useState(false);
+  const [pairingAmb, setPairingAmb] = useState<MOAmbulance | null>(null);
+  const [pairingCode, setPairingCode] = useState<string>('');
+  const [isGeneratingCode, setIsGeneratingCode] = useState(false);
+  const [hasCopiedCode, setHasCopiedCode] = useState(false);
+
+  const handleOpenPairingDialog = async (amb: MOAmbulance) => {
+    setPairingAmb(amb);
+    setPairingCode('');
+    setHasCopiedCode(false);
+    setIsPairingDialogOpen(true);
+    setIsGeneratingCode(true);
+    try {
+      const res = await authApi.generateAmbulancePairingCode({
+        ambulanceId: amb.id,
+        vehicleNumber: amb.vehicleNumber,
+      });
+      if (res.success && res.pairingCode) {
+        setPairingCode(res.pairingCode);
+      }
+    } catch (err: any) {
+      toast({
+        title: 'Error Generating Code',
+        description: err?.response?.data?.detail || 'Failed to generate tablet pairing code.',
+        variant: 'destructive',
+      });
+    } finally {
+      setIsGeneratingCode(false);
+    }
+  };
+
+  const handleCopyCode = () => {
+    if (!pairingCode) return;
+    navigator.clipboard.writeText(pairingCode);
+    setHasCopiedCode(true);
+    toast({ title: 'Copied!', description: `Pairing code ${pairingCode} copied to clipboard.` });
+    setTimeout(() => setHasCopiedCode(false), 2000);
+  };
 
   const loadDriversForAssignment = async () => {
     try {
@@ -107,6 +147,15 @@ export const AmbulanceManagement = () => {
                   <TableCell>{amb.assignedDriverId || 'Unassigned'}</TableCell>
                   <TableCell>{getStatusBadge(amb.status)}</TableCell>
                   <TableCell className="text-right flex items-center justify-end gap-2">
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => handleOpenPairingDialog(amb)}
+                      className="border-blue-200 dark:border-blue-900/50 hover:bg-blue-50 dark:hover:bg-blue-950/40 text-blue-600 dark:text-blue-400 font-semibold"
+                      title="Issue 6-character hardware tablet pairing code"
+                    >
+                      <Tablet className="mr-1 h-3.5 w-3.5" /> Pair Tablet
+                    </Button>
                     <Button variant="outline" size="sm" onClick={() => {
                       setAssigningAmb(amb);
                       setSelectedDriverId(amb.assignedDriverId || '');
@@ -286,6 +335,83 @@ export const AmbulanceManagement = () => {
                 }
               }}>
                 {isAssigning ? 'Assigning...' : 'Assign Driver'}
+              </Button>
+            </div>
+          </div>
+        </DialogContent>
+      </Dialog>
+
+      {/* Tablet Pairing Code Modal */}
+      <Dialog open={isPairingDialogOpen} onOpenChange={setIsPairingDialogOpen}>
+        <DialogContent className="max-w-md bg-white dark:bg-[#0F172A] border border-slate-200 dark:border-slate-800 rounded-2xl shadow-xl">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2 text-lg font-bold">
+              <Tablet className="h-5 w-5 text-blue-500" />
+              Hardware Tablet Pairing Code
+            </DialogTitle>
+          </DialogHeader>
+          <div className="space-y-4 py-2">
+            <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-xs space-y-1.5">
+              <div className="flex justify-between items-center">
+                <span className="text-slate-500 font-medium">Ambulance Fleet ID:</span>
+                <strong className="font-mono text-slate-800 dark:text-slate-200 text-sm">{pairingAmb?.id}</strong>
+              </div>
+              <div className="flex justify-between items-center">
+                <span className="text-slate-500 font-medium">Vehicle Registration:</span>
+                <strong className="font-mono text-slate-800 dark:text-slate-200 text-sm">{pairingAmb?.vehicleNumber}</strong>
+              </div>
+              <div className="flex justify-between items-center">
+                <span className="text-slate-500 font-medium">Assigned Driver:</span>
+                <span className="font-mono text-slate-700 dark:text-slate-300">{pairingAmb?.assignedDriverId || 'Unassigned (Standby)'}</span>
+              </div>
+            </div>
+
+            <div className="text-center space-y-2 py-2">
+              <p className="text-xs text-muted-foreground">
+                Enter this secure 6-character code into the in-vehicle tablet HUD at <strong>/ambulance</strong> to register hardware to this vehicle:
+              </p>
+              {isGeneratingCode ? (
+                <div className="flex items-center justify-center py-6 gap-2 text-sm text-slate-500">
+                  <RefreshCw className="h-4 w-4 animate-spin text-blue-500" /> Generating Single-Use Pairing Code...
+                </div>
+              ) : (
+                <div className="flex items-center justify-center gap-3 py-2">
+                  <div className="px-6 py-3 rounded-2xl bg-blue-50 dark:bg-blue-950/50 border-2 border-blue-500/40 text-3xl font-black font-mono tracking-widest text-blue-600 dark:text-blue-400 select-all">
+                    {pairingCode || '------'}
+                  </div>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={handleCopyCode}
+                    className="h-14 px-3.5 border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800"
+                    title="Copy code to clipboard"
+                  >
+                    {hasCopiedCode ? <Check className="h-5 w-5 text-emerald-500" /> : <Copy className="h-5 w-5" />}
+                  </Button>
+                </div>
+              )}
+              <p className="text-[11px] text-muted-foreground">
+                Code is valid for 24 hours. Single-use only.
+              </p>
+            </div>
+
+            <div className="flex gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
+              <Button
+                type="button"
+                variant="outline"
+                className="flex-1"
+                disabled={isGeneratingCode}
+                onClick={() => pairingAmb && handleOpenPairingDialog(pairingAmb)}
+              >
+                <RefreshCw className="mr-1.5 h-3.5 w-3.5" /> Re-generate Code
+              </Button>
+              <Button
+                type="button"
+                className="flex-1 bg-blue-600 hover:bg-blue-500 text-white font-bold"
+                onClick={() => setIsPairingDialogOpen(false)}
+              >
+                Done
               </Button>
             </div>
           </div>
