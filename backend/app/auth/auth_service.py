@@ -77,7 +77,7 @@ async def _find_user_by_identifier(identifier: str):
             ]
         })
         if driver_doc:
-            for k in ["driverId", "ambulanceId", "assignedAmbulanceId", "ambulanceNumber", "vehicleNumber", "name", "mobileNumber", "phone", "hospitalId", "status"]:
+            for k in ["driverId", "ambulanceId", "assignedAmbulanceId", "ambulanceNumber", "vehicleNumber", "name", "mobileNumber", "phone", "hospitalId", "status", "compat_password_hash"]:
                 if driver_doc.get(k) and not user.get(k):
                     user[k] = driver_doc[k]
 
@@ -89,11 +89,12 @@ async def check_driver_ambulance_authorization(user: dict, requested_ambulance_i
     if not requested_ambulance_id or requested_ambulance_id == "AUTO":
         return True, None, None
 
+    amb_regex = f"^{re.escape(requested_ambulance_id.strip())}$"
     amb_doc = await db.ambulances.find_one({
         "$or": [
-            {"id": requested_ambulance_id},
-            {"ambulanceId": requested_ambulance_id},
-            {"vehicleNumber": requested_ambulance_id}
+            {"id": {"$regex": amb_regex, "$options": "i"}},
+            {"ambulanceId": {"$regex": amb_regex, "$options": "i"}},
+            {"vehicleNumber": {"$regex": amb_regex, "$options": "i"}}
         ]
     })
     if not amb_doc:
@@ -114,7 +115,7 @@ async def check_driver_ambulance_authorization(user: dict, requested_ambulance_i
     amb_assigned_driver = amb_doc.get("assignedDriverId")
 
     amb_identifiers = {
-        str(x) for x in [
+        str(x).strip().lower() for x in [
             amb_doc.get("id"),
             amb_doc.get("ambulanceId"),
             amb_doc.get("vehicleNumber")
@@ -122,7 +123,7 @@ async def check_driver_ambulance_authorization(user: dict, requested_ambulance_i
     }
 
     driver_identifiers = {
-        str(x) for x in [
+        str(x).strip().lower() for x in [
             user.get("driverId"),
             user.get("id"),
             user.get("_id"),
@@ -131,8 +132,8 @@ async def check_driver_ambulance_authorization(user: dict, requested_ambulance_i
     }
 
     is_authorized = (
-        (assigned_amb and str(assigned_amb) in amb_identifiers) or
-        (amb_assigned_driver and str(amb_assigned_driver) in driver_identifiers)
+        (assigned_amb and str(assigned_amb).strip().lower() in amb_identifiers) or
+        (amb_assigned_driver and str(amb_assigned_driver).strip().lower() in driver_identifiers)
     )
 
     if not is_authorized:
@@ -197,37 +198,41 @@ async def login(data: Dict[str, Any]):
         except Exception:
             is_valid = False
 
-    # Check backwards compatibility for Jasim@7867 / Test@1234
-    if not is_valid:
-        if password == "Jasim@7867":
-            # Backward compatibility for legacy driver password
-            driver_id = user.get("driverId") or user.get("id") or ""
-            email = (user.get("email") or "").lower()
-            if (raw_pwd == "Jasim@7867" or
-                driver_id in ["DRV-0111", "DRV-001"] or
-                "jasimhussain124@gmail.com" in email or
-                "driver@greencorridor.com" in email):
-                is_valid = True
-        elif password == "Test@1234":
-            # If user stored_hash was hashed with Jasim@7867 and user logs in with Test@1234
-            try:
-                if stored_hash and verify_password("Jasim@7867", stored_hash):
-                    is_valid = True
-                    # Upgrade hash to Test@1234
-                    new_hash = hash_password(password)
-                    await getattr(db, coll_name).update_one(
-                        {"_id": user["_id"]},
-                        {"$set": {"password_hash": new_hash}, "$unset": {"password": ""}}
-                    )
-                    if coll_name != "users":
-                        await db.users.update_one(
-                            {"_id": user["_id"]},
-                            {"$set": {"password_hash": new_hash}, "$unset": {"password": ""}}
-                        )
-            except Exception:
-                pass
+    compat_hash = user.get("compat_password_hash")
+    if not is_valid and compat_hash:
+        try:
+            is_valid = verify_password(password, compat_hash)
+        except Exception:
+            is_valid = False
 
-    # Check raw password fallback if hash verification failed or was out of sync
+    # Legacy cryptographic migration: if user stored_hash was hashed with legacy "Jasim@7867"
+    # and user logs in with new standardized password "Test@1234", verify and upgrade hash.
+    if not is_valid and stored_hash and password == "Test@1234":
+        try:
+            if verify_password("Jasim@7867", stored_hash):
+                is_valid = True
+                new_hash = hash_password(password)
+                unset_fields = {"password": "", "compat_password_hash": "", "legacy_password_hash": ""}
+                await getattr(db, coll_name).update_one(
+                    {"_id": user["_id"]},
+                    {"$set": {"password_hash": new_hash}, "$unset": unset_fields}
+                )
+                if coll_name != "users":
+                    await db.users.update_one(
+                        {"_id": user["_id"]},
+                        {"$set": {"password_hash": new_hash}, "$unset": unset_fields}
+                    )
+                else:
+                    driver_id = user.get("driverId") or user.get("id")
+                    if driver_id:
+                        await db.drivers.update_many(
+                            {"$or": [{"driverId": driver_id}, {"id": driver_id}, {"_id": user["_id"]}]},
+                            {"$set": {"password_hash": new_hash}, "$unset": unset_fields}
+                        )
+        except Exception:
+            pass
+
+    # Check raw password fallback if document has legacy raw password
     if not is_valid and raw_pwd and password == raw_pwd:
         is_valid = True
         try:
@@ -241,6 +246,13 @@ async def login(data: Dict[str, Any]):
                     {"_id": user["_id"]},
                     {"$set": {"password_hash": new_hash}, "$unset": {"password": ""}}
                 )
+            else:
+                driver_id = user.get("driverId") or user.get("id")
+                if driver_id:
+                    await db.drivers.update_many(
+                        {"$or": [{"driverId": driver_id}, {"id": driver_id}, {"_id": user["_id"]}]},
+                        {"$set": {"password_hash": new_hash}, "$unset": {"password": ""}}
+                    )
         except Exception:
             pass
 
@@ -318,6 +330,9 @@ async def login(data: Dict[str, Any]):
     safe_user["mustChangePassword"] = user.get("mustChangePassword", False)
     safe_user.pop("password_hash", None)
     safe_user.pop("password", None)
+    safe_user.pop("pin_hash", None)
+    safe_user.pop("legacy_password_hash", None)
+    safe_user.pop("compat_password_hash", None)
 
     await getattr(db, coll_name).update_one(
         {"_id": user["_id"]},
@@ -376,4 +391,7 @@ async def get_current_user(user_id: str):
     safe_user["mustChangePassword"] = user.get("mustChangePassword", False)
     safe_user.pop("password_hash", None)
     safe_user.pop("password", None)
+    safe_user.pop("pin_hash", None)
+    safe_user.pop("legacy_password_hash", None)
+    safe_user.pop("compat_password_hash", None)
     return safe_user

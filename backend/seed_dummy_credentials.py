@@ -246,7 +246,8 @@ async def seed_dummy_credentials():
         )
         print("  Also updated existing Medical Officer 'rohi-13' with test password and linked hospital")
 
-    print("\n--- 7. Setting up Ambulance Driver ---")
+    print("\n--- 7. Setting up Ambulance Drivers ---")
+    # Driver 1: DRV-001 (Ramesh Kumar)
     driver_doc = {
         "name": "Ramesh Kumar (Ambulance Driver)",
         "email": "driver@greencorridor.com",
@@ -276,7 +277,7 @@ async def seed_dummy_credentials():
     # Find driver by driverId "DRV-001" or email
     existing_drv = await db.drivers.find_one({"$or": [{"driverId": "DRV-001"}, {"id": "DRV-001"}, {"email": "driver@greencorridor.com"}]})
     if existing_drv:
-        await db.drivers.update_one({"_id": existing_drv["_id"]}, {"$set": driver_doc})
+        await db.drivers.update_one({"_id": existing_drv["_id"]}, {"$set": driver_doc, "$unset": {"password": ""}})
         driver_oid = existing_drv["_id"]
         print(f"  Updated driver in db.drivers: driverId='DRV-001', ambulanceId='AMB-001'")
     else:
@@ -288,7 +289,7 @@ async def seed_dummy_credentials():
     # Ensure sync in db.users collection as well
     existing_user_drv = await db.users.find_one({"$or": [{"driverId": "DRV-001"}, {"id": "DRV-001"}, {"_id": driver_oid}]})
     if existing_user_drv:
-        await db.users.update_one({"_id": existing_user_drv["_id"]}, {"$set": driver_doc})
+        await db.users.update_one({"_id": existing_user_drv["_id"]}, {"$set": driver_doc, "$unset": {"password": ""}})
         print(f"  Synced driver in db.users: driverId='DRV-001'")
     else:
         driver_doc["_id"] = driver_oid
@@ -301,6 +302,73 @@ async def seed_dummy_credentials():
         {"$set": {"status": "COMPLETED", "completedAt": now.isoformat()}}
     )
 
+    # Driver 2: DRV-0111 (Jasim Hussain K)
+    driver_111_doc = {
+        "name": "Jasim Hussain K",
+        "email": "jasimhussain124@gmail.com",
+        "username": "drv_0111",
+        "driverId": "DRV-0111",
+        "id": "DRV-0111",
+        "mobileNumber": "+91 83104 39565",
+        "phone": "+91 83104 39565",
+        "address": "1 Main Street, Mysore, Karnataka",
+        "licenseNumber": "DL09876",
+        "licenseId": "DL09876",
+        "licenseExpiry": "2032-12-31",
+        "drivingExperience": "5",
+        "employmentId": "EMP-DRV-0111",
+        "ambulanceId": "AMB-0111",
+        "assignedAmbulanceId": "AMB-0111",
+        "ambulanceNumber": "KA-09-EM-111",
+        "role": "driver",
+        "status": "ACTIVE",
+        "hospitalId": hospital_id,
+        "hospitalName": "Mission Hospital",
+        "mustChangePassword": False,
+        "password_hash": pw_hash,
+        "updatedAt": now
+    }
+
+    existing_drv111 = await db.drivers.find_one({"$or": [{"driverId": "DRV-0111"}, {"id": "DRV-0111"}, {"email": "jasimhussain124@gmail.com"}]})
+    if existing_drv111:
+        await db.drivers.update_one({"_id": existing_drv111["_id"]}, {"$set": driver_111_doc, "$unset": {"password": ""}})
+        driver_111_oid = existing_drv111["_id"]
+        print(f"  Updated driver in db.drivers: driverId='DRV-0111', ambulanceId='AMB-0111'")
+    else:
+        driver_111_doc["createdAt"] = now
+        res111 = await db.drivers.insert_one(driver_111_doc)
+        driver_111_oid = res111.inserted_id
+        print(f"  Created driver in db.drivers: driverId='DRV-0111', ambulanceId='AMB-0111'")
+
+    existing_user_drv111 = await db.users.find_one({"$or": [{"driverId": "DRV-0111"}, {"id": "DRV-0111"}, {"_id": driver_111_oid}, {"email": "jasimhussain124@gmail.com"}]})
+    if existing_user_drv111:
+        await db.users.update_one({"_id": existing_user_drv111["_id"]}, {"$set": driver_111_doc, "$unset": {"password": ""}})
+        print(f"  Synced driver in db.users: driverId='DRV-0111'")
+    else:
+        driver_111_doc["_id"] = driver_111_oid
+        await db.users.insert_one(driver_111_doc)
+        print(f"  Inserted driver in db.users with matching _id")
+
+    # Clear any stale active trip for driver 111
+    await db.trips.update_many(
+        {"driverId": str(driver_111_oid), "status": "ACTIVE"},
+        {"$set": {"status": "COMPLETED", "completedAt": now.isoformat()}}
+    )
+
+    print("\n--- 7b. Purging Any Plaintext Passwords and Stale Hashes Across Collections ---")
+    for coll_name in ["users", "drivers", "admins", "tmc_users", "medical_officers"]:
+        coll = getattr(db, coll_name)
+        res = await coll.update_many(
+            {"$or": [
+                {"password": {"$exists": True}},
+                {"legacy_password_hash": {"$exists": True}},
+                {"compat_password_hash": {"$exists": True}}
+            ]},
+            {"$unset": {"password": "", "legacy_password_hash": "", "compat_password_hash": ""}}
+        )
+        if res.modified_count > 0:
+            print(f"  Purged plaintext passwords & stale hashes from {coll_name}: {res.modified_count} documents updated")
+
     print("\n--- 8. Verifying Logins for All Actors ---")
     test_cases = [
         {"actor": "System Admin", "payload": {"username": "admin", "password": COMMON_PASSWORD, "role": "admin"}},
@@ -309,8 +377,13 @@ async def seed_dummy_credentials():
         {"actor": "TMC Supervisor", "payload": {"username": "tmc_supervisor", "password": COMMON_PASSWORD, "role": "tmc-supervisor"}},
         {"actor": "Medical Officer", "payload": {"username": "medical_officer", "password": COMMON_PASSWORD, "role": "medical-officer"}},
         {"actor": "Medical Officer (by email)", "payload": {"email": "doctor@greencorridor.com", "password": COMMON_PASSWORD, "role": "medical-officer"}},
-        {"actor": "Ambulance Driver", "payload": {"driverId": "DRV-001", "password": COMMON_PASSWORD, "role": "driver", "ambulanceId": "AMB-001"}},
-        {"actor": "Ambulance Driver (by email)", "payload": {"email": "driver@greencorridor.com", "password": COMMON_PASSWORD, "role": "driver", "ambulanceId": "AMB-001"}},
+        {"actor": "Ambulance Driver DRV-001", "payload": {"driverId": "DRV-001", "password": COMMON_PASSWORD, "role": "driver", "ambulanceId": "AMB-001"}},
+        {"actor": "Ambulance Driver DRV-001 (by email)", "payload": {"email": "driver@greencorridor.com", "password": COMMON_PASSWORD, "role": "driver", "ambulanceId": "AMB-001"}},
+        {"actor": "Ambulance Driver DRV-001 (case-insensitive 'drv-001')", "payload": {"driverId": "drv-001", "password": COMMON_PASSWORD, "role": "driver", "ambulanceId": "AMB-001"}},
+        {"actor": "Ambulance Driver DRV-0111", "payload": {"driverId": "DRV-0111", "password": COMMON_PASSWORD, "role": "driver", "ambulanceId": "AMB-0111"}},
+        {"actor": "Ambulance Driver DRV-0111 (by email)", "payload": {"email": "jasimhussain124@gmail.com", "password": COMMON_PASSWORD, "role": "driver", "ambulanceId": "AMB-0111"}},
+        {"actor": "Ambulance Driver DRV-0111 (by username 'drv_0111')", "payload": {"username": "drv_0111", "password": COMMON_PASSWORD, "role": "driver", "ambulanceId": "AMB-0111"}},
+        {"actor": "Ambulance Driver DRV-0111 (case-insensitive 'drv-0111')", "payload": {"driverId": "drv-0111", "password": COMMON_PASSWORD, "role": "driver", "ambulanceId": "AMB-0111"}},
     ]
 
     all_passed = True
@@ -321,6 +394,19 @@ async def seed_dummy_credentials():
             print(f"  [PASS] {tc['actor']}: authenticated as role='{user.get('role')}', name='{user.get('name')}', mustChangePassword={user.get('mustChangePassword')}")
         else:
             print(f"  [FAIL] {tc['actor']}: login failed! Response: {res}")
+            all_passed = False
+
+    print("\n--- 8b. Verifying Strict Cryptographic Rejection of Invalid Passwords ---")
+    neg_cases = [
+        {"actor": "Ambulance Driver DRV-001 with invalid legacy password Jasim@7867", "payload": {"driverId": "DRV-001", "password": "Jasim@7867", "role": "driver", "ambulanceId": "AMB-001"}},
+        {"actor": "Ambulance Driver DRV-0111 with invalid legacy password Jasim@7867", "payload": {"driverId": "DRV-0111", "password": "Jasim@7867", "role": "driver", "ambulanceId": "AMB-0111"}},
+    ]
+    for tc in neg_cases:
+        res = await login(tc["payload"])
+        if res and res.get("error") == "INVALID_PASSWORD":
+            print(f"  [PASS] {tc['actor']}: correctly rejected with INVALID_PASSWORD.")
+        else:
+            print(f"  [FAIL] {tc['actor']}: expected INVALID_PASSWORD rejection but got: {res}")
             all_passed = False
 
     if all_passed:

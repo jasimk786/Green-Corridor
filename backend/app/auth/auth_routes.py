@@ -170,6 +170,7 @@ import string
 class AmbulancePinSetupSchema(BaseModel):
     pin: str
     identifier: Optional[str] = None
+    password: Optional[str] = None
 
 class AmbulancePinVerifySchema(BaseModel):
     pin: str
@@ -212,24 +213,65 @@ def _validate_pin_format(pin: str):
 @router.post("/ambulance/setup-pin")
 @legacy_router.post("/ambulance/setup-pin")
 async def ambulance_setup_pin_endpoint(payload: AmbulancePinSetupSchema, request: Request):
-    """Setup or register a 4-6 digit quick unlock PIN for an ambulance driver."""
+    """Setup or register a 6-digit quick unlock PIN for an ambulance driver."""
     _validate_pin_format(payload.pin)
     
-    # Try resolving user from token first, then fallback to identifier
-    user_id = getattr(request.state, "user_id", None)
+    # 1. Resolve authenticated user from Bearer token, cookie, or request.state
+    token_str = request.headers.get("Authorization", "").replace("Bearer ", "").strip()
+    if not token_str:
+        token_str = request.cookies.get("token", "")
+    token_data = decode_jwt_token(token_str) if token_str else None
+
     user = None
     coll_name = "users"
-    
-    if user_id:
+    user_id = (token_data.get("user_id") if token_data else None) or getattr(request.state, "user_id", None)
+
+    if user_id and ObjectId.is_valid(user_id):
         user = await db.users.find_one({"_id": ObjectId(user_id)})
         if not user:
             user = await db.drivers.find_one({"_id": ObjectId(user_id)})
             coll_name = "drivers"
-    elif payload.identifier:
-        user, coll_name = await _find_user_by_identifier(payload.identifier.strip())
-        
+
+    # If authenticated session, and identifier is also passed, ensure they match
+    if user and payload.identifier:
+        ident_user, _ = await _find_user_by_identifier(payload.identifier.strip())
+        if ident_user and str(ident_user["_id"]) != str(user["_id"]):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Cannot setup PIN for another driver account."
+            )
+
+    # 2. If no authenticated token session, check for explicit password credentials
     if not user:
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Driver authentication required to set up PIN.")
+        if payload.identifier and payload.password:
+            cand_user, cand_coll = await _find_user_by_identifier(payload.identifier.strip())
+            if not cand_user:
+                raise HTTPException(
+                    status_code=status.HTTP_401_UNAUTHORIZED,
+                    detail=f"Account not found for identifier '{payload.identifier}'."
+                )
+            stored_hash = cand_user.get("password_hash")
+            raw_pwd = cand_user.get("password")
+            pwd_valid = False
+            if stored_hash:
+                try:
+                    pwd_valid = verify_password(payload.password, stored_hash)
+                except Exception:
+                    pwd_valid = False
+            if not pwd_valid and raw_pwd and payload.password == raw_pwd:
+                pwd_valid = True
+            if not pwd_valid:
+                raise HTTPException(
+                    status_code=status.HTTP_401_UNAUTHORIZED,
+                    detail="Incorrect password. Authentication required to set up PIN."
+                )
+            user = cand_user
+            coll_name = cand_coll
+        else:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Driver authentication required to set up PIN. Please authenticate with your session token or provide driver password."
+            )
 
     hashed_pin = hash_password(payload.pin.strip())
     now = datetime.utcnow()
@@ -741,7 +783,7 @@ async def ambulance_driver_login_endpoint(payload: AmbulanceDriverLoginRequest, 
 
     user = res.get("user") or {}
     role = _normalize_role(user.get("role") or "")
-    if role not in ["driver", "admin", "tmc", "tmc-operator", "tmc-supervisor", "medical-officer"]:
+    if role not in ["driver", "admin"]:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Only authorized emergency vehicle drivers can access Ambulance Mode.")
 
     # 1. Resolve Paired Ambulance from Device ID
@@ -772,21 +814,30 @@ async def ambulance_driver_login_endpoint(payload: AmbulanceDriverLoginRequest, 
 
         # If payload requested a specific ambulanceId and it doesn't match the paired tablet, reject
         if payload.ambulanceId and payload.ambulanceId != "AUTO":
-            req_amb = payload.ambulanceId.strip()
+            req_amb = payload.ambulanceId.strip().lower()
             paired_identifiers = {
-                str(x) for x in [paired_amb.get("id"), paired_amb.get("ambulanceId"), paired_amb.get("vehicleNumber")] if x is not None
+                str(x).strip().lower() for x in [paired_amb.get("id"), paired_amb.get("ambulanceId"), paired_amb.get("vehicleNumber")] if x is not None
             }
             if req_amb not in paired_identifiers:
                 raise HTTPException(
                     status_code=status.HTTP_403_FORBIDDEN,
-                    detail=f"This tablet is paired to ambulance '{veh_num}'. Cannot operate unassigned ambulance '{req_amb}' without re-pairing."
+                    detail=f"This tablet is paired to ambulance '{veh_num}'. Cannot operate unassigned ambulance '{payload.ambulanceId.strip()}' without re-pairing."
                 )
 
         ambulance_id = amb_id
         vehicle_number = veh_num
         hospital_name = await _resolve_hospital_name(paired_amb, user)
     else:
-        # Tablet is not paired to any ambulance. Determine target ambulance from payload.ambulanceId or driver profile
+        # If tablet deviceId was provided, but no ambulance is paired to it,
+        # reject un-paired tablet login to require proper device pairing via pairing code.
+        if payload.deviceId:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Device '{payload.deviceId.strip()}' is not paired to an ambulance. Please complete device pairing using a pairing code before logging in."
+            )
+
+        # No deviceId was provided (e.g. web browser or Driver Dashboard handoff).
+        # Determine target ambulance from payload.ambulanceId or driver profile without modifying device pairings.
         target_amb_id = payload.ambulanceId if (payload.ambulanceId and payload.ambulanceId != "AUTO") else (user.get("assignedAmbulanceId") or user.get("ambulanceId"))
         if not target_amb_id and user.get("driverId"):
             drv_doc = await db.drivers.find_one({"driverId": user.get("driverId")})
@@ -796,7 +847,7 @@ async def ambulance_driver_login_endpoint(payload: AmbulanceDriverLoginRequest, 
         if not target_amb_id:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail="This tablet is not registered to an ambulance, and your driver profile has no assigned vehicle. Please pair the device first."
+                detail="This device is not registered to an ambulance, and your driver profile has no assigned vehicle. Please pair the device first."
             )
 
         if role == "driver":
@@ -815,22 +866,6 @@ async def ambulance_driver_login_endpoint(payload: AmbulanceDriverLoginRequest, 
         ambulance_id = (amb_doc.get("id") or amb_doc.get("ambulanceId")) if amb_doc else target_amb_id
         vehicle_number = (amb_doc.get("vehicleNumber") if amb_doc else None) or ambulance_id
         hospital_name = await _resolve_hospital_name(amb_doc, user)
-
-        # Pair this un-paired tablet to the authorized ambulance
-        if payload.deviceId and amb_doc:
-            await db.ambulances.update_many(
-                {"pairedDeviceId": payload.deviceId.strip()},
-                {"$set": {"pairedDeviceId": None, "pairingStatus": "unpaired"}}
-            )
-            await db.ambulances.update_one(
-                {"_id": amb_doc["_id"]},
-                {"$set": {
-                    "pairedDeviceId": payload.deviceId.strip(),
-                    "pairedDeviceName": "Ambulance Cockpit Tablet",
-                    "pairingStatus": "paired",
-                    "pairedAt": datetime.utcnow()
-                }}
-            )
 
     db_user, _ = await _find_user_by_identifier(payload.username)
     has_pin = bool(db_user and db_user.get("pin_hash"))
