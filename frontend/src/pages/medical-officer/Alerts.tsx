@@ -92,7 +92,9 @@ const getAlertStyle = (type: AlertType) => {
 };
 
 const formatTime = (iso: string) => {
+  if (!iso) return '—';
   const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '—';
   const now = new Date();
   const diffMs = now.getTime() - d.getTime();
   const diffMin = Math.floor(diffMs / 60000);
@@ -111,26 +113,27 @@ export const Alerts = () => {
   const [readIds, setReadIds] = useState<Set<string>>(new Set());
 
   const mappedAlerts = useMemo<AlertItem[]>(() => {
-    return (auditLogs || []).map(log => {
+    return (Array.isArray(auditLogs) ? auditLogs : []).map((log, idx) => {
       let type: AlertType = 'Normal Transport';
-      const action = log.action.toLowerCase();
+      const action = String(log?.action || '').toLowerCase();
       if (action.includes('critical') || action.includes('emergency')) type = 'Critical Emergency';
       else if (action.includes('started')) type = 'Trip Started';
       else if (action.includes('completed')) type = 'Trip Completed';
       else if (action.includes('hospital')) type = 'Ambulance Reached Hospital';
       else if (action.includes('pickup')) type = 'Patient Pickup';
       else if (action.includes('dropped')) type = 'Patient Dropped';
-      
+
+      const id = String(log?.id || `alert-${idx}`);
       return {
-        id: log.id,
+        id,
         type,
-        ambulanceId: log.entityId || 'Unknown',
-        driverName: log.officerName || 'System',
-        location: log.module || 'System',
-        destinationHospital: log.reason || '',
-        time: log.timestamp,
-        tripId: log.entityId || '',
-        read: readIds.has(log.id),
+        ambulanceId: String(log?.entityId || 'Unknown'),
+        driverName: String(log?.officerName || 'System'),
+        location: String(log?.module || 'System'),
+        destinationHospital: typeof log?.reason === 'string' ? log.reason : String(log?.action || ''),
+        time: String(log?.timestamp || ''),
+        tripId: String(log?.entityId || ''),
+        read: readIds.has(id),
       };
     });
   }, [auditLogs, readIds]);

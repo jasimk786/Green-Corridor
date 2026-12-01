@@ -6,6 +6,19 @@ import { Badge } from '@/components/ui/badge';
 
 export const AuditLogs = () => {
   const { auditLogs } = useMedicalOfficer();
+  const safeLogs = Array.isArray(auditLogs) ? auditLogs : [];
+
+  const formatTimestamp = (ts: unknown) => {
+    if (!ts) return '—';
+    const d = new Date(String(ts));
+    return Number.isNaN(d.getTime()) ? String(ts) : d.toLocaleString();
+  };
+
+  const toText = (val: unknown, fallback = '—') => {
+    if (val === null || val === undefined || val === '') return fallback;
+    if (typeof val === 'object') return JSON.stringify(val);
+    return String(val);
+  };
 
   return (
     <div className="space-y-6 animate-fade-in">
@@ -30,25 +43,27 @@ export const AuditLogs = () => {
               </TableRow>
             </TableHeader>
             <TableBody>
-              {auditLogs.length === 0 ? (
+              {safeLogs.length === 0 ? (
                 <TableRow>
                   <TableCell colSpan={5} className="text-center py-6 text-muted-foreground">
                     No audit logs available.
                   </TableCell>
                 </TableRow>
               ) : (
-                auditLogs.map((log) => (
-                  <TableRow key={log.id}>
+                safeLogs.map((log, idx) => (
+                  <TableRow key={log?.id || `audit-${idx}`}>
                     <TableCell className="whitespace-nowrap">
-                      {new Date(log.timestamp).toLocaleString()}
+                      {formatTimestamp(log?.timestamp)}
                     </TableCell>
-                    <TableCell className="font-medium">{log.officerName}</TableCell>
+                    <TableCell className="font-medium">{toText(log?.officerName, 'System')}</TableCell>
                     <TableCell>
-                      <Badge variant="outline">{log.action}</Badge>
+                      <Badge variant="outline">{toText(log?.action, 'EVENT')}</Badge>
                     </TableCell>
-                    <TableCell>{log.entityType} ({log.entityId})</TableCell>
-                    <TableCell className="max-w-md truncate" title={log.reason}>
-                      {log.reason}
+                    <TableCell>
+                      {toText(log?.entityType, 'System')} ({toText(log?.entityId, 'N/A')})
+                    </TableCell>
+                    <TableCell className="max-w-md truncate" title={toText(log?.reason, '')}>
+                      {toText(log?.reason, '—')}
                     </TableCell>
                   </TableRow>
                 ))

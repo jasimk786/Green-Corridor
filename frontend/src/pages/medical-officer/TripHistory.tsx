@@ -58,6 +58,7 @@ const getEmergencyBadge = (status: string) => {
 const formatDateTime = (iso: string) => {
   if (!iso) return '—';
   const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '—';
   return d.toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit', hour12: true });
 };
 
@@ -72,19 +73,23 @@ export const TripHistory = () => {
   const [detailTrip, setDetailTrip] = useState<TripRecord | null>(null);
 
   const mappedTrips = useMemo<TripRecord[]>(() => {
-    return (trips || []).map(t => ({
-      tripId: t.id || t.tripId || '',
-      driverName: t.driverName || 'Unknown',
-      ambulanceId: t.ambulanceNumber || t.ambulanceId || 'Unknown',
-      pickupLocation: t.hospitalName || 'Unknown',
-      destinationHospital: t.destinationHospital || 'Unknown',
-      startTime: t.startedAt || '',
-      arrivalTime: t.completedAt || '',
-      emergencyStatus: t.priority === 'CRITICAL' ? 'Critical' : 'Normal',
-      totalDistanceKm: t.routeDistanceKm || 0,
-      totalTimeMin: t.routeEtaMin || 0,
-      tripStatus: t.status === 'ACTIVE' ? 'In Progress' : (t.status === 'COMPLETED' ? 'Completed' : 'Cancelled')
-    }));
+    return (Array.isArray(trips) ? trips : []).map((t, idx) => {
+      const dist = Number(t?.routeDistanceKm ?? t?.route?.distanceKm ?? 0);
+      const eta = Number(t?.routeEtaMin ?? t?.route?.etaMin ?? t?.totalDurationMin ?? 0);
+      return {
+        tripId: String(t?.id || t?.tripId || `TRP-${idx}`),
+        driverName: String(t?.driverName || 'Unknown'),
+        ambulanceId: String(t?.ambulanceNumber || t?.ambulanceId || 'Unknown'),
+        pickupLocation: String(t?.hospitalName || 'Unknown'),
+        destinationHospital: String(t?.destinationHospital || t?.hospitalName || 'Unknown'),
+        startTime: typeof t?.startedAt === 'string' ? t.startedAt : (t?.startedAt ? String(t.startedAt) : ''),
+        arrivalTime: typeof t?.completedAt === 'string' ? t.completedAt : (t?.completedAt ? String(t.completedAt) : ''),
+        emergencyStatus: t?.priority === 'CRITICAL' || t?.emergencyActive ? 'Critical' : 'Normal',
+        totalDistanceKm: Number.isFinite(dist) ? dist : 0,
+        totalTimeMin: Number.isFinite(eta) ? eta : 0,
+        tripStatus: t?.status === 'ACTIVE' ? 'In Progress' : (t?.status === 'COMPLETED' ? 'Completed' : 'Cancelled'),
+      };
+    });
   }, [trips]);
 
   const filtered = useMemo(() => {
