@@ -771,6 +771,10 @@ export const tmcApi = {
 };
 
 export const adminExtApi = {
+  getOverview: async (): Promise<any> => {
+    const response = await api.get('/admin/overview');
+    return response.data;
+  },
   getHospitals: async (): Promise<any[]> => {
     try { const r = await api.get('/admin/hospitals'); return r.data; } catch { return []; }
   },
