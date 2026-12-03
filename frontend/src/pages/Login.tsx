@@ -12,6 +12,7 @@ import { Ambulance, Zap, ShieldCheck, AlertCircle, Shield, Car, Stethoscope, Act
 import { useToast } from '@/hooks/use-toast';
 import { UserRole } from '@/types';
 import { SmartCorridorBackground } from '@/components/SmartCorridorBackground';
+import { PrivacyPolicyModal, TermsOfServiceModal } from '@/components/LegalModals';
 
 const Login: React.FC = () => {
   const { t } = useTranslation();
@@ -25,6 +26,8 @@ const Login: React.FC = () => {
   const [adminUsername, setAdminUsername] = useState('');
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState('');
+  const [privacyOpen, setPrivacyOpen] = useState(false);
+  const [termsOpen, setTermsOpen] = useState(false);
 
   const { login, user } = useAuth();
   const navigate = useNavigate();
@@ -239,15 +242,30 @@ const Login: React.FC = () => {
                   By signing in, you access an authorized municipal emergency service.
                   <br />
                   Data is protected under our{" "}
-                  <span className="text-emerald-600 font-medium cursor-pointer hover:underline">
-                    Privacy Policy & Emergency Terms
-                  </span>.
+                  <button
+                    type="button"
+                    onClick={() => setPrivacyOpen(true)}
+                    className="text-emerald-600 font-medium cursor-pointer hover:underline focus:outline-none"
+                  >
+                    Privacy Policy
+                  </button>{" "}
+                  &amp;{" "}
+                  <button
+                    type="button"
+                    onClick={() => setTermsOpen(true)}
+                    className="text-emerald-600 font-medium cursor-pointer hover:underline focus:outline-none"
+                  >
+                    Emergency Terms
+                  </button>.
                 </p>
               </CardFooter>
             </form>
           </Tabs>
         </Card>
       </div>
+
+      <PrivacyPolicyModal isOpen={privacyOpen} onClose={() => setPrivacyOpen(false)} />
+      <TermsOfServiceModal isOpen={termsOpen} onClose={() => setTermsOpen(false)} />
     </div>
   );
 };
