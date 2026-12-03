@@ -118,21 +118,6 @@ const Login: React.FC = () => {
           <p className="text-sm text-slate-600 font-normal">
             Smart Emergency Traffic Management Network
           </p>
-
-          <div className="mt-8 grid grid-cols-3 gap-3">
-            <div className="rounded-lg border border-slate-200/90 bg-white/95 p-3 shadow-xs">
-              <div className="text-lg font-bold text-slate-900 font-mono">99.98%</div>
-              <div className="text-[11px] text-slate-500 mt-0.5">Network Uptime</div>
-            </div>
-            <div className="rounded-lg border border-slate-200/90 bg-white/95 p-3 shadow-xs">
-              <div className="text-lg font-bold text-slate-900 font-mono">18ms</div>
-              <div className="text-[11px] text-slate-500 mt-0.5">LoRa Response</div>
-            </div>
-            <div className="rounded-lg border border-slate-200/90 bg-white/95 p-3 shadow-xs">
-              <div className="text-lg font-bold text-slate-900 font-mono">256-bit</div>
-              <div className="text-[11px] text-slate-500 mt-0.5">AES Encrypted</div>
-            </div>
-          </div>
         </div>
       </div>
 
