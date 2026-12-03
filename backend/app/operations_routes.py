@@ -1,3 +1,4 @@
+import asyncio
 from datetime import datetime
 
 from fastapi import APIRouter, HTTPException, Request, status
@@ -274,6 +275,135 @@ async def admin_ambulances(request: Request):
             "hospitalName": hospital.get("name") if hospital else None,
         })
     return result
+
+
+@router.get("/api/admin/overview")
+async def admin_overview(request: Request):
+    """Fast single-roundtrip aggregated overview for Admin System Overview dashboard."""
+    _require(request, {"admin"})
+
+    import re
+    active_driver_filter = {"status": {"$in": ["ACTIVE", "APPROVED", "Active"]}}
+
+    (
+        hospitals_count,
+        mo_docs,
+        user_mo_docs,
+        active_drivers_docs,
+        ambulances_docs,
+        drivers_count,
+        tmc_users_count,
+        devices_count,
+        active_trips_docs,
+        emergency_trips_count,
+        recent_audit_docs,
+        recent_trip_docs,
+    ) = await asyncio.gather(
+        db.hospitals.count_documents({}),
+        db.medical_officers.find({}, {"_id": 1, "email": 1}).to_list(length=500),
+        db.users.find({"role": "medical-officer"}, {"_id": 1, "email": 1}).to_list(length=500),
+        db.drivers.find(active_driver_filter, {"_id": 1, "ambulanceNumber": 1}).to_list(length=500),
+        db.ambulances.find({}, {"_id": 1, "vehicleNumber": 1, "status": 1}).to_list(length=500),
+        db.drivers.count_documents(active_driver_filter),
+        db.tmc_users.count_documents({}),
+        db.devices.count_documents({}),
+        db.trips.find(
+            {"status": "ACTIVE"},
+            {"_id": 1, "hospitalName": 1, "status": 1, "emergencyActive": 1, "startedAt": 1},
+        ).sort("startedAt", -1).limit(5).to_list(length=5),
+        db.trips.count_documents({"$or": [{"status": "ACTIVE"}, {"emergencyActive": True}]}),
+        db.audit_logs.find(
+            {},
+            {"_id": 1, "action": 1, "module": 1, "hospitalName": 1, "timestamp": 1},
+        ).sort("timestamp", -1).limit(8).to_list(length=8),
+        db.trips.find(
+            {},
+            {"_id": 1, "hospitalName": 1, "status": 1, "startedAt": 1},
+        ).sort("startedAt", -1).limit(8).to_list(length=8),
+    )
+
+    # Deduplicate medical officers count matching /api/admin/medical-officers
+    seen_mo = set()
+    for doc in mo_docs + user_mo_docs:
+        doc_id = str(doc.get("_id"))
+        email = str(doc.get("email") or "").lower()
+        if doc_id in seen_mo or (email and email in seen_mo):
+            continue
+        seen_mo.add(doc_id)
+        if email:
+            seen_mo.add(email)
+
+    # Deduplicate ambulances & compute active vs inactive status matching /api/admin/ambulances
+    amb_status_by_vehicle = {}
+    for amb in ambulances_docs:
+        vnum = amb.get("vehicleNumber")
+        if vnum:
+            amb_status_by_vehicle[str(vnum).upper()] = amb.get("status") or "Available"
+
+    seen_vehicles = set()
+    active_amb_count = 0
+    total_amb_count = 0
+    active_re = re.compile(r"active|available|on trip", re.IGNORECASE)
+
+    for drv in active_drivers_docs:
+        vnum = drv.get("ambulanceNumber")
+        if vnum:
+            seen_vehicles.add(str(vnum).upper())
+        st = amb_status_by_vehicle.get(str(vnum).upper(), "Available") if vnum else "Available"
+        total_amb_count += 1
+        if active_re.search(str(st)):
+            active_amb_count += 1
+
+    for amb in ambulances_docs:
+        vnum = amb.get("vehicleNumber")
+        if vnum and str(vnum).upper() in seen_vehicles:
+            continue
+        st = amb.get("status") or "Available"
+        total_amb_count += 1
+        if active_re.search(str(st)):
+            active_amb_count += 1
+
+    live_items = [doc_to_dict(d) for d in active_trips_docs]
+
+    activity_items = []
+    for doc in recent_audit_docs:
+        item = doc_to_dict(doc)
+        activity_items.append({
+            "id": item.get("id"),
+            "action": item.get("action"),
+            "module": item.get("module"),
+            "hospitalName": item.get("hospitalName"),
+            "timestamp": item.get("timestamp"),
+        })
+    for doc in recent_trip_docs:
+        item = doc_to_dict(doc)
+        activity_items.append({
+            "id": item.get("id"),
+            "action": item.get("status"),
+            "hospitalName": item.get("hospitalName"),
+            "timestamp": item.get("startedAt"),
+        })
+    activity_items.sort(key=lambda x: str(x.get("timestamp") or ""), reverse=True)
+
+    return {
+        "counts": {
+            "hospitals": hospitals_count,
+            "medicalOfficers": len(seen_mo),
+            "ambulances": total_amb_count,
+            "drivers": drivers_count,
+            "tmcUsers": tmc_users_count,
+            "liveMonitoring": len(live_items),
+            "emergencyTrips": emergency_trips_count,
+            "devices": devices_count,
+        },
+        "ambulanceStatus": {
+            "active": active_amb_count,
+            "inactive": max(0, total_amb_count - active_amb_count),
+        },
+        "liveMonitoring": live_items,
+        "activeTrips": live_items,
+        "recentActivity": activity_items[:8],
+    }
 
 
 @router.get("/api/admin/audit-logs")
