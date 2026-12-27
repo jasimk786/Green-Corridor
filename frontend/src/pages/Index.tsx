@@ -2,6 +2,7 @@ import { PrivacyPolicyModal, TermsOfServiceModal } from '@/components/LegalModal
 import { Link } from 'react-router-dom';
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { CorridorDemo } from '@/components/corridor/CorridorDemo';
 import { AmbulanceIntro } from '@/components/AmbulanceIntro';
 import { SmartCorridorBackground } from '@/components/SmartCorridorBackground';
 import { Button } from '@/components/ui/button';
@@ -17,7 +18,7 @@ import {
   Ambulance, Shield, MapPin, Clock, Users, ArrowRight, Radio,
   Route as RouteIcon, UserCheck, UserX, Mail, Phone, FileText,
   Car, Activity, Zap, Globe, ChevronRight, Star, HeartPulse,
-  Building2, Siren, CheckCircle2, Check, Send, HelpCircle, PhoneCall,
+  Building2, CheckCircle2, Check, Send, HelpCircle, PhoneCall,
   AlertTriangle, Navigation, ShieldCheck
 } from 'lucide-react';
 
@@ -185,7 +186,7 @@ const Index = () => {
         {/* Dynamic Canvas-Powered Smart Corridor Background Animation (Light Theme) */}
         <SmartCorridorBackground theme="light" variant="hero" interactive={true} />
 
-        <div className="relative px-6 pt-16 pb-14 lg:px-16 lg:pt-24 lg:pb-20 max-w-7xl mx-auto w-full z-10">
+        <div className="relative px-6 pt-16 pb-14 lg:px-10 lg:pt-20 lg:pb-20 max-w-7xl mx-auto w-full z-10 grid items-center gap-8 lg:grid-cols-[minmax(0,1fr)_38%]">
           <div className="max-w-3xl">
             {/* Live Status Badge */}
             <div className="mb-5 inline-flex items-center gap-2 rounded-full border border-emerald-200/90 bg-emerald-50/90 px-3 py-1 text-xs text-emerald-800 shadow-xs">
@@ -221,72 +222,7 @@ const Index = () => {
             </div>
           </div>
 
-          {/* Floating Live Telemetry Card with Animated Radar/Heartbeat Sheen */}
-          <div className="hidden lg:block absolute right-12 top-1/2 -translate-y-1/2 w-84 z-10">
-            <div className="relative rounded-xl border border-slate-200/90 bg-white/95 backdrop-blur-xl p-5 shadow-md space-y-4">
-              <div className="flex items-center justify-between pb-3 border-b border-slate-100">
-                <div className="flex items-center gap-2.5">
-                  <div className="h-9 w-9 rounded-lg bg-emerald-50 border border-emerald-200/70 flex items-center justify-center text-emerald-700">
-                    <Siren className="h-4.5 w-4.5 text-emerald-600 animate-pulse" strokeWidth={1.75} />
-                  </div>
-                  <div>
-                    <div className="flex items-center gap-1.5">
-                      <span className="text-xs font-bold text-slate-900 tracking-tight">Active Green Corridor</span>
-                      <span className="flex h-1.5 w-1.5 rounded-full bg-emerald-500 animate-ping" />
-                    </div>
-                    <span className="text-[11px] font-mono text-slate-500 font-medium">KA-09-EM-108 · In Transit</span>
-                  </div>
-                </div>
-                <span className="text-[10px] font-mono font-semibold uppercase tracking-wider px-2 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200/80">
-                  Code 1
-                </span>
-              </div>
-
-              {/* Heartbeat / Corridor Waveform */}
-              <div className="h-7 w-full bg-slate-50 rounded-md p-1 border border-slate-200/60 flex items-center overflow-hidden">
-                <svg className="w-full h-full" viewBox="0 0 200 30" preserveAspectRatio="none">
-                  <path
-                    d="M 0 15 L 40 15 L 50 5 L 60 25 L 70 10 L 80 20 L 90 15 L 140 15 L 150 2 L 160 28 L 170 12 L 180 15 L 200 15"
-                    fill="none"
-                    stroke="#059669"
-                    strokeWidth="1.75"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    className="opacity-90"
-                  />
-                </svg>
-              </div>
-
-              <div className="grid grid-cols-2 gap-3 text-xs border-y border-slate-100 py-3">
-                <div>
-                  <span className="text-slate-400 text-[11px] block">Destination</span>
-                  <span className="text-slate-900 font-semibold truncate block">Mission Hospital</span>
-                </div>
-                <div>
-                  <span className="text-slate-400 text-[11px] block">Predicted ETA</span>
-                  <span className="text-emerald-700 font-bold font-mono text-sm block">04:12</span>
-                </div>
-                <div>
-                  <span className="text-slate-400 text-[11px] block">Signal Clearance</span>
-                  <span className="text-slate-900 font-semibold font-mono block">8 / 8 Green Granted</span>
-                </div>
-                <div>
-                  <span className="text-slate-400 text-[11px] block">Corridor Velocity</span>
-                  <span className="text-slate-900 font-semibold font-mono block">62 km/h</span>
-                </div>
-              </div>
-
-              <div>
-                <div className="flex justify-between text-[11px] text-slate-500 mb-1.5 font-medium">
-                  <span>Corridor Transit Progress</span>
-                  <span className="text-emerald-700 font-mono font-bold">82%</span>
-                </div>
-                <div className="h-1.5 rounded-full bg-slate-100 overflow-hidden">
-                  <div className="h-full w-[82%] rounded-full bg-emerald-600" />
-                </div>
-              </div>
-            </div>
-          </div>
+          <CorridorDemo preview />
         </div>
 
         {/* Global Impact Stats Bar */}
@@ -299,6 +235,8 @@ const Index = () => {
           </div>
         </div>
       </section>
+
+      <CorridorDemo />
 
       {/* ── ADMIN PENDING DRIVERS (IF LOGGED IN AS ADMIN) ── */}
       {isAdmin && (

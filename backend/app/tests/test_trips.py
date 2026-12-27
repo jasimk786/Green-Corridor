@@ -14,7 +14,10 @@ mock_db.hospitals = AsyncMock()
 mock_db.medical_officers = AsyncMock()
 mock_db.trip_locations = AsyncMock()
 mock_db.audit_logs = AsyncMock()
-trip_routes.db = mock_db
+
+@pytest.fixture(autouse=True)
+def isolate_trip_db(monkeypatch):
+    monkeypatch.setattr(trip_routes, "db", mock_db)
 
 class MockRequest:
     def __init__(self, role="medical-officer"):
@@ -61,15 +64,48 @@ async def test_end_trip_not_found():
     assert "Trip not found" in exc.value.detail
 
 @pytest.mark.asyncio
-async def test_cancel_trip_requires_active():
+async def test_cancel_trip_requires_active(monkeypatch):
+    release = AsyncMock()
+    monkeypatch.setattr(trip_routes, "_release_trip_corridor_resources", release)
     payload = TripEndPayload(tripId=str(ObjectId()))
     request = MockRequest()
 
-    update_result = MagicMock()
-    update_result.modified_count = 0
-    mock_db.trips.update_one.return_value = update_result
+    mock_db.trips.find_one_and_update.return_value = None
 
     with pytest.raises(HTTPException) as exc:
         await cancel_trip(payload, request)
+    release.assert_not_awaited()
     assert exc.value.status_code == 400
     assert "Active trip not found or already completed/cancelled" in exc.value.detail
+
+
+@pytest.mark.asyncio
+async def test_completion_lost_race_has_no_side_effects(monkeypatch):
+    release, sync = AsyncMock(), AsyncMock()
+    monkeypatch.setattr(trip_routes, "_release_trip_corridor_resources", release)
+    monkeypatch.setattr(trip_routes, "_sync_ambulance_availability", sync)
+    oid = ObjectId()
+    mock_db.trips.find_one.return_value = {"_id": oid, "status": "ACTIVE"}
+    mock_db.trips.update_one.return_value = MagicMock(modified_count=0)
+    with pytest.raises(HTTPException) as exc:
+        await end_trip(TripEndPayload(tripId=str(oid)), MockRequest("admin"))
+    assert exc.value.status_code == 409
+    assert mock_db.trips.update_one.await_args.args[0] == {"_id": oid, "status": "ACTIVE"}
+    release.assert_not_awaited()
+    sync.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("state,request_id", [("APPROVED", "a"), ("PENDING_MO_APPROVAL", "b")])
+async def test_duplicate_or_stale_destination_decision(state, request_id):
+    mock_db.trips.find_one.return_value = {
+        "_id": ObjectId(), "pendingDestinationChange": {"status": state, "requestId": "a"}
+    }
+    mock_db.trips.update_one.reset_mock()
+    decision = trip_routes.DestinationChangeDecisionPayload(
+        tripId=str(ObjectId()), requestId=request_id, approved=False
+    )
+    with pytest.raises(HTTPException) as exc:
+        await trip_routes.decide_destination_change(decision, MockRequest())
+    assert exc.value.status_code in (400, 409)
+    mock_db.trips.update_one.assert_not_awaited()

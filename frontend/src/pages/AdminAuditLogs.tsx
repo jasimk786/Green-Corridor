@@ -2,7 +2,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import React, { useState, useEffect } from 'react';
 import { AdminLayout } from '@/components/AdminLayout';
-import { adminApi } from '@/services/api';
+import { adminExtApi } from '@/services/api';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { useToast } from '@/hooks/use-toast';
@@ -30,19 +30,12 @@ const AdminAuditLogs: React.FC = () => {
   const fetchAuditLogs = async () => {
     setIsLoading(true);
     try {
-      const params = new URLSearchParams({
-        page: pagination.page.toString(),
-        limit: pagination.limit.toString(),
-        ...filters,
-        search: searchQuery,
-      });
-
-      const resp = await adminApi.getAuditLogs(params);
-      setLogs(resp.data);
+      const records = await adminExtApi.getAuditLogs();
+      const start = (pagination.page - 1) * pagination.limit;
+      setLogs(records.slice(start, start + pagination.limit));
       setPagination({
-        page: pagination.page,
-        limit: pagination.limit,
-        total: resp.total,
+        ...pagination,
+        total: records.length,
       });
     } catch (error: any) {
       console.error('Failed to fetch audit logs:', error);
@@ -82,7 +75,7 @@ const AdminAuditLogs: React.FC = () => {
   };
 
   return (
-    <AdminLayout title="Audit Logs">
+    <AdminLayout>
       <p>Audit Logs Page</p>
     </AdminLayout>
   );

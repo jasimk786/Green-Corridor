@@ -35,6 +35,7 @@ export interface JunctionInput {
 }
 
 export interface Junction extends JunctionInput {
+  _id?: string;
   id: string; // internal DB id
   status?: 'ONLINE' | 'OFFLINE' | 'STALE' | 'EMERGENCY' | 'FAULT' | 'DISABLED';
   operating_mode?: 'NORMAL_CYCLE' | 'EMERGENCY_PREEMPTION' | 'ALL_RED_CLEARANCE' | 'MANUAL_OVERRIDE' | 'FAIL_SAFE_FLASH';

@@ -35,6 +35,7 @@ import {
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { mapApi } from '@/services/api';
+import { GitCommit } from 'lucide-react';
 import { TrafficStatus, TrafficIncident } from '@/types';
 import { junctionApi, Junction, DEFAULT_FALLBACK_JUNCTIONS } from '@/services/junctionService';
 import { realtimeService } from '@/services/realtimeService';
@@ -479,7 +480,7 @@ export const GreenCorridorMap: React.FC<GreenCorridorMapProps> = ({
       if (!followModeRef.current) return;
       followModeRef.current = false;
       // Stop only programmatic easeTo/flyTo camera animations; keep active drag/pinch gestures intact
-      map.stop(true);
+      map.stop();
       requestAnimationFrame(() => {
         setFollowMode(false);
         onFollowModeChangeRef.current?.(false);

@@ -76,6 +76,12 @@ class InMemoryCollection:
                 return dict(d)
         return None
 
+    async def find_one_and_update(self, flt, update):
+        previous = await self.find_one(flt)
+        if previous is not None:
+            await self.update_one(flt, update)
+        return previous
+
     async def update_one(self, flt: dict, update: dict, upsert: bool = False):
         for d in self.docs:
             if _matches(d, flt):
@@ -302,6 +308,10 @@ async def test_cancellation_hospital_change_gps_loss_and_queue_api(fifo_env):
         assert q_resp.status_code == 200
         q_data = q_resp.json()["junctions"][0]["queue"]
         assert [entry["ambulance_id"] for entry in q_data] == ["AMB-A", "AMB-B", "AMB-C"]
+
+        denied = await client.post("/api/trip/cancel", headers=_auth("driver", "drv-AMB-B"), json={"tripId": str(id_a)})
+        assert denied.status_code == 400
+        assert CorridorIntelligenceService.get_junction_state("J-FIFO-1")["controlling_trip_id"] == str(id_a)
 
         # Scenario 10: AMB-A cancels trip via POST /api/trip/cancel -> AMB-B promoted automatically!
         cancel_resp = await client.post("/api/trip/cancel", headers=_auth("driver", "drv-AMB-A"), json={"tripId": str(id_a)})

@@ -36,7 +36,7 @@ const TmcHospitals: React.FC = () => {
   // Check if current user has supervisor or admin privileges
   const isSupervisor =
     user?.role === 'tmc-supervisor' ||
-    user?.role === 'tmc_supervisor' ||
+    String(user?.role) === 'tmc_supervisor' ||
     user?.role === 'admin' ||
     (user?.role === 'tmc' && (user as any)?.tmcRole !== 'operator');
 

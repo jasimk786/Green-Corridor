@@ -352,13 +352,12 @@ const AdminMonitoring: React.FC = () => {
               {filteredIncidents.map((inc) => (
                 <Card
                   key={inc.incident_id}
-                  className={`overflow-hidden border-l-4 transition-all ${
-                    inc.severity === 'CRITICAL'
-                      ? 'border-l-red-600 bg-red-50/20 dark:bg-red-950/10'
-                      : inc.severity === 'HIGH'
+                  className={`overflow-hidden border-l-4 transition-all ${inc.severity === 'CRITICAL'
+                    ? 'border-l-red-600 bg-red-50/20 dark:bg-red-950/10'
+                    : inc.severity === 'HIGH'
                       ? 'border-l-orange-500 bg-orange-50/20 dark:bg-orange-950/10'
                       : 'border-l-amber-500 bg-amber-50/20 dark:bg-amber-950/10'
-                  }`}
+                    }`}
                 >
                   <CardContent className="p-4 space-y-3">
                     <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">

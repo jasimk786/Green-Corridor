@@ -1,3 +1,4 @@
+import { isValidCoordinate } from '@/hooks/useCurrentLocation';
 import { PullToRefresh } from '@/components/loading/PullToRefresh';
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import React, { useEffect, useState } from 'react';
@@ -20,7 +21,7 @@ function haversineKm(lat1: number, lon1: number, lat2: number, lon2: number) {
   return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
 }
 
-interface NearbyHosp { id: string; name: string; address: string; latitude: number; longitude: number; distance: number; isVerified?: boolean; }
+interface NearbyHosp { roadDistanceKm?: number; roadDurationMin?: number; type?: string; id: string; name: string; address: string; latitude: number; longitude: number; distance: number; isVerified?: boolean; }
 interface NearbySignal { id: string; name: string; latitude: number; longitude: number; distance: number; status: 'red' | 'green'; }
 interface OverpassHospital {
   id: number;
@@ -66,6 +67,7 @@ async function fetchHospitalsNear(lat: number, lng: number): Promise<NearbyHosp[
 }
 // ── DriverHospitals ───────────────────────────────────────────────────────────
 export const DriverHospitals: React.FC = () => {
+  const { toast } = useToast();
   const [pos, setPos] = useState<[number, number]>([12.2958, 76.6394]);
   const [hospitals, setHospitals] = useState<NearbyHosp[]>(() => getFallbackHospitals(12.2958, 76.6394));
   const [searchQuery, setSearchQuery] = useState('');
@@ -166,9 +168,16 @@ export const DriverHospitals: React.FC = () => {
   useEffect(() => {
     if (!pos || !selected) return;
     let cancelled = false;
-    void fetchRoute(pos[0], pos[1], selected.latitude, selected.longitude)
+    void mapApi.getRoute(pos[0], pos[1], selected.latitude, selected.longitude)
       .then((result) => {
-        if (!cancelled) setRoute(result);
+        if (cancelled) return;
+        if (result.engine === "Direct Trajectory" || result.coordinates.length < 2) throw new Error("Road route unavailable");
+        setRoute({ coords: result.coordinates, km: result.distanceKm, min: result.durationMin });
+      })
+      .catch(() => {
+        if (cancelled) return;
+        setRoute(null);
+        toast({ title: "Road route unavailable", description: "Check connectivity and retry.", variant: "destructive" });
       })
       .finally(() => {
         if (!cancelled) setRouteLoading(false);

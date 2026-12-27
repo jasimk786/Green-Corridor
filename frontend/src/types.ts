@@ -16,12 +16,27 @@ export interface DriverSignupData {
   password: string;
 }
 
+export type { TrafficStatus, TrafficIncident, TrafficIncidentsResponse, DynamicHospital } from './types/index';
+export type OnboardingState = Record<string, unknown>;
+
 export interface AuthResponse {
+  ambulanceId?: string;
+  vehicleNumber?: string;
   token: string;
   user: User;
 }
 
 export interface User {
+  avatarUrl?: string;
+  address?: string;
+  assignedAmbulanceId?: string;
+  ambulanceId?: string;
+  vehicleNumber?: string;
+  hospitalName?: string;
+  hospitalId?: string;
+  driverId?: string;
+  username?: string;
+  mustChangePassword?: boolean;
   id: string;
   name: string;
   email: string;
@@ -37,6 +52,11 @@ export interface User {
 export type UserRole = 'admin' | 'driver' | 'medical-officer' | 'tmc' | 'tmc-operator' | 'tmc-supervisor';
 
 export interface Driver extends User {
+  _id?: string;
+  mobileNumber?: string;
+  city?: string;
+  state?: string;
+  pincode?: string;
   driverId: string;
   ambulanceId: string;
   ambulanceNumber: string;
@@ -52,7 +72,11 @@ export interface Hospital {
 }
 
 export interface Route {
-  polyline: string;
+  coordinates: [number, number][];
+  distanceKm: number;
+  durationMin: number;
+  engine: string;
+  polyline?: string;
   distance: string;
   duration: string;
   steps: string[];
@@ -83,6 +107,7 @@ export interface ApiResponse<T> {
 }
 
 export interface IssuedCredentials {
+  role?: string;
   id?: string;
   name?: string;
   email?: string;
@@ -100,6 +125,8 @@ export interface IssuedCredentials {
 }
 
 export interface HospitalRegistration {
+  id: string;
+  status: string;
   name: string;
   email: string;
   phone: string;
@@ -108,6 +135,10 @@ export interface HospitalRegistration {
 }
 
 export interface TmcUser {
+  hospitalName?: string;
+  createdAt?: string;
+  updatedAt?: string;
+  removalReason?: string;
   id: string;
   name: string;
   email: string;

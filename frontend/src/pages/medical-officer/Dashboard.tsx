@@ -10,7 +10,7 @@ export const Dashboard = () => {
 
   const activeAmbulances = ambulances.filter(a => a.status === 'On Trip' || a.status === 'Emergency').length;
   const criticalEmergencies = ambulances.filter(a => a.status === 'Emergency').length;
-  const mainHospital = hospitals[0] || {};
+  const mainHospital = hospitals[0] ?? { name: "No hospital assigned", status: "N/A" };
 
   return (
     <div className="space-y-8 animate-in fade-in duration-500">
@@ -36,7 +36,7 @@ export const Dashboard = () => {
             </div>
           </CardContent>
         </Card>
-        
+
         <Card className="border-slate-200 dark:border-slate-800 shadow-sm hover:shadow-md transition-shadow">
           <CardContent className="flex items-center gap-4 p-6">
             <div className="p-3 rounded-xl bg-indigo-50 dark:bg-indigo-900/20 text-indigo-600 dark:text-indigo-400 ring-1 ring-inset ring-indigo-500/20">
@@ -49,7 +49,7 @@ export const Dashboard = () => {
             </div>
           </CardContent>
         </Card>
-        
+
         <Card className="border-slate-200 dark:border-slate-800 shadow-sm hover:shadow-md transition-shadow">
           <CardContent className="flex items-center gap-4 p-6">
             <div className="p-3 rounded-xl bg-purple-50 dark:bg-purple-900/20 text-purple-600 dark:text-purple-400 ring-1 ring-inset ring-purple-500/20">
@@ -62,7 +62,7 @@ export const Dashboard = () => {
             </div>
           </CardContent>
         </Card>
-        
+
         <Card className={`border-slate-200 dark:border-slate-800 shadow-sm hover:shadow-md transition-shadow ${criticalEmergencies > 0 ? "border-red-200 dark:border-red-900/50 bg-red-50/50 dark:bg-red-950/20" : ""}`}>
           <CardContent className="flex items-center gap-4 p-6">
             <div className={`p-3 rounded-xl ring-1 ring-inset ${criticalEmergencies > 0 ? 'bg-red-100 dark:bg-red-900/40 text-red-600 dark:text-red-400 ring-red-500/30' : 'bg-slate-50 dark:bg-slate-900/50 text-slate-500 dark:text-slate-400 ring-slate-200 dark:ring-slate-800'}`}>

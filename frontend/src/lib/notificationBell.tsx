@@ -28,7 +28,7 @@ export const NotificationBell = ({ userRole, userId }: { userRole: string; userI
     <Drawer
       open={openDrawer}
       onOpenChange={(val) => setOpenDrawer(val)}
-      side="right"
+      direction="right"
     >
       <DrawerTrigger asChild>
         <button

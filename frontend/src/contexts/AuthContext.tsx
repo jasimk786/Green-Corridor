@@ -44,7 +44,7 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
       setUser((prev) => {
         if (!prev) return prev;
         const matches =
-          (data.driverId && (prev.id === data.driverId || (prev as Record<string, unknown>).driverId === data.driverId)) ||
+          (data.driverId && (prev.id === data.driverId || prev.driverId === data.driverId)) ||
           (data.id && prev.id === data.id);
         if (matches) {
           const next = {
