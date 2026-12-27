@@ -473,7 +473,7 @@ const LiveTracking: React.FC = () => {
       const nextPaths: Record<string, [number, number][]> = {};
       for (const [tripId, path] of entries) {
         if (path.length > 1) {
-          nextPaths[tripId] = path;
+          nextPaths[tripId] = [...path];
         }
       }
       setRoutePaths(nextPaths);

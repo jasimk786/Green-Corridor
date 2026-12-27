@@ -31,6 +31,8 @@ export interface MOAmbulance {
 }
 
 export interface MODriver {
+  driverId?: string;
+  _id?: string;
   id: string;
   name: string;
   photoUrl: string;
@@ -55,6 +57,7 @@ export interface MOAuditLog {
 }
 
 interface MOContextType {
+  removeDriver: (id: string, reason: string) => Promise<void>;
   hospitals: MOHospital[];
   ambulances: MOAmbulance[];
   drivers: MODriver[];
@@ -205,8 +208,8 @@ export const MedicalOfficerProvider: React.FC<{ children: ReactNode }> = ({ chil
       setDrivers((prev) =>
         prev.map((d) => {
           const match =
-            (data.driverId && (d.id === data.driverId || (d as Record<string, unknown>).driverId === data.driverId)) ||
-            (data.id && (d.id === data.id || (d as Record<string, unknown>)._id === data.id));
+            (data.driverId && (d.id === data.driverId || d.driverId === data.driverId)) ||
+            (data.id && (d.id === data.id || d._id === data.id));
           if (match) {
             return {
               ...d,

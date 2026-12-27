@@ -169,7 +169,7 @@ export const AmbulanceDriverMode: React.FC = () => {
         // Check backend device pairing status
         let statusRes: any = { isPaired: false };
         try {
-          statusRes = await authApi.getAmbulanceDeviceStatus(existingDevId);
+          statusRes = await authApi.getAmbulanceDeviceStatus(activeDevId);
         } catch {
           // Status query fallback
         }
@@ -181,7 +181,7 @@ export const AmbulanceDriverMode: React.FC = () => {
           let devData: PairedAmbulanceDevice;
           if (statusRes.isPaired && statusRes.ambulanceId && statusRes.vehicleNumber) {
             devData = {
-              deviceId: existingDevId,
+              deviceId: activeDevId,
               ambulanceId: statusRes.ambulanceId,
               vehicleNumber: statusRes.vehicleNumber,
               hospitalName: statusRes.hospitalName || 'Apex Trauma Center',
@@ -192,11 +192,11 @@ export const AmbulanceDriverMode: React.FC = () => {
             // Tablet is not yet registered in backend: auto-register for this authenticated driver
             try {
               const reg = await authApi.registerAmbulanceDevice({
-                deviceId: existingDevId,
+                deviceId: activeDevId,
                 deviceName: 'Ambulance Vehicle Tablet',
               });
               devData = {
-                deviceId: existingDevId,
+                deviceId: activeDevId,
                 ambulanceId: reg.ambulanceId || currentDriver.assignedAmbulanceId || currentDriver.ambulanceId || 'AMB-0111',
                 vehicleNumber: reg.vehicleNumber || currentDriver.ambulanceNumber || currentDriver.vehicleNumber || 'AMB-0111',
                 hospitalName: reg.hospitalName || 'Apex Trauma Center',
@@ -204,7 +204,7 @@ export const AmbulanceDriverMode: React.FC = () => {
               };
             } catch {
               devData = {
-                deviceId: existingDevId,
+                deviceId: activeDevId,
                 ambulanceId: currentDriver.assignedAmbulanceId || currentDriver.ambulanceId || 'AMB-0111',
                 vehicleNumber: currentDriver.ambulanceNumber || currentDriver.vehicleNumber || 'AMB-0111',
                 hospitalName: currentDriver.hospitalName || 'Apex Trauma Center',
@@ -226,7 +226,7 @@ export const AmbulanceDriverMode: React.FC = () => {
         let registeredDev: PairedAmbulanceDevice | null = null;
         if (statusRes.isPaired && statusRes.ambulanceId && statusRes.vehicleNumber) {
           registeredDev = {
-            deviceId: existingDevId,
+            deviceId: activeDevId,
             ambulanceId: statusRes.ambulanceId,
             vehicleNumber: statusRes.vehicleNumber,
             hospitalName: statusRes.hospitalName || 'Apex Trauma Center',

@@ -7,8 +7,8 @@
 
 import React, { useState } from 'react';
 import AdminLayout from '@/components/AdminLayout';
-import JunctionControl from '@/components/JunctionControl';
-import AmbulanceTracker from '@/components/AmbulanceTracker';
+import JunctionControl from '@/pages/tmc/TmcJunctions';
+import { TmcMap as AmbulanceTracker } from '@/pages/tmc/TmcMap';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Radio, Ambulance } from 'lucide-react';
 

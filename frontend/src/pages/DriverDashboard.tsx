@@ -848,6 +848,7 @@ const DriverDashboard: React.FC<DriverDashboardProps> = ({
 	const [lastGpsUpdateMs, setLastGpsUpdateMs] = useState<number | null>(null);
 	const lastGpsUpdateMsRef = useRef<number | null>(null);
 	const lastNearbyCenterRef = useRef<[number, number] | null>(null);
+	const approvedDestination = useRef<(hospital: NearbyHospital) => void>();
 	const activeTripIdRef = useRef<string | null>(null);
 	const sessionTabIdRef = useRef<string>(
 		(() => {
@@ -1027,7 +1028,9 @@ const DriverDashboard: React.FC<DriverDashboardProps> = ({
 		});
 
 		const unsubChangeApprove = realtimeService.subscribe('ambulance:destination_change_approved', (data: any) => {
-			if (isMyTrip(data)) {
+			if (isMyTrip(data) && data.hospitalId && Number.isFinite(data.destinationLat) && Number.isFinite(data.destinationLng)) {
+				approvedDestination.current?.({ id: data.hospitalId, name: data.hospitalName, address: data.hospitalAddress ?? '',
+					latitude: data.destinationLat, longitude: data.destinationLng, distance: 0 });
 				setDeviationWarning(null);
 				toast({
 					title: 'Destination Change Approved',
@@ -2387,7 +2390,10 @@ const DriverDashboard: React.FC<DriverDashboardProps> = ({
 		toast({ title: 'Simulation Stopped & Reset to Origin' });
 	};
 
+	const routeRequest = useRef(0);
 	const handleHospitalSelect = async (hospital: NearbyHospital) => {
+		const requestId = ++routeRequest.current;
+		const tripAtSelection = activeTripIdRef.current;
 		// If clicking already selected hospital without active trip, deselect it
 		if (selectedHospitalId === hospital.id && !activeTripId) {
 			setSelectedHospitalId(null);
@@ -2416,6 +2422,7 @@ const DriverDashboard: React.FC<DriverDashboardProps> = ({
 				hospital.latitude,
 				hospital.longitude
 			);
+			if (requestId !== routeRequest.current || tripAtSelection !== activeTripIdRef.current) return;
 			const candidates = buildRouteCandidates(routes, trafficSignals);
 			const primaryRoute = candidates[0];
 
@@ -2462,7 +2469,7 @@ const DriverDashboard: React.FC<DriverDashboardProps> = ({
 						destination: { latitude: hospital.latitude, longitude: hospital.longitude },
 						route: { distanceKm: primaryRoute.distanceKm, etaMin: primaryRoute.durationMin },
 						routeCoordinates: primaryRoute.coordinates,
-					}).catch(() => { });
+					}).catch(() => toast({ title: "Route synchronization failed", description: "Check the destination and retry.", variant: "destructive" }));
 				}
 			} else {
 				setRouteCandidates([]);
@@ -2490,8 +2497,17 @@ const DriverDashboard: React.FC<DriverDashboardProps> = ({
 			});
 			setRouteMessage(`Routing service unavailable. Showing direct path to ${hospital.name}.`);
 		} finally {
-			setIsLoadingRoute(false);
+			if (requestId === routeRequest.current) setIsLoadingRoute(false);
 		}
+	};
+
+	approvedDestination.current = (hospital) => {
+		hospital.distance = calculateDistanceKm(mapCenter[0], mapCenter[1], hospital.latitude, hospital.longitude);
+		setHospitals(prev => [hospital, ...prev.filter(h => h.id !== hospital.id)]);
+		setRouteCoordinates([]);
+		setActiveSteps([]);
+		setRouteInfo(null);
+		void handleHospitalSelect(hospital);
 	};
 
 	const handleSimulateTrafficAhead = () => {
@@ -4049,7 +4065,7 @@ const DriverDashboard: React.FC<DriverDashboardProps> = ({
 											.filter((h) => h.id !== selectedHospital?.id)
 											.map((h) => (
 												<option key={h.id} value={h.id}>
-													{h.name} ({h.distance_km || h.distance || '?'} km)
+													{h.name} ({h.distance} km)
 												</option>
 											))}
 									</select>

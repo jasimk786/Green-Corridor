@@ -560,6 +560,9 @@ export const tripApi = {
     tripId: string,
     location: Location & {
       heading?: number;
+      gpsAccuracyM?: number;
+      batteryLevel?: number;
+      signalType?: string;
       speedKmh?: number;
       movementMode?: 'REAL_GPS' | 'SIMULATION';
       routeDistanceTravelledKm?: number;
@@ -635,7 +638,7 @@ export const tripApi = {
     return response.data;
   },
 
-  getIncidents: async (params?: { tripId?: string; severity?: string; alertType?: string; resolved?: boolean }) => {
+  getIncidents: async (params?: { tripId?: string; severity?: string; alertType?: string; resolved?: boolean; limit?: number }) => {
     const response = await api.get('/trip/incidents', { params });
     return response.data;
   },

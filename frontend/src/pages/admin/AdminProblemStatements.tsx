@@ -288,7 +288,7 @@ export const AdminProblemStatements: React.FC = () => {
   // Automated 7-Step Verification Runner
   const runAutomatedTests = async () => {
     setIsTesting(true);
-    const steps = [
+    const steps: typeof testResults = [
       { step: 1, title: 'Create Problem PS-DEMO with Limit = 3 & Domain = Smart Transportation', status: 'pending' as const, detail: '' },
       { step: 2, title: 'Team 1 (Smart Transportation) selects PS-DEMO (Count: 1/3)', status: 'pending' as const, detail: '' },
       { step: 3, title: 'Team 2 (Smart Transportation) selects PS-DEMO (Count: 2/3)', status: 'pending' as const, detail: '' },
@@ -693,11 +693,10 @@ export const AdminProblemStatements: React.FC = () => {
                 return (
                   <Card
                     key={st.id || st.code}
-                    className={`transition-all duration-200 border shadow-sm ${
-                      st.is_limit_reached
-                        ? 'border-rose-300 dark:border-rose-900 bg-rose-50/20'
-                        : 'border-slate-200 hover:border-indigo-300'
-                    }`}
+                    className={`transition-all duration-200 border shadow-sm ${st.is_limit_reached
+                      ? 'border-rose-300 dark:border-rose-900 bg-rose-50/20'
+                      : 'border-slate-200 hover:border-indigo-300'
+                      }`}
                   >
                     <CardHeader className="pb-3">
                       <div className="flex items-start justify-between gap-2">
@@ -832,11 +831,10 @@ export const AdminProblemStatements: React.FC = () => {
                                 onClick={() => {
                                   setCustomLimits((prev) => ({ ...prev, [st.code]: num }));
                                 }}
-                                className={`text-[10px] px-1.5 py-0.5 rounded font-bold border transition-colors ${
-                                  cardLimit === num
-                                    ? 'bg-indigo-600 text-white border-indigo-600'
-                                    : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 border-indigo-200 hover:bg-indigo-100'
-                                }`}
+                                className={`text-[10px] px-1.5 py-0.5 rounded font-bold border transition-colors ${cardLimit === num
+                                  ? 'bg-indigo-600 text-white border-indigo-600'
+                                  : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 border-indigo-200 hover:bg-indigo-100'
+                                  }`}
                               >
                                 {num}
                               </button>
@@ -1044,13 +1042,12 @@ export const AdminProblemStatements: React.FC = () => {
                 return (
                   <Card
                     key={st.id || st.code}
-                    className={`border transition-all ${
-                      isFull
-                        ? 'bg-rose-50/30 border-rose-200 opacity-90'
-                        : isDomainMatch
+                    className={`border transition-all ${isFull
+                      ? 'bg-rose-50/30 border-rose-200 opacity-90'
+                      : isDomainMatch
                         ? 'border-indigo-300 shadow-sm bg-background'
                         : 'bg-muted/30 border-muted opacity-75'
-                    }`}
+                      }`}
                   >
                     <CardHeader className="pb-3">
                       <div className="flex items-start justify-between gap-2">
@@ -1133,13 +1130,12 @@ export const AdminProblemStatements: React.FC = () => {
                       <Button
                         onClick={() => handleSimSelect(st)}
                         disabled={!canSelect || isSelectingId === (st.id || st.code)}
-                        className={`w-full text-xs font-bold ${
-                          isFull
-                            ? 'bg-muted text-muted-foreground hover:bg-muted cursor-not-allowed'
-                            : !isDomainMatch
+                        className={`w-full text-xs font-bold ${isFull
+                          ? 'bg-muted text-muted-foreground hover:bg-muted cursor-not-allowed'
+                          : !isDomainMatch
                             ? 'bg-muted text-muted-foreground hover:bg-muted cursor-not-allowed'
                             : 'bg-indigo-600 hover:bg-indigo-700 text-white'
-                        }`}
+                          }`}
                       >
                         {isSelectingId === (st.id || st.code) ? (
                           <RefreshCw className="h-3.5 w-3.5 mr-2 animate-spin" />
@@ -1206,15 +1202,14 @@ export const AdminProblemStatements: React.FC = () => {
                   {testResults.map((t) => (
                     <div
                       key={t.step}
-                      className={`p-3.5 rounded-lg border transition-all text-xs ${
-                        t.status === 'passed'
-                          ? 'bg-emerald-50/50 border-emerald-300 dark:bg-emerald-950/30'
-                          : t.status === 'failed'
+                      className={`p-3.5 rounded-lg border transition-all text-xs ${t.status === 'passed'
+                        ? 'bg-emerald-50/50 border-emerald-300 dark:bg-emerald-950/30'
+                        : t.status === 'failed'
                           ? 'bg-rose-50/50 border-rose-300 dark:bg-rose-950/30'
                           : t.status === 'running'
-                          ? 'bg-blue-50/50 border-blue-300 dark:bg-blue-950/30 animate-pulse'
-                          : 'bg-muted/30 border-muted'
-                      }`}
+                            ? 'bg-blue-50/50 border-blue-300 dark:bg-blue-950/30 animate-pulse'
+                            : 'bg-muted/30 border-muted'
+                        }`}
                     >
                       <div className="flex items-center justify-between">
                         <div className="flex items-center gap-2">
@@ -1242,8 +1237,8 @@ export const AdminProblemStatements: React.FC = () => {
                             t.status === 'passed'
                               ? 'default'
                               : t.status === 'failed'
-                              ? 'destructive'
-                              : 'secondary'
+                                ? 'destructive'
+                                : 'secondary'
                           }
                           className="capitalize text-[10px]"
                         >

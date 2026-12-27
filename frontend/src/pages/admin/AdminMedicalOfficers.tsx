@@ -15,7 +15,7 @@ import {
   Stethoscope,
   UserPlus,
 } from 'lucide-react';
-import { adminApi, adminExtApi } from '@/services/api';
+import { adminApi, adminExtApi, onboardingApi } from '@/services/api';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -196,7 +196,7 @@ const AdminMedicalOfficers: React.FC = () => {
         sendTo: trimmedEmail,
       };
 
-      const result = await adminApi.createMedicalOfficer(payload);
+      const result = await onboardingApi.createMedicalOfficer(payload);
 
       toast({
         title: 'Medical Officer Added',

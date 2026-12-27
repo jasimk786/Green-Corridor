@@ -7,7 +7,7 @@ export type UseNotificationReturn = {
   unreadCount: number;
   markAsRead: (id: string) => void;
   markAllAsRead: () => void;
-  addNotification: (notification: Omit<Notification, "id" | "timestamp">) => void;
+  addNotification: (notification: Omit<Notification, "id" | "timestamp" | "read">) => void;
   dismissNotification: (id: string) => void;
 };
 
@@ -16,7 +16,7 @@ export const useNotification = (userRole: string, userId: string): UseNotificati
   const [unreadCount, setUnreadCount] = useState(0);
 
   // Add a new notification
-  const addNotification = useCallback((notification: Omit<Notification, "id" | "timestamp">) => {
+  const addNotification = useCallback((notification: Omit<Notification, "id" | "timestamp" | "read">) => {
     const newNotification: Notification = {
       ...notification,
       id: `${notification.type}-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`,

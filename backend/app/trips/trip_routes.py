@@ -14,6 +14,9 @@ from datetime import datetime
 from math import atan2, cos, radians, sin, sqrt
 from typing import Optional
 import os
+import logging
+
+logger = logging.getLogger(__name__)
 
 from bson import ObjectId
 from fastapi import APIRouter, Header, HTTPException, Request, status
@@ -179,7 +182,8 @@ async def _sync_ambulance_availability(ambulance_number: Optional[str], new_stat
             {"$set": {"status": new_status, "updatedAt": datetime.utcnow()}},
         )
     except Exception:
-        pass
+        logger.exception("Failed to sync ambulance %s to %s", ambulance_number, new_status)
+        raise
 
 
 async def _release_trip_corridor_resources(trip_id: str) -> None:
@@ -795,7 +799,7 @@ async def location_update(payload: LocationUpdatePayload, request: Request):
             if isinstance(started_at, datetime):
                 total_duration_min = max(1, int((completed_now - started_at).total_seconds() / 60.0))
 
-            await db.trips.update_one(
+            completion = await db.trips.update_one(
                 {"_id": active_trip.get("_id"), "status": "ACTIVE"},
                 {
                     "$set": {
@@ -813,6 +817,8 @@ async def location_update(payload: LocationUpdatePayload, request: Request):
                     }
                 },
             )
+            if not completion.modified_count:
+                raise HTTPException(status_code=409, detail="Trip is no longer active")
             await _release_trip_corridor_resources(payload.tripId)
             await _sync_ambulance_availability(active_trip.get("ambulanceNumber"), "Available")
 
@@ -918,11 +924,8 @@ async def end_trip(payload: TripEndPayload, request: Request):
     if isinstance(started_at, datetime):
         total_duration_min = max(1, int((now - started_at).total_seconds() / 60.0))
 
-    await _release_trip_corridor_resources(str(oid))
-    await _sync_ambulance_availability(trip.get("ambulanceNumber"), "Available")
-
-    await db.trips.update_one(
-        {"_id": oid},
+    result = await db.trips.update_one(
+        {"_id": oid, "status": "ACTIVE"},
         {"$set": {
             "status": "COMPLETED",
             "completedAt": now,
@@ -932,6 +935,11 @@ async def end_trip(payload: TripEndPayload, request: Request):
             "updatedAt": now
         }},
     )
+
+    if not result.modified_count:
+        raise HTTPException(status_code=409, detail="Trip is no longer active")
+    await _release_trip_corridor_resources(str(oid))
+    await _sync_ambulance_availability(trip.get("ambulanceNumber"), "Available")
 
     try:
         await broadcaster.broadcast("trip:completed", {
@@ -965,22 +973,19 @@ async def cancel_trip(payload: TripEndPayload, request: Request):
     if role == "driver":
         query["driverId"] = str(user_id)
 
-    existing_trip = await db.trips.find_one(query)
-    await _release_trip_corridor_resources(str(oid))
-
-    res = await db.trips.update_one(
+    existing_trip = await db.trips.find_one_and_update(
         query,
         {"$set": {"status": "CANCELLED", "completedAt": datetime.utcnow(), "emergencyActive": False}},
     )
 
-    if res.modified_count == 0:
+    if not existing_trip:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Active trip not found or already completed/cancelled",
         )
 
-    if existing_trip:
-        await _sync_ambulance_availability(existing_trip.get("ambulanceNumber"), "Available")
+    await _release_trip_corridor_resources(str(oid))
+    await _sync_ambulance_availability(existing_trip.get("ambulanceNumber"), "Available")
 
     return {"success": True, "message": "Trip cancelled"}
 
@@ -1355,7 +1360,9 @@ async def change_trip_hospital(payload: HospitalChangePayload, request: Request)
         update_doc["originalRouteCoordinates"] = payload.routeCoordinates
         update_doc["activeRouteType"] = "PRIMARY"
 
-    await db.trips.update_one({"_id": trip.get("_id")}, {"$set": update_doc})
+    changed = await db.trips.update_one({"_id": trip.get("_id"), "status": "ACTIVE"}, {"$set": update_doc})
+    if not changed.matched_count:
+        raise HTTPException(status_code=409, detail="Trip is no longer active")
 
     if payload.routeCoordinates and isinstance(payload.routeCoordinates, list):
         try:
@@ -1531,6 +1538,8 @@ async def request_destination_change(payload: DestinationChangeRequestPayload, r
     if not trip:
         raise HTTPException(status_code=404, detail="Trip not found")
 
+    if role == "driver" and str(user_id) not in {str(trip.get("driverId")), str(trip.get("driverCode"))}:
+        raise HTTPException(status_code=403, detail="Not your trip")
     new_hosp = await db.hospitals.find_one({"$or": [
         {"_id": ObjectId(payload.newHospitalId) if ObjectId.is_valid(payload.newHospitalId) else None},
         {"id": payload.newHospitalId},
@@ -1553,10 +1562,13 @@ async def request_destination_change(payload: DestinationChangeRequestPayload, r
         "requestedBy": str(user_id),
     }
 
-    await db.trips.update_one(
-        {"_id": trip["_id"]},
+    requested = await db.trips.update_one(
+        {"_id": trip["_id"], "status": "ACTIVE",
+         "pendingDestinationChange.status": {"$ne": "PENDING_MO_APPROVAL"}},
         {"$push": {"destinationChangeRequests": change_request}, "$set": {"pendingDestinationChange": change_request, "updatedAt": now}}
     )
+    if not requested.modified_count:
+        raise HTTPException(status_code=409, detail="Trip inactive or a request is already pending")
 
     broadcast_data = {
         "tripId": payload.tripId,
@@ -1588,8 +1600,11 @@ async def decide_destination_change(payload: DestinationChangeDecisionPayload, r
         raise HTTPException(status_code=404, detail="Trip not found")
 
     pending = trip.get("pendingDestinationChange")
-    if not pending:
+    if not pending or pending.get("status") != "PENDING_MO_APPROVAL":
         raise HTTPException(status_code=400, detail="No pending destination change request found for this trip")
+
+    if payload.requestId and pending.get("requestId") != payload.requestId:
+        raise HTTPException(status_code=409, detail="Destination request has changed")
 
     decided_status = "APPROVED" if payload.approved else "REJECTED"
     notes = payload.notes or ("Clinically approved by MO" if payload.approved else "Destination change rejected")
@@ -1611,19 +1626,29 @@ async def decide_destination_change(payload: DestinationChangeDecisionPayload, r
             "latitude": pending["requestedHospitalLat"],
             "longitude": pending["requestedHospitalLng"],
         }
+    result = await db.trips.update_one(
+        {"_id": trip["_id"], "status": "ACTIVE",
+         "pendingDestinationChange.requestId": pending.get("requestId"),
+         "pendingDestinationChange.status": "PENDING_MO_APPROVAL"},
+        {"$set": update_fields},
+    )
+    if not result.modified_count:
+        raise HTTPException(status_code=409, detail="Trip or change request is no longer current")
+
+    if payload.approved:
         # Mark unauthorized diversion alerts as resolved/excused
         await db.ambulance_violations.update_many(
             {"tripId": payload.tripId, "alertType": "UNAUTHORIZED_HOSPITAL_DIVERSION", "resolved": False},
             {"$set": {"resolved": True, "tmcVerification.status": "EXCUSED", "notes": f"Destination change approved: {notes}", "updatedAt": now}}
         )
 
-    await db.trips.update_one({"_id": trip["_id"]}, {"$set": update_fields})
-
     broadcast_event = "ambulance:destination_change_approved" if payload.approved else "ambulance:destination_change_rejected"
     broadcast_data = {
         "tripId": payload.tripId,
         "approved": payload.approved,
         "status": decided_status,
+        "hospitalAddress": pending.get("requestedHospitalAddress") if payload.approved else trip.get("hospitalAddress"),
+        "hospitalId": pending["requestedHospitalId"] if payload.approved else trip.get("hospitalId"),
         "hospitalName": pending["requestedHospitalName"] if payload.approved else trip.get("hospitalName"),
         "destinationLat": pending["requestedHospitalLat"] if payload.approved else None,
         "destinationLng": pending["requestedHospitalLng"] if payload.approved else None,

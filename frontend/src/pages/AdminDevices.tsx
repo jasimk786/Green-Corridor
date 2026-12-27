@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { AlertCircle, Clock, Router } from 'lucide-react';
 import { DashboardLayout } from '@/components/layouts/DashboardLayout';
-import { adminApi } from '@/services/api';
+import { adminApi, adminExtApi } from '@/services/api';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -36,7 +36,7 @@ const AdminDevices: React.FC = () => {
     try {
       const [devicesResult, reportsResult] = await Promise.allSettled([
         adminApi.getHardwareDevices(),
-        adminApi.getSoftwareErrorReports(),
+        adminExtApi.getSoftwareErrorReports(),
       ]);
       const data = devicesResult.status === 'fulfilled' ? devicesResult.value : [];
       const reportData = reportsResult.status === 'fulfilled' ? reportsResult.value : [];
